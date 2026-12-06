@@ -1,0 +1,89 @@
+'use strict';
+// One workspace = one SQLite file. Records and settings are encrypted with the workspace's data key.
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { sealJSON, openJSON, toBuffer } = require('./crypto');
+const { splitPath } = require('./paths');
+
+class Workspace {
+  constructor(record, dir, dataKey) {
+    this.id = record.id;
+    this.record = record;
+    this.dir = dir;
+    this.key = dataKey;
+    this.db = new DatabaseSync(path.join(dir, 'workspace.db'));
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS docs(path TEXT PRIMARY KEY, coll TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS docs_coll ON docs(coll);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS users(
+  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, role TEXT NOT NULL,
+  pw_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL, expires INTEGER NOT NULL, agent TEXT);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
+    this.q = {
+      get: this.db.prepare('SELECT data FROM docs WHERE path=?'),
+      list: this.db.prepare('SELECT id, path, data FROM docs WHERE coll=? ORDER BY id'),
+      put: this.db.prepare('INSERT INTO docs(path,coll,id,data,updated) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET data=excluded.data, updated=excluded.updated'),
+      del: this.db.prepare('DELETE FROM docs WHERE path=?'),
+      setGet: this.db.prepare('SELECT value FROM settings WHERE key=?'),
+      setPut: this.db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
+      setDel: this.db.prepare('DELETE FROM settings WHERE key=?'),
+    };
+    this.listeners = new Set();
+  }
+
+  /* ---- records ---- */
+  aadDoc(p) { return `${this.id}:doc:${p}`; }
+  getDoc(p) {
+    const r = this.q.get.get(p);
+    return r ? openJSON(this.key, toBuffer(r.data), this.aadDoc(p)) : undefined;
+  }
+  listDocs(coll) {
+    return this.q.list.all(coll).map(r => ({ id: r.id, data: openJSON(this.key, toBuffer(r.data), this.aadDoc(r.path)) }));
+  }
+  putDoc(p, data) {
+    const s = splitPath(p, true);
+    if (!s) throw badRequest('bad path');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw badRequest('A record must be an object.');
+    this.q.put.run(p, s.coll, s.id, sealJSON(this.key, data, this.aadDoc(p)), Date.now());
+    this.emit(p);
+  }
+  deleteDoc(p) { this.q.del.run(p); this.emit(p); }
+
+  /* ---- settings (encrypted) ---- */
+  getSetting(k, fallback) {
+    const r = this.q.setGet.get(k);
+    return r ? openJSON(this.key, toBuffer(r.value), `${this.id}:setting:${k}`) : fallback;
+  }
+  setSetting(k, v) { this.q.setPut.run(k, sealJSON(this.key, v, `${this.id}:setting:${k}`)); }
+  deleteSetting(k) { this.q.setDel.run(k); }
+
+  /* ---- live updates ---- */
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit(p) { for (const fn of this.listeners) { try { fn(p); } catch {} } }
+
+  close() { this.db.close(); }
+}
+
+/** Opens each workspace once and keeps it open. */
+class WorkspacePool {
+  constructor(control) { this.control = control; this.open = new Map(); }
+  get(record) {
+    let ws = this.open.get(record.id);
+    if (!ws) {
+      ws = new Workspace(record, this.control.workspaceDir(record.id), this.control.dataKey(record.id));
+      this.open.set(record.id, ws);
+    }
+    ws.record = record; // status and name can change
+    return ws;
+  }
+  closeAll() { for (const ws of this.open.values()) ws.close(); this.open.clear(); }
+}
+
+function badRequest(message) { return Object.assign(new Error(message), { status: 400, expose: true }); }
+
+module.exports = { Workspace, WorkspacePool };

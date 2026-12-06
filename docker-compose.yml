@@ -1,0 +1,16 @@
+services:
+  cabover:
+    build: .
+    container_name: cabover
+    ports:
+      - "8080:8080"
+    environment:
+      # Name shown before you finish setup. You can change it later in Branding.
+      WORKSPACE_NAME: "My Trucking"
+      # Set to 1 if Cabover sits behind one reverse proxy (Caddy, nginx, Cloudflare Tunnel...).
+      TRUST_PROXY: "0"
+    volumes:
+      - cabover-data:/data
+    restart: unless-stopped
+volumes:
+  cabover-data:

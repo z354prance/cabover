@@ -1,0 +1,46 @@
+'use strict';
+// Workspace admin for the hosted service:  node src/cli.js <command> ...
+const { loadConfig } = require('./config');
+const { loadMasterKey } = require('./keys');
+const { Control, STATUSES } = require('./control');
+const { WorkspacePool } = require('./workspace');
+const { Accounts } = require('./auth');
+
+const USAGE = `Usage: node src/cli.js <command>
+  list                              List workspaces
+  create <slug> [name...]           Create a workspace and print its one-time setup code
+  setup-code <slug>                 Print a new setup code (only while it has no users)
+  status <slug> <${STATUSES.join('|')}>   Change a workspace's status`;
+
+function main(argv, env = process.env, out = console.log) {
+  const [cmd, slug, ...rest] = argv;
+  if (!cmd || cmd === 'help' || cmd === '--help') { out(USAGE); return 0; }
+  const config = loadConfig(env);
+  const control = new Control(config.dataDir, loadMasterKey(config, out));
+  const pool = new WorkspacePool(control);
+  const url = s => config.mode === 'hosted' ? `https://${s}.${config.baseDomain}` : `http://localhost:${config.port}`;
+  try {
+    if (cmd === 'list') {
+      for (const w of control.list()) out(`${w.slug.padEnd(24)} ${w.status.padEnd(9)} ${w.name}`);
+      return 0;
+    }
+    const need = () => { const w = control.bySlug(slug || ''); if (!w) throw new Error(`No workspace called "${slug}".`); return w; };
+    if (cmd === 'create') {
+      const w = control.create({ slug, name: rest.join(' ') });
+      const code = new Accounts(pool.get(w), config).issueSetupCode();
+      out(`Created ${w.slug} at ${url(w.slug)}\nSetup code (valid 7 days): ${code}`);
+      return 0;
+    }
+    if (cmd === 'setup-code') {
+      const code = new Accounts(pool.get(need()), config).issueSetupCode();
+      out(code ? `Setup code (valid 7 days): ${code}` : 'That workspace already has an owner; use a password reset instead.');
+      return code ? 0 : 1;
+    }
+    if (cmd === 'status') { const w = need(); control.setStatus(w.id, rest[0]); out(`${w.slug} is now ${rest[0]}.`); return 0; }
+    out(USAGE); return 1;
+  } catch (e) { out('Error: ' + e.message); return 1; }
+  finally { pool.closeAll(); control.close(); }
+}
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
+module.exports = { main };

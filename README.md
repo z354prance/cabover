@@ -1,0 +1,71 @@
+<p align="center"><img src="brand/cabover-logo.svg" alt="Cabover" width="540"></p>
+
+**Cabover** is bookkeeping for owner-operators: fuel, trips, expenses, fixed costs, receipts and tax estimates.
+
+- **Self-host it for free**, with every feature, on your own computer or server.
+- **Or let us host it** at `yourname.cabover.cc` (coming soon).
+- **Move either way at any time.** Your data is never locked in.
+
+> **Status: early.** This is the foundation: encrypted storage, accounts and theming. The ledger screens from
+> the previous app move in next. See [ROADMAP.md](ROADMAP.md).
+
+## Run it with Docker
+
+```
+docker compose up -d --build
+docker logs cabover
+```
+
+The log shows a **setup code**. Open http://localhost:8080, enter the code, and create the owner account.
+A new code is printed each time Cabover starts until the owner account exists.
+
+Back up the whole data volume (`/data` in the container). It holds `master.key`, which unlocks everything
+else: **without it, your data can't be read.**
+
+## Run it without Docker
+
+You need Node.js 22.13 or newer. Nothing to install from npm.
+
+```
+npm start            # http://localhost:8080, data in ./data
+npm test
+```
+
+## Settings
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PORT` | `8080` | Port to listen on |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Where the databases and `master.key` live |
+| `WORKSPACE_NAME` | `Cabover` | Name shown before setup (self-hosted) |
+| `TRUST_PROXY` | `0` | How many reverse proxies sit in front of Cabover. Leave at 0 unless you use one; it decides whether `X-Forwarded-For` is believed |
+| `MASTER_KEY_FILE` | `DATA_DIR/master.key` | Keep the master key somewhere else, e.g. outside your backups |
+| `MASTER_KEY` | (none) | The master key itself, base64, instead of a file |
+| `CABOVER_MODE` | `selfhost` | `hosted` runs many workspaces by subdomain |
+| `BASE_DOMAIN` | (none) | Hosted mode: workspaces live at `<slug>.BASE_DOMAIN` |
+| `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
+
+Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.
+
+## Hosted mode
+
+```
+CABOVER_MODE=hosted BASE_DOMAIN=cabover.cc npm start
+node src/cli.js create acme Acme Freight     # prints the setup code for https://acme.cabover.cc
+node src/cli.js list
+node src/cli.js status acme readonly         # active | readonly | closed
+```
+
+## How it's built
+
+- Node 22, no npm dependencies: `node:sqlite`, `node:crypto`, `node:http`.
+- One encrypted SQLite file per workspace, with a small control database listing the workspaces.
+- AES-256-GCM envelope encryption, scrypt passwords, hashed session tokens, per-account guessing limits.
+- Every colour comes from the workspace's theme (`/theme.css`), editable under **Branding**.
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## License
+
+[GNU AGPL v3](LICENSE). You can use, change and self-host Cabover freely. If you run a modified version
+for other people over a network, you must offer them your source code.

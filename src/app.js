@@ -1,0 +1,183 @@
+'use strict';
+// The request handler: finds the workspace, checks the session and role, and answers the API.
+const path = require('node:path');
+const { send, readJSON, parseCookies, cookie, serveStatic } = require('./http');
+const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
+const { DEFAULT_THEME, TOKENS, FONTS, validateTheme, themeCss, contrastWarnings } = require('./theme');
+const { splitPath } = require('./paths');
+
+const COOKIE = 'cabover_session';
+const PUBLIC = path.join(__dirname, '..', 'public');
+const BRAND = path.join(__dirname, '..', 'brand');
+
+function createApp({ config, control, pool, log = console.log }) {
+  const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
+  const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
+  const accounts = new WeakMap();
+  const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
+  const streams = new Set();
+  const ping = setInterval(() => { for (const s of streams) s.write(': ping\n\n'); }, 25e3); ping.unref();
+  const purge = setInterval(() => { for (const ws of pool.open.values()) accountsFor(ws).purge(); byIp.prune(); byAccount.prune(); }, 6 * 3600e3); purge.unref();
+
+  function workspaceFor(req) {
+    if (config.mode === 'selfhost') return control.bySlug('default');
+    const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+    const suffix = '.' + config.baseDomain;
+    if (!host.endsWith(suffix)) return null;
+    const slug = host.slice(0, -suffix.length);
+    return slug.includes('.') ? null : control.bySlug(slug);
+  }
+
+  const isHttps = req => req.socket.encrypted || (config.trustProxy > 0 && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+  const setSession = (req, res, token) => res.setHeader('Set-Cookie', cookie(COOKIE, token, { maxAge: config.sessionDays * 86400, secure: isHttps(req) }));
+  const clearSession = (req, res) => res.setHeader('Set-Cookie', cookie(COOKIE, '', { maxAge: 0, secure: isHttps(req) }));
+  const slow = () => new Promise(r => setTimeout(r, 400));
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://x');
+    const route = url.pathname, method = req.method;
+
+    if (route === '/api/health') return send(res, 200, { ok: true, mode: config.mode });
+    if (method === 'GET' && route === '/favicon.ico' && serveStatic(res, BRAND, '/favicon.ico')) return;
+    if (method === 'GET' && route.startsWith('/brand/') && serveStatic(res, BRAND, route.slice(6))) return;
+
+    const record = workspaceFor(req);
+    if (!record || record.status === 'closed') return send(res, 404, { error: 'There’s no Cabover workspace at this address.' });
+    const ws = pool.get(record);
+    const acc = accountsFor(ws);
+
+    // Requests that change data must come from this site's own pages.
+    if (method !== 'GET' && method !== 'HEAD') {
+      const origin = req.headers.origin, site = req.headers['sec-fetch-site'];
+      let sameOrigin = true;
+      if (origin) { try { sameOrigin = new URL(origin).host === req.headers.host; } catch { sameOrigin = false; } }
+      else if (site) sameOrigin = site === 'same-origin' || site === 'none';
+      if (!sameOrigin) return send(res, 403, { error: 'Cross-site request blocked.' });
+    }
+
+    /* ---- public ---- */
+    if (method === 'GET' && route === '/theme.css') {
+      return send(res, 200, themeCss(ws.getSetting('theme', DEFAULT_THEME)), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' });
+    }
+    if (method === 'GET' && route === '/manifest.webmanifest') {
+      const t = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
+      return send(res, 200, {
+        name: record.name, short_name: record.name.slice(0, 12), start_url: '/', display: 'standalone',
+        background_color: t.colors.bg[0], theme_color: t.colors.accent[0],
+        icons: [{ src: '/brand/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/brand/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/brand/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
+      }, 'application/manifest+json');
+    }
+
+    const token = parseCookies(req)[COOKIE];
+    const user = acc.sessionUser(token);
+
+    if (method === 'GET' && route === '/api/session') {
+      return send(res, 200, {
+        workspace: { name: record.name, slug: record.slug, status: record.status, mode: config.mode },
+        setupNeeded: acc.count() === 0, user,
+      });
+    }
+
+    if (method === 'POST' && route === '/api/setup') {
+      const ip = clientIp(req, config.trustProxy);
+      if (byIp.blocked(ip)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes and try again.' });
+      if (acc.count() > 0) return send(res, 409, { error: 'This workspace is already set up. Sign in instead.' });
+      const b = await readJSON(req);
+      if (!acc.checkSetupCode(b.code)) { byIp.fail(ip); await slow(); return send(res, 401, { error: 'That setup code isn’t right, or it has expired.' }); }
+      const owner = acc.create({ username: b.username, password: b.password, displayName: b.displayName, role: 'owner' });
+      acc.clearSetupCode();
+      if (b.workspaceName) control.rename(record.id, b.workspaceName);
+      setSession(req, res, acc.startSession(owner.id, req.headers['user-agent']));
+      return send(res, 200, { user: owner });
+    }
+
+    if (method === 'POST' && route === '/api/login') {
+      const ip = clientIp(req, config.trustProxy);
+      const b = await readJSON(req);
+      const key = record.id + ':' + String(b.username || '').trim().toLowerCase();
+      if (byIp.blocked(ip) || byAccount.blocked(key)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes and try again.' });
+      const u = acc.verify(b.username, b.password);
+      if (!u) { byIp.fail(ip); byAccount.fail(key); await slow(); return send(res, 401, { error: 'That username or password isn’t right.' }); }
+      byAccount.reset(key);
+      setSession(req, res, acc.startSession(u.id, req.headers['user-agent']));
+      return send(res, 200, { user: u });
+    }
+
+    if (method === 'POST' && route === '/api/logout') { acc.endSession(token); clearSession(req, res); return send(res, 200, { ok: true }); }
+
+    /* ---- everything below needs a signed-in user ---- */
+    if (route.startsWith('/api/') && !user) return send(res, 401, { error: 'Please sign in.' });
+    const need = role => { if (!can(user.role, role)) throw userError('Your role can’t do that.', 403); };
+    const writable = () => { if (record.status !== 'active') throw userError('This workspace is read-only right now. You can still view and export everything.', 423); };
+
+    if (method === 'POST' && route === '/api/logout-others') { acc.endOtherSessions(user.id, token); return send(res, 200, { ok: true }); }
+    if (method === 'POST' && route === '/api/password') {
+      const b = await readJSON(req);
+      acc.changePassword(user.id, b.current, b.next, token);
+      return send(res, 200, { ok: true });
+    }
+
+    if (route === '/api/users') {
+      need('admin');
+      if (method === 'GET') return send(res, 200, { users: acc.list(), roles: ROLES });
+      if (method === 'POST') {
+        writable();
+        const b = await readJSON(req);
+        if (b.role === 'owner') need('owner');
+        return send(res, 200, { user: acc.create(b) });
+      }
+    }
+
+    if (route === '/api/branding') {
+      if (method === 'GET') {
+        const theme = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
+        return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.keys(FONTS) });
+      }
+      if (method === 'PUT') {
+        need('admin'); writable();
+        const b = await readJSON(req);
+        const theme = validateTheme(b.theme);
+        ws.setSetting('theme', theme);
+        if (b.name) control.rename(record.id, b.name);
+        return send(res, 200, { name: control.byId(record.id).name, theme, warnings: contrastWarnings(theme) });
+      }
+    }
+
+    /* ---- records ---- */
+    const p = url.searchParams.get('p');
+    if (route === '/api/collection' && method === 'GET') {
+      if (!splitPath(p, false)) return send(res, 400, { error: 'bad path' });
+      return send(res, 200, ws.listDocs(p));
+    }
+    if (route === '/api/doc') {
+      if (!splitPath(p, true)) return send(res, 400, { error: 'bad path' });
+      if (method === 'GET') { const d = ws.getDoc(p); return send(res, 200, d === undefined ? { exists: false } : { exists: true, data: d }); }
+      if (method === 'PUT') { need('member'); writable(); ws.putDoc(p, await readJSON(req)); return send(res, 200, { ok: true }); }
+      if (method === 'DELETE') { need('member'); writable(); ws.deleteDoc(p); return send(res, 200, { ok: true }); }
+    }
+    if (route === '/api/events' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(': hi\n\n');
+      const off = ws.onChange(changed => res.write(`data: ${JSON.stringify({ path: changed })}\n\n`));
+      streams.add(res);
+      req.on('close', () => { off(); streams.delete(res); });
+      return;
+    }
+    if (route.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
+
+    /* ---- the app's pages ---- */
+    if ((method === 'GET' || method === 'HEAD') && serveStatic(res, PUBLIC, route === '/' ? '/index.html' : route)) return;
+    return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
+  }
+
+  const handler = (req, res) => handle(req, res).catch(e => {
+    if (!e.expose) log('error:', e && e.stack || e);
+    if (!res.headersSent) send(res, e.status || 500, { error: e.expose ? e.message : 'Something went wrong on the server.' });
+    else res.end();
+  });
+  handler.close = () => { clearInterval(ping); clearInterval(purge); for (const s of streams) s.end(); streams.clear(); };
+  return handler;
+}
+
+module.exports = { createApp, COOKIE };

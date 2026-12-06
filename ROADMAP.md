@@ -1,0 +1,46 @@
+# Roadmap
+
+Cabover is a fresh start that brings the previous app's features over in pieces, on a base built for many
+workspaces, encryption and theming from day one.
+
+## 1. Foundation (this commit)
+- [x] Control plane and one encrypted SQLite file per workspace
+- [x] Envelope encryption (AES-256-GCM): master key, per-workspace data keys
+- [x] Accounts with roles, scrypt passwords, hashed session tokens, per-address and per-account guessing limits
+- [x] Trusted-proxy setting for client addresses
+- [x] First-run setup code
+- [x] Theme tokens, validation, contrast checks, `/theme.css`, branding settings
+- [x] Encrypted record API with live updates, scoped per workspace and by role
+- [x] Self-hosted and hosted modes, workspace command-line tool
+- [x] Logo, icons, Docker image
+
+## 2. The ledger
+- [ ] Port the previous app's app page onto the record API and theme tokens (no hard-coded colours)
+- [ ] Receipts: encrypted files, upload, viewer
+- [ ] Reports and the tax package
+- [ ] Modules switch: Prime statements and students/training as optional modules
+- [ ] Import a the previous app backup JSON
+
+## 3. Accounts, the rest
+- [ ] Users screen: invite, change role, disable, reset
+- [ ] Authenticator-app codes and recovery codes
+- [ ] Passkeys
+
+## 4. Moving between hosted and self-hosted
+- [ ] Export package: passphrase-locked workspace, start scripts, instructions
+- [ ] Desktop executables (Windows, macOS, Linux) built per release
+- [ ] Docker image tarball, compose file and Unraid template in the package
+- [ ] Import a package into a hosted workspace
+- [ ] Update check (can be turned off)
+
+## 5. Hosted service
+- [ ] Sign-up page and workspace creation
+- [ ] Stripe Checkout, customer portal and webhook; read-only when unpaid
+- [ ] Wildcard DNS and certificates for `*.cabover.cc`
+- [ ] Encrypted offsite backups
+- [ ] Terms of service and privacy policy
+
+## Later
+- Optional zero-knowledge mode (data key locked by user passwords)
+- Custom domains for hosted workspaces
+- More carrier statement readers

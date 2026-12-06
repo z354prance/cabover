@@ -1,0 +1,14 @@
+{
+  "name": "cabover",
+  "version": "0.1.0",
+  "description": "Bookkeeping for owner-operators: fuel, trips, expenses, receipts and taxes. Self-host it free, or let us host it.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "main": "src/index.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "cli": "node src/cli.js"
+  }
+}
