@@ -122,7 +122,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
 
     // The live demo: anyone can look, nobody can change anything.
     const isDemo = !!demo && demo.isDemo(record);
-    if (isDemo && method !== 'GET' && method !== 'HEAD' && route !== '/api/logout') return send(res, 403, { error: 'This is the live demo, so changes are switched off. Start a free trial to use your own.' });
+    if (isDemo && method !== 'GET' && method !== 'HEAD' && route !== '/api/logout' && route !== '/api/branding/preview') return send(res, 403, { error: 'This is the live demo, so changes are switched off. Start a free trial to use your own.' });
     if (isDemo && route.startsWith('/api/export/')) return send(res, 403, { error: 'Downloads are switched off in the demo.' });
     if (isDemo && method === 'GET' && route === '/api/demo') {
       const ip = clientIp(req, config.trustProxy);
@@ -181,7 +181,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         resetByEmail: mailer.enabled && !!trustedBase(record),
         logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '',
         legal: config.mode === 'hosted' && config.publicUrl ? config.publicUrl : null,
-        billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
+        billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id)?.stripe_customer,
         demo: isDemo ? { signup: `${config.publicUrl || `https://${config.baseDomain}`}/signup` } : null,
         // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
         desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],
@@ -408,10 +408,10 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       return send(res, 200, { logo: logo2.updated });
     }
     if (method === 'POST' && route === '/api/branding/preview') {
-      need('admin');
+      if (!isDemo) need('admin'); // demo visitors try looks out; nothing is saved
       const b = await readJSON(req);
       const theme = validateTheme(buildTheme(b.look || {}));
-      return send(res, 200, { theme, warnings: contrastWarnings(theme) });
+      return send(res, 200, { theme, fontStack: FONTS[theme.font] || null, warnings: contrastWarnings(theme) });
     }
     if (route === '/api/branding') {
       if (method === 'GET') {
@@ -553,6 +553,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (!res.headersSent) send(res, e.status || 500, { error: e.expose ? e.message : 'Something went wrong on the server.' });
     else res.end();
   });
+  handler.site = site; // the admin dashboard and tests reach sign-up tools through this
   handler.close = () => { stopUpdates(); clearInterval(ping); clearInterval(purge); for (const s of streams) s.end(); streams.clear(); };
   return handler;
 }

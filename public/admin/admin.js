@@ -57,7 +57,7 @@ async function act(body, btn) {
   try {
     const r = await post('/api/action', body);
     toast(r.message || 'Done.');
-    if (r.link) prompt('New setup link (also emailed):', r.link);
+    if (r.link) prompt('Setup link (also emailed). Copy it if you want to send it yourself:', r.link);
   } catch (x) { toast(x.message); }
   finally { if (btn) btn.disabled = false; }
   dashboard();
@@ -66,7 +66,7 @@ async function act(body, btn) {
 let timer;
 const cap = s => s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : s;
 const TROUBLE = ['past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired'];
-const tone = st => (['active', 'trialing'].includes(st) ? 'ok' : st === 'past_due' ? 'warn' : st ? 'bad' : '');
+const tone = st => (['active', 'trialing', 'free'].includes(st) ? 'ok' : st === 'past_due' ? 'warn' : st ? 'bad' : '');
 const shortTime = t => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 
 async function dashboard() {
@@ -130,14 +130,14 @@ async function dashboard() {
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Billing'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Users'), h('th', { class: 'num' }, 'Data'), h('th', {}, 'Last change'), h('th', {}, 'Route'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No workspaces yet.'))))));
 
-  const stateOf = s => (s.state === 'pending' ? ['', 'Didn’t pay'] : s.state === 'ready' ? ['warn', 'Paid, not set up'] : ['ok', `Set up · ${s.slug}`]);
+  const stateOf = s => (s.state === 'pending' ? ['', 'Didn’t pay'] : s.state === 'ready' ? ['warn', s.source === 'free' ? 'Free, not set up' : 'Paid, not set up'] : ['ok', `Set up · ${s.slug}`]);
   const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, 'newest first')),
     h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Started'), h('th', {}, 'State'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, d.signups.length ? d.signups.slice(0, 40).map(s => {
         const [t, label] = stateOf(s);
         return h('tr', {},
-          h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : null, h('small', {}, s.email)),
+          h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : s.source === 'free' ? [' ', h('span', { class: 'chip' }, 'free')] : null, h('small', {}, s.email)),
           h('td', {}, ago(s.created)),
           h('td', {}, h('span', { class: 'state' }, h('span', { class: `lamp ${t}` }), label)),
           h('td', {}, h('div', { class: 'acts' }, s.state === 'ready' ? h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new setup link') : null)));
@@ -160,6 +160,16 @@ async function dashboard() {
       sys('Server', 'ok', `Up ${dur(H.uptime)}`, `Cabover ${H.version} · Node ${H.node.replace(/^v/, '')} · ${bytes(H.memory)} memory · load ${H.load.toFixed(2)} on ${H.cpus} CPU${H.cpus === 1 ? '' : 's'}`)));
 
   const testTo = h('input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Send a test email to' });
+  const freeName = h('input', { placeholder: 'Business name', 'aria-label': 'Business name', maxlength: 60 });
+  const freeEmail = h('input', { type: 'email', placeholder: 'Their email', 'aria-label': 'Their email' });
+  const freeBox = h('section', { class: 'sec' }, h('h2', {}, 'Free workspace'),
+    h('div', { class: 'box tools' },
+      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'For a friend, a tester or a partner. No card and never billed. They get an email link to choose their address, username and password.'),
+      freeName, freeEmail,
+      h('button', { type: 'button', onclick: e => {
+        if (!freeName.value.trim() || !freeEmail.value.trim()) return toast('Enter the business name and their email.');
+        if (confirm(`Give ${freeName.value.trim()} (${freeEmail.value.trim()}) a free Cabover workspace?`)) act({ action: 'free-instance', businessName: freeName.value, email: freeEmail.value }, e.currentTarget);
+      } }, 'Send a free workspace')));
   const tools = h('section', { class: 'sec' }, h('h2', {}, 'Tools'),
     h('div', { class: 'box tools' },
       h('div', { class: 'row' }, testTo, h('button', { type: 'button', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
@@ -173,7 +183,7 @@ async function dashboard() {
       h('span', { class: `lamp ${l.level === 'error' ? 'bad' : l.level === 'warn' ? 'warn' : ''}`, title: l.level }),
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 

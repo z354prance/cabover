@@ -356,3 +356,29 @@ test('business card QR link: counts scans and credits the sign-ups that follow',
   c.recordPayment(ws.id);
   assert.equal(c.sourceStats('card').paying, 1);
 });
+
+test('a free workspace from the admin dashboard: emailed link, no card, never billed', async t => {
+  const smtp = await fakeSmtp(), stripe = await fakeStripe();
+  const s = await start({
+    CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', PUBLIC_URL: 'https://cabover.test',
+    STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_PRICE_ID: 'price_15', STRIPE_API_BASE: stripe.base,
+    SMTP_URL: `smtp://cabover:mailpass@127.0.0.1:${smtp.port}?insecure=1`, MAIL_FROM: 'Cabover <hello@cabover.test>',
+  });
+  t.after(async () => { await s.stop(); await smtp.close(); await stripe.close(); });
+  const siteApi = s.app.site;
+  assert.throws(() => siteApi.startFree({ businessName: 'Pal Freight', email: 'nope' }), /real email/);
+  const r = siteApi.startFree({ businessName: 'Pal Freight', email: 'pal@pal.test' });
+  assert.match(r.link, /welcome\?claim=/);
+  assert.ok(await until(() => smtp.messages.length === 1));
+  assert.match(smtp.body(smtp.messages[0]), /at no cost/);
+  const claim = r.link.split('claim=')[1];
+  const site = s.client('cabover.test');
+  const res = await site.post('/api/signup/claim', { claim, slug: 'pal', username: 'pal', password: 'a good long password' });
+  assert.equal(res.status, 200, res.text);
+  const ws = s.app.control.bySlug('pal');
+  const b = s.app.control.billing(ws.id);
+  assert.equal(b.sub_status, 'free'); assert.equal(b.stripe_customer, null);
+  assert.equal(stripe.calls.length, 0, 'Stripe is never asked for anything');
+  assert.equal(ws.status, 'active');
+  assert.ok(await until(() => smtp.messages.length === 2), 'the “all set” email went out');
+});

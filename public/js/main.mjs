@@ -16,24 +16,30 @@ const TABS = [['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['+'], ['money'
 let ctx, mainEl;
 
 export async function mount(session, cards) {
+  store.demo = !!session.demo;
+  if (session.demo) cards.applyDemoLook();
   ctx = {
-    session, cards, store,
+    session, cards, store, demo: !!session.demo,
     canWrite: ['member', 'admin', 'owner'].includes(session.user.role) && session.workspace.status === 'active',
     isAdmin: ['admin', 'owner'].includes(session.user.role),
     isOwner: session.user.role === 'owner',
     go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
-    openAdd, snapReceipt, saveReceiptFile,
+    openAdd, snapReceipt, saveReceiptFile, exitDemo,
   };
   const { REPORTS } = await import('./reports.mjs');
   Object.defineProperty(ctx, 'reportList', { get: () => (P.on('students') ? REPORTS : REPORTS.filter(r => r.id !== 'students')) });
   document.body.classList.add('app-on');
   const shell = h('div', { class: 'app' });
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
-  shell.append(sideNav(), h('div', { class: 'app-body' }, topBar(), mainEl), tabBar());
+  const body = h('div', { class: 'app-body' }, topBar(), mainEl);
+  shell.append(sideNav(), body, tabBar());
   document.getElementById('main').replaceWith(shell);
-  if (session.demo) shell.before(h('div', { class: 'demo-bar', role: 'note' },
-    h('span', {}, h('b', {}, 'Live demo.'), ' A made-up driver’s year to look around in. Nothing here can be changed.'),
-    h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial')));
+  if (session.demo) body.prepend(h('div', { class: 'demo-bar', role: 'note' },
+    h('span', {}, h('b', {}, 'Live demo.'), h('span', { class: 'demo-long' }, ' Three years of a made-up driver’s books.'), ' ',
+      h('a', { href: '#/settings?s=business' }, 'Try the looks and features in Settings'), h('span', { class: 'demo-long' }, ': they last for your visit only.')),
+    h('span', { class: 'demo-acts' },
+      h('button', { type: 'button', class: 'quiet small-btn', onclick: exitDemo }, 'Exit demo'),
+      h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial'))));
   addEventListener('hashchange', () => render());
   // "/" opens search from anywhere, unless you're typing in a field.
   addEventListener('keydown', e => {
@@ -49,11 +55,18 @@ export async function mount(session, cards) {
   sendWaiting();
 }
 
+/** Leaves the demo: signs the visitor out, forgets what they tried, and goes back to the home page. */
+async function exitDemo() {
+  try { await fetch('/api/logout', { method: 'POST' }); } catch {}
+  try { sessionStorage.clear(); } catch {}
+  location.href = new URL(ctx.session.demo.signup).origin + '/';
+}
+
 /* ---------- no signal: entries wait on the phone, and go out when it's back ---------- */
 let bar, sending = false;
 function signalBar(shell) {
   bar = h('div', { class: 'signal-bar', role: 'status', hidden: true });
-  shell.before(bar);
+  shell.querySelector('.app-body').prepend(bar);
   const paint = async () => {
     const n = await outbox.count(), off = navigator.onLine === false;
     bar.hidden = !off && !n;
@@ -120,13 +133,22 @@ function modeBtn() {
 }
 
 function sideNav() {
-  const nav = h('nav', { class: 'side', 'aria-label': 'Main' },
-    h('div', { class: 'brand' }, ctx.session.logo
-      ? h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
-      : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
-    NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
-    P.on('students') ? h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students') : null,
-    h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
+  const nav = h('nav', { class: 'side', 'aria-label': 'Main' });
+  let had = null;
+  // Students appears once the feature is on (or there are student records), so redraw when the setup changes.
+  const fill = () => {
+    const st = P.on('students');
+    if (st === had) return; had = st;
+    nav.replaceChildren(
+      h('div', { class: 'brand' }, ctx.session.logo
+        ? h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
+        : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
+      ...NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
+      ...(st ? [h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students')] : []),
+      h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
+    markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
+  };
+  fill(); onChange(fill);
   return nav;
 }
 

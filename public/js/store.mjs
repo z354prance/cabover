@@ -10,7 +10,10 @@ export const store = {
   data: Object.fromEntries(KINDS.map(k => [k, []])),
   settings: {}, template: { items: [] }, company: {}, years: [], prefs: {},
   loaded: false,
+  demo: false, // the live demo: setup changes (features, categories, Home cards) stay in this tab only
 };
+const DEMO_PREFS = 'cabover-demo-prefs';
+const demoPrefs = () => { try { return JSON.parse(sessionStorage.getItem(DEMO_PREFS) || '{}'); } catch { return {}; } };
 
 export const onChange = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 const notify = () => { for (const fn of listeners) fn(); };
@@ -25,6 +28,7 @@ export async function load(year = store.year) {
     doc('meta/features'), doc('meta/categories'), doc('meta/home'), doc('meta/carriers'), doc('meta/primeCodes'), doc('meta/maintenance'),
   ]);
   store.prefs = { features: features || {}, categories: categories || {}, home: home || {}, carriers: carriers || {}, primeCodes: primeCodes || {}, maintenance: maintenance || { items: [] } };
+  if (store.demo) Object.assign(store.prefs, demoPrefs());
   store.year = String(year);
   KINDS.forEach((k, i) => { store.data[k] = lists[i].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); });
   store.settings = settings || {};
@@ -69,6 +73,14 @@ export async function remove(kind, rec) {
 }
 
 export async function saveMeta(path, data) {
+  if (store.demo) {
+    const k = path.slice(5);
+    if (!/^meta\/(features|categories|home)$/.test(path)) throw new Error('This is the live demo, so changes are switched off. Start a free trial to keep your own books.');
+    store.prefs[k] = data;
+    try { sessionStorage.setItem(DEMO_PREFS, JSON.stringify({ ...demoPrefs(), [k]: data })); } catch {}
+    notify();
+    return;
+  }
   await post(`/api/doc?p=${encodeURIComponent(path)}`, data, 'PUT');
   if (path === 'meta/fixedTemplate') store.template = data;
   else if (path === 'meta/company') store.company = data;

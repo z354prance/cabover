@@ -64,10 +64,24 @@ function entryRow(ctx, kind, r) {
 const hasReceipt = id => D().receipts.some(r => r.expense === id);
 
 /* ---------------- Home ---------------- */
+/**
+ * "Needs a look": one short strip under This week. The items roll across slowly and stop while you point
+ * at or tab into them; with reduced motion they sit still and scroll sideways.
+ */
+function needsALook(items) {
+  if (!items.length) return null;
+  const chip = ([text, href, urgent]) => h('a', { href, class: 'tk-item' + (urgent ? ' urgent' : '') }, h('i', { 'aria-hidden': 'true' }), text);
+  const roll = items.length > 1 || items[0][0].length > 40;
+  return h('section', { class: 'ticker' + (roll ? ' roll' : ''), 'aria-label': 'Needs a look' },
+    h('span', { class: 'tk-label' }, 'Needs a look', h('b', {}, String(items.length))),
+    h('div', { class: 'tk-view' }, h('div', { class: 'tk-track', style: `--tk-dur:${Math.max(18, items.length * 9)}s` },
+      h('div', { class: 'tk-set' }, items.map(chip)),
+      roll ? h('div', { class: 'tk-set', 'aria-hidden': 'true' }, items.map(i => { const c = chip(i); c.tabIndex = -1; return c; })) : null)));
+}
+
 export function home(ctx) {
-  const d = D(), T = C.totals(d), tax = C.taxes(d, store.year, P.taxSettings());
+  const d = D(), T = C.totals(d);
   const isThisYear = store.year === today().slice(0, 4);
-  const next = isThisYear ? C.nextPayment(tax, today()) : null;
   const idx = C.byTrip(d);
   const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return T.breakEven && c.rpm != null && c.rpm < T.breakEven; });
   const loose = P.homeShows('receipts') ? d.receipts.filter(r => !r.expense) : [];
@@ -91,24 +105,19 @@ export function home(ctx) {
       P.homeShows('dollar') ? Dash.dollarSplit(T) : null,
       h('span', { class: 'bar', 'aria-hidden': 'true' })),
     wk ? weekCard(ctx, wk) : null,
+    needsALook([
+      ...service.map(({ i, s }) => [`${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`, '#/maintenance', s.state === 'over']),
+      loose.length ? [`${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`, '#/receipts'] : null,
+      losing.length ? [`${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`, '#/trips?sort=worst'] : null,
+    ].filter(Boolean)),
     !P.homeShows('kpis') || nothing ? null : Dash.minis(d, T, store.year, today()),
     h('div', { class: 'cols' },
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
         !P.homeShows('chart') || nothing ? null : Dash.inOut(d, store.year, today()),
-        P.homeShows('trips') ? Dash.bestWorst(ctx, d) : null,
         !P.homeShows('latest') ? null : h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
           h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
           h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        next && P.homeShows('tax') ? h('section', { class: 'panel note' },
-          h('span', { class: 'kicker' }, `Q${next.q} estimated tax`),
-          h('b', { style: 'font-size:24px' }, next.aside > 0 ? money(next.aside) : 'Nothing to set aside'),
-          h('span', { class: 'muted', style: 'font-size:14px' }, next.aside > 0 ? `Set aside by ${fmtLong(next.due)} · ${daysUntil(next.due)} days` : `No profit this quarter so far. Due date: ${fmtLong(next.due)}.`),
-          h('a', { href: '#/money' }, 'See how it’s worked out')) : null,
-        (losing.length || loose.length || service.length) ? h('section', { class: 'panel' }, h('h2', {}, 'Needs a look'),
-          service.map(({ i, s }) => h('a', { href: '#/maintenance' }, `${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`)),
-          loose.length ? h('a', { href: '#/receipts' }, `${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`) : null,
-          losing.length ? h('a', { href: '#/trips?sort=worst' }, `${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`) : null) : null,
         P.homeShows('diesel') ? Dash.dieselPrice(d) : null,
         P.homeShows('cats') ? Dash.expenseBars(ctx, d) : null)));
 }
@@ -167,6 +176,38 @@ function tripCard(ctx, t, c, be) {
 }
 
 /* ---------------- Fuel ---------------- */
+/** The top of Fuel: what fuel really cost, per mile, the diesel price and mpg lately, and the split by type. */
+function fuelHead(d, T) {
+  if (!d.fuel.length) return null;
+  const diesel = d.fuel.filter(f => f.type === 'diesel');
+  // "Lately" counts back from the latest fill, so a past year shows its last month, not an empty one.
+  const last = diesel.reduce((a, f) => (f.date > a ? f.date : a), '');
+  const back = days => new Date(Date.parse(last || today()) - days * 864e5).toISOString().slice(0, 10);
+  const recent = diesel.filter(f => f.date > back(30)), prev = diesel.filter(f => f.date <= back(30) && f.date > back(60));
+  const ppgOf = list => { const g = list.reduce((a, f) => a + C.n(f.gal), 0); return g ? list.reduce((a, f) => a + C.n(f.cost), 0) / g : null; };
+  const mpgOf = list => { const full = list.filter(f => !f.partial && C.n(f.miles) && C.n(f.gal)); const g = full.reduce((a, f) => a + C.n(f.gal), 0); return g ? full.reduce((a, f) => a + C.n(f.miles), 0) / g : null; };
+  const p30 = ppgOf(recent), pPrev = ppgOf(prev), m30 = mpgOf(recent);
+  const types = {};
+  for (const f of d.fuel) { const k = f.type in C.FUEL_TYPES ? f.type : 'other'; types[k] = (types[k] || 0) + C.n(f.cost); }
+  const TCOL = { diesel: 'var(--c-chart1)', reefer: 'var(--c-chart3)', def: 'var(--c-chart4)', other: 'var(--c-muted)' };
+  const split = Object.entries(types).sort((a, b) => b[1] - a[1]);
+  const chg = p30 != null && pPrev != null ? p30 - pPrev : null;
+  const stat = (k, v, sub, cls) => h('div', { class: 'fh-stat' }, h('span', {}, k), h('b', {}, v), sub ? h('small', { class: cls || '' }, sub) : null);
+  return h('section', { class: 'fuelhead' },
+    h('div', { class: 'fh-main' },
+      h('span', { class: 'fh-k' }, `Fuel in ${store.year}, after discounts`),
+      h('b', { class: 'fh-big' }, money(T.fuel)),
+      h('span', { class: 'fh-meta' }, T.miles ? [h('b', {}, money(T.fuel / T.miles, true)), ' a mile · '] : '', `${num(diesel.reduce((a, f) => a + C.n(f.gal), 0))} gal of diesel · ${d.fuel.length} stops`),
+      h('div', { class: 'split', role: 'img', 'aria-label': split.map(([k, v]) => `${C.FUEL_TYPES[k] || 'Other'} ${money(v)}`).join(', ') },
+        split.map(([k, v]) => h('i', { style: `width:${(v / T.fuelLog * 100).toFixed(2)}%;background:${TCOL[k]}` }))),
+      h('ul', { class: 'dleg' }, split.map(([k, v]) => h('li', {}, h('i', { style: `background:${TCOL[k]}` }), h('span', {}, C.FUEL_TYPES[k] || 'Other'), h('b', {}, money(v)))))),
+    h('div', { class: 'fh-stats' },
+      stat('Diesel, latest 30 days', p30 != null ? '$' + p30.toFixed(3) : (T.ppg ? '$' + T.ppg.toFixed(3) : '—'),
+        chg != null ? `${chg > 0 ? '▲' : chg < 0 ? '▼' : ''} ${Math.abs(chg * 100).toFixed(1)}¢ from the month before` : (T.ppg ? 'a gallon, this year' : ''), chg > 0.005 ? 'up' : chg < -0.005 ? 'down' : ''),
+      stat('Mileage', m30 ? num(m30, 2) + ' mpg' : T.mpg ? num(T.mpg, 2) + ' mpg' : '—', m30 && T.mpg ? `latest 30 days · ${num(T.mpg, 2)} for the year` : 'full fills only'),
+      T.disc ? stat('Fuel discounts', money(T.disc), `${Math.round(T.disc / (T.fuelLog || 1) * 100)}% off the pump, from settlements`) : stat('At the pump', money(T.fuelLog), 'before any discounts')));
+}
+
 export function fuel(ctx, q) {
   const d = D(), T = C.totals(d), type = q.type || 'all';
   const list = d.fuel.filter(f => type === 'all' || f.type === type);
@@ -176,8 +217,7 @@ export function fuel(ctx, q) {
   const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(type === k), onclick: () => ctx.go(`fuel?type=${k}`, { replace: true }) }, label);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('Fuel', store.year, yearPicker(), addBtn(ctx, 'fuel', 'Fuel')),
-    h('section', { class: 'kpis' }, kpi('Spent', money(cost), `${num(gal)} gal`), kpi('Diesel price', T.ppg ? money(T.ppg, true) : '—', 'per gallon'), kpi('Mileage', T.mpg ? num(T.mpg, 2) + ' mpg' : '—', 'full fills'),
-      T.disc ? kpi('Prime discounts', money(T.disc), 'from settlements') : null),
+    fuelHead(d, T),
     h('div', { class: 'pills' }, pill('all', 'All'), pill('diesel', 'Diesel'), P.on('reefer') || d.fuel.some(f => f.type === 'reefer') ? pill('reefer', 'Reefer') : null, pill('def', 'DEF')),
     monthList({ items: list, noun: 'fuel stops', row: r => entryRow(ctx, 'fuel', r), amount: r => C.n(r.cost), text: r => [r.loc, r.trip, r.type, r.cost, r.gal].join(' ') }),
     P.on('byState') && Object.keys(byState).length > 1 ? h('section', { class: 'panel' }, h('h2', {}, 'Diesel gallons by state'),
@@ -413,7 +453,8 @@ const SET_TABS = [
   ['data', 'Your data', 'Backups, importing records and updates'],
 ];
 export function settings(ctx, q = {}) {
-  const tabs = SET_TABS.filter(([id]) => (id !== 'people' || ctx.isAdmin) && (id !== 'data' || ctx.isOwner || (ctx.isAdmin && ctx.session.workspace.mode === 'selfhost')));
+  const tabs = ctx.demo ? SET_TABS.filter(([id]) => id === 'business' || id === 'run')
+    : SET_TABS.filter(([id]) => (id !== 'people' || ctx.isAdmin) && (id !== 'data' || ctx.isOwner || (ctx.isAdmin && ctx.session.workspace.mode === 'selfhost')));
   const tab = tabs.some(t => t[0] === q.s) ? q.s : tabs[0][0];
   const cards = ctx.cards;
   const slot = (promise) => { const el = h('div'); promise.then(c => el.replaceWith(c)).catch(() => el.remove()); return el; };
@@ -435,7 +476,7 @@ export function settings(ctx, q = {}) {
       try { await saveMeta('meta/company', Object.fromEntries(new FormData(co))); save.disabled = true; toast('Business details saved.'); } catch (x) { toast(x.message); }
     });
     body = [h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of every report and the tax package.'), co),
-      ctx.isAdmin ? slot(cards.brandingCard()) : null, cards.billingCard()];
+      ctx.isAdmin || ctx.demo ? slot(cards.brandingCard({ demo: ctx.demo })) : null, cards.billingCard()];
   } else if (tab === 'run') body = howYouRunCards(ctx);
   else if (tab === 'people') body = [peopleCard(ctx)];
   else if (tab === 'account') body = [cards.emailCard(), cards.passwordCard(), slot(cards.securityCard())];
@@ -444,7 +485,7 @@ export function settings(ctx, q = {}) {
   const who = h('div', { class: 'set-who' },
     h('span', { class: 'set-av', 'aria-hidden': 'true' }, (u.name || u.username).trim().slice(0, 1).toUpperCase()),
     h('div', {}, h('b', {}, u.name || u.username), h('small', {}, `@${u.username} · ${role} of ${ctx.session.workspace.name}`)),
-    h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out'));
+    ctx.demo ? h('button', { type: 'button', class: 'quiet', onclick: ctx.exitDemo }, 'Exit demo') : h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out'));
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings sections' }, tabs.map(([id, label, note]) =>
     h('a', { href: `#/settings?s=${id}`, 'aria-current': id === tab ? 'page' : null }, h('b', {}, label), h('small', {}, note))));
   const cur = tabs.find(t => t[0] === tab);
@@ -458,7 +499,7 @@ export function settings(ctx, q = {}) {
 /** Features on or off, expense categories (rename, hide, add), and what Home shows. */
 function howYouRunCards(ctx) {
   const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' });
-  const ro = !ctx.canWrite;
+  const ro = !ctx.canWrite && !ctx.demo;
   const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
   function paint() {
     const feats = store.prefs.features || {};

@@ -143,19 +143,3 @@ export function expenseBars(ctx, d) {
     rows.length > 8 ? h('a', { href: '#/expenses' }, `All ${rows.length} categories`) : null);
 }
 
-/* ---------- trips: best and worst ---------- */
-export function bestWorst(ctx, d) {
-  const idx = C.byTrip(d);
-  const list = d.trips.map(t => ({ t, c: C.tripCalc(t, idx) })).sort((a, b) => b.c.kept - a.c.kept);
-  if (list.length < 2) return null;
-  const n = Math.min(3, Math.floor(list.length / 2));
-  const row = ({ t, c }) => h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/trips/${t.id}`) },
-    h('span', { class: 't' }, h('b', {}, [t.pickup, t.delivery].filter(Boolean).join(' → ') || `Trip ${t.trip || ''}`),
-      h('small', {}, [fmtDate(t.date), t.customer, c.rpm != null ? money(c.rpm, true) + '/mi' : ''].filter(Boolean).join(' · '))),
-    h('span', { class: 'amt ' + (c.kept >= 0 ? 'in' : 'out') }, money(c.kept)));
-  return h('section', { class: 'panel' }, h('h2', {}, 'Trips: best and worst'),
-    h('div', { class: 'list bw' },
-      h('div', { class: 'lh' }, h('span', {}, 'Best'), h('span', {}, 'kept')), list.slice(0, n).map(row),
-      h('div', { class: 'lh' }, h('span', {}, 'Lowest'), h('span', {}, 'kept')), list.slice(-n).reverse().map(row)),
-    h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Kept per trip is after that trip’s fuel and expenses. Fixed costs count for the year, not per trip.'));
-}

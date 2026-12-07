@@ -43,7 +43,7 @@ function boot(env = process.env, log = console.log) {
   server.headersTimeout = 30e3;
   server.requestTimeout = 120e3;
   const close = () => new Promise(r => { stopBackups(); stopSweeping(); handler.close(); server.closeAllConnections?.(); server.close(() => { pool.closeAll(); control.close(); r(); }); });
-  return { config, control, pool, server, setupCodes, close, backups };
+  return { config, control, pool, server, setupCodes, close, backups, site: handler.site };
 }
 
 module.exports = { boot };

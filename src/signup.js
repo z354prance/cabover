@@ -75,7 +75,8 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       fs.rmSync(control.workspaceDir(record.id), { recursive: true, force: true });
       throw e;
     }
-    control.setBilling(record.id, { email: su.email, customer: su.stripe_customer, subscription: su.stripe_subscription, status: config.trialDays ? 'trialing' : 'active' });
+    const free = su.source === 'free';
+    control.setBilling(record.id, { email: su.email, customer: su.stripe_customer, subscription: su.stripe_subscription, status: free ? 'free' : config.trialDays ? 'trialing' : 'active' });
     (log.note || log)(`New workspace ${record.slug} for ${su.email}`);
 
     const host = `${record.slug}.${config.baseDomain}`;
@@ -236,7 +237,29 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
     return { email: su.email, link };
   }
 
-  return { handle, workspaceUrl, resendSetup };
+  /**
+   * For the admin dashboard: a workspace at no cost (a friend, a tester, a partner). No card and no Stripe
+   * customer: it never bills and never turns read-only. The person gets the same "finish setting up" link a
+   * paid sign-up gets, and picks the address, username and password themselves.
+   */
+  function startFree({ businessName, email }) {
+    businessName = String(businessName || '').trim(); email = String(email || '').trim().toLowerCase();
+    if (!businessName || businessName.length > 60) throw userError('Enter the business name (60 characters at most).');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw userError('Enter a real email address.');
+    const su = control.startSignup({ businessName, email, source: 'free' });
+    const claim = randomToken(24);
+    control.markPaid(su.id, {}, sha256(claim), Date.now() + CLAIM_DAYS * 864e5);
+    const link = `${config.publicUrl}/welcome?claim=${claim}`;
+    mail(email, 'Your Cabover workspace is ready to set up', [
+      `You've been given a Cabover workspace for ${businessName}, at no cost.`, '',
+      `Choose your workspace address, username and password here (this link works for ${CLAIM_DAYS} days):`, link, '',
+      'No card is needed and you won’t be billed.', '', 'Cabover',
+    ].join('\n'));
+    (log.note || log)(`Free workspace offered to ${email}`);
+    return { email, link };
+  }
+
+  return { handle, workspaceUrl, resendSetup, startFree };
 }
 
 module.exports = { createSite };

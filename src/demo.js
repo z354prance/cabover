@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 
 const SLUG = 'demo';
-const SEED_VERSION = 3;
+const SEED_VERSION = 4;
 const NAME = 'Red Oak Freight (demo)';
 
 /** A small repeatable random number source, so the sample is the same every time. */
@@ -34,22 +34,28 @@ const TEMPLATE = [
   { name: 'Health plan', amt: 92.4, group: 'Health' },
 ];
 
-/** The sample year's records, as [path, data] pairs, from January 1 up to `until`. */
-function sampleYear(year, until) {
+/**
+ * A sample year's records, as [path, data] pairs, from January 1 up to `until`. `ago` is how many years
+ * before the current one this is: earlier years pay a little less, so the business grows year to year.
+ */
+function sampleYear(year, until, ago = 0) {
   const r = rng(year * 31 + SEED_VERSION);
+  const lift = 1 - ago * 0.05;
   const pick = a => a[Math.floor(r() * a.length)];
   const cents = x => Math.round(x * 100) / 100;
   const iso = d => d.toISOString().slice(0, 10);
   const out = [];
-  const put = (kind, id, data) => out.push([`years/${year}/${kind}/${id}`, data]);
-  let odo = 412800 + Math.floor(r() * 4000), lane = Math.floor(r() * LANES.length), tripNo = 70210 + Math.floor(r() * 500);
+  const last = until.toISOString().slice(0, 10);
+  // Nothing dated after `until`: the week in progress shows the loads and fuel so far, and no settlement yet.
+  const put = (kind, id, data) => { if (data.date <= last) out.push([`years/${year}/${kind}/${id}`, data]); };
+  let odo = 412800 - ago * 128000 + Math.floor(r() * 4000), lane = Math.floor(r() * LANES.length), tripNo = 70210 + Math.floor(r() * 500);
   // Week endings: Fridays.
   const first = new Date(Date.UTC(year, 0, 1));
   first.setUTCDate(first.getUTCDate() + ((5 - first.getUTCDay() + 7) % 7));
   if (first.getUTCDate() < 7) first.setUTCDate(first.getUTCDate() + 7); // so the first week's loads fall in this year
   let week = 0;
-  for (let end = first; end <= until; end = new Date(end.getTime() + 7 * 864e5), week++) {
-    const home = week % 6 === 5; // a week home every six weeks
+  for (let end = first; end.getTime() - 6 * 864e5 <= until.getTime() && end.getUTCFullYear() === year; end = new Date(end.getTime() + 7 * 864e5), week++) {
+    const home = week % 6 === 5 && end.getTime() <= until.getTime(); // a week home every six weeks (never the week in progress)
     let weekMiles = 0;
     const nums = [];
     const loads = home ? 0 : 3;
@@ -57,7 +63,7 @@ function sampleYear(year, until) {
       const [from, to, customer] = LANES[lane]; const miles = MILES[lane] + Math.round((r() - 0.5) * 40);
       lane = (lane + 1) % LANES.length;
       const day = new Date(end.getTime() - (6 - i * 2) * 864e5);
-      const lineHaul = cents(miles * (1.3 + r() * 0.25)), fsc = cents(miles * (0.42 + r() * 0.08)), other = r() < 0.15 ? pick([50, 75, 100]) : null;
+      const lineHaul = cents(miles * (1.5 + r() * 0.26) * lift), fsc = cents(miles * (0.44 + r() * 0.08)), other = r() < 0.2 ? pick([75, 100, 150]) : null;
       tripNo += 1 + Math.floor(r() * 9); nums.push(String(tripNo));
       put('trips', `d${week}t${i}`, { trip: String(tripNo), date: iso(day), pickup: from, delivery: to, customer, trailer: `R${53000 + Math.floor(r() * 900)}`,
         lineHaul, fsc, other, revenue: cents(lineHaul + fsc + (other || 0)), actual: miles });
@@ -69,7 +75,7 @@ function sampleYear(year, until) {
     for (let f = 0; f < fills; f++) {
       const miles = f === fills - 1 ? left : Math.round(weekMiles / fills + (r() - 0.5) * 80);
       left -= miles; odo += miles;
-      const gal = cents(miles / (6.6 + r() * 1.0)), ppg = Math.round((3.62 + r() * 0.45) * 1000) / 1000;
+      const gal = cents(miles / (7.1 + r() * 0.9)), ppg = Math.round((3.48 + ago * 0.12 + r() * 0.4) * 1000) / 1000;
       const day = new Date(end.getTime() - (5 - f * 2) * 864e5);
       put('fuel', `d${week}f${f}`, { date: iso(day), type: 'diesel', trip: nums[Math.min(f, nums.length - 1)] || '', loc: pick(STOPS), gal, cost: cents(gal * ppg), ppg, odo, miles, partial: false });
       if (f === 0 && week % 2 === 0) put('fuel', `d${week}def`, { date: iso(day), type: 'def', trip: '', loc: pick(STOPS), gal: 10, cost: cents(10 * (3.9 + r() * 0.6)), ppg: null, odo: null, miles: null, partial: false });
@@ -77,12 +83,12 @@ function sampleYear(year, until) {
     // The settlement week: fixed costs, a fuel discount, and a mileage charge for maintenance.
     const items = TEMPLATE.map(i => ({ ...i }));
     if (weekMiles) items.push({ name: 'Maintenance escrow', amt: cents(weekMiles * 0.06), group: 'Mileage charge' });
-    put('fixed', `d${week}w`, { date: iso(end), items, fuelDiscount: home ? 0 : cents(40 + r() * 70), credits: !home && r() < 0.2 ? [{ name: 'Safety bonus', amt: 100 }] : [],
+    put('fixed', `d${week}w`, { date: iso(end), items, fuelDiscount: home ? 0 : cents(60 + r() * 80), credits: !home && r() < 0.25 ? [{ name: 'Safety bonus', amt: 150 }] : [],
       note: home ? 'Home time' : '', source: 'manual', weeks: 1 });
     // Road expenses.
     const exp = (cat, cost, desc, d = 2, trip = '') => put('expenses', `d${week}e${cat.replace(/\W/g, '')}${Math.floor(r() * 1e6)}`, { date: iso(new Date(end.getTime() - d * 864e5)), cost: cents(cost), cat, desc, trip });
     if (!home) {
-      if (r() < 0.55) exp('Lumper', 75 + r() * 140, 'Unload at receiver', 3, pick(nums));
+      if (r() < 0.35) exp('Lumper', 65 + r() * 110, 'Unload at receiver', 3, pick(nums));
       if (r() < 0.6) exp('Parking & scales', 14.5, 'CAT scale', 4);
       if (r() < 0.35) exp('Tolls', 18 + r() * 60, pick(['PA Turnpike', 'Ohio Turnpike', 'Kansas Turnpike', 'Oklahoma Turnpike']), 1, pick(nums));
       if (r() < 0.25) exp('Washout', 45 + r() * 30, 'Trailer washout', 2, pick(nums));
@@ -92,8 +98,14 @@ function sampleYear(year, until) {
     if (week % 4 === 1) exp('Phone & tech', 89.99, 'Phone & hotspot', 5);
     if (week % 13 === 7) exp('Repairs', 180 + r() * 420, pick(['Air leak repair', 'Brake chamber', 'Headlight & wiring', 'Alternator belt']), 3);
     if (week === 19 || week === 41) exp('Tires', 1260 + r() * 300, 'Two steer tires, mounted', 2);
+    if (!ago && week >= 14 && week <= 25) {
+      // A student rides along for twelve weeks; the carrier pays training pay that more than covers their wages.
+      const wages = home ? 0 : cents(700 + r() * 120);
+      if (wages) put('studentpay', `d${week}sp`, { date: iso(end), student: 'stu1', wages, taxes: cents(wages * 0.0765), workComp: 18.4, other: 0, trainingPay: cents(wages * 1.35), note: '' });
+    }
     if (week % 9 === 3) exp('Supplies', 25 + r() * 45, pick(['Straps & bungees', 'Gloves & wipers', 'Light bulbs & fuses']), 2);
   }
+  if (!ago && until >= new Date(Date.UTC(year, 3, 10))) put('students', 'stu1', { name: 'Jordan Ellis', start: `${year}-04-06`, end: `${year}-06-26`, notes: 'Finished training, now a company driver', date: `${year}-04-06` });
   return out;
 }
 
@@ -114,8 +126,8 @@ function createDemo({ config, control, pool, accountsFor, proxy, log }) {
     const want = `${SEED_VERSION}:${year}`;
     if (ws.getSetting('demo_seed') !== want) {
       ws.db.exec("DELETE FROM docs");
-      const rows = sampleYear(year, now);
-      const odo = rows.reduce((a, [p, d]) => (p.includes('/fuel/') && d.odo > a ? d.odo : a), 0);
+      const rows = [...sampleYear(year - 2, new Date(Date.UTC(year - 2, 11, 31)), 2), ...sampleYear(year - 1, new Date(Date.UTC(year - 1, 11, 31)), 1), ...sampleYear(year, now)];
+      const odo = rows.reduce((a, [p, d]) => (p.startsWith(`years/${year}/fuel/`) && d.odo > a ? d.odo : a), 0);
       const ago = (days) => new Date(now.getTime() - days * 864e5).toISOString().slice(0, 10);
       const service = [
         { id: 'oil', name: 'Oil and filters', everyMiles: 25000, everyMonths: 6, lastOdo: odo - 23400, lastDate: ago(95) },
@@ -128,11 +140,11 @@ function createDemo({ config, control, pool, accountsFor, proxy, log }) {
         ...rows,
         ['meta/maintenance', { items: service }],
         ['meta/fixedTemplate', { items: TEMPLATE }],
-        ['meta/years', { years: [String(year)] }],
+        ['meta/years', { years: [String(year - 2), String(year - 1), String(year)] }],
         ['meta/company', { name: 'Red Oak Freight', owner: 'Sam Rivera' }],
       ]);
       ws.setSetting('demo_seed', want);
-      note(`Live demo filled with a sample ${year}.`);
+      note(`Live demo filled with sample years ${year - 2} to ${year}.`);
     }
     if (!demoUser(acc)) acc.create({ username: 'demo', password: crypto.randomBytes(24).toString('base64url'), displayName: 'Demo visitor', role: 'viewer' });
     const routed = await proxy.add(SLUG, host, `${new URL(config.publicUrl || `https://${config.baseDomain}`).protocol}//${host}`);

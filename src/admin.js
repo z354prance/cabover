@@ -175,6 +175,11 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         audit(op, `new setup link for ${r.email}`);
         return { ok: true, message: `New setup link emailed to ${r.email}.`, link: r.link };
       }
+      case 'free-instance': {
+        const r = site.startFree({ businessName: b.businessName, email: b.email });
+        audit(op, `free workspace offered to ${r.email}`);
+        return { ok: true, message: `Setup link emailed to ${r.email}. It works for 7 days.`, link: r.link };
+      }
       case 'test-email': {
         const to = String(b.to || '').trim();
         if (!to) throw userError('Enter an address to send the test to.');

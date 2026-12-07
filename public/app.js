@@ -139,7 +139,7 @@ async function showHome(s) {
   $who.hidden = true;
   const ledger = await import('/js/main.mjs');
   ledger.mount(s, {
-    brandingCard, emailCard: () => emailCard(s.user), passwordCard, securityCard, billingCard: () => billingCard(s),
+    brandingCard, applyDemoLook, emailCard: () => emailCard(s.user), passwordCard, securityCard, billingCard: () => billingCard(s),
     signOut: async () => {
       const { count } = await import('/js/outbox.mjs');
       const n = await count();
@@ -187,15 +187,32 @@ async function logoImages(file, background) {
   return { logo, icon192: await b64(draw(192, 192, true, 0.16, background), 'image/png'), icon512: await b64(draw(512, 512, true, 0.18, background), 'image/png') };
 }
 
-async function brandingCard() {
+/** In the live demo, a look tried in Settings lasts for the visit only (kept in this tab, never sent). */
+const DEMO_LOOK = 'cabover-demo-look';
+function applyDemoLook() {
+  let t; try { t = JSON.parse(sessionStorage.getItem(DEMO_LOOK) || 'null'); } catch {}
+  if (!t) return;
+  const root = document.documentElement, kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+  for (const [k, [l, d]] of Object.entries(t.colors || {})) root.style.setProperty('--c-' + kebab(k), `light-dark(${l},${d})`);
+  if (t.radius != null) root.style.setProperty('--radius', t.radius + 'px');
+  if (t.fontStack) root.style.setProperty('--font', t.fontStack);
+}
+
+async function brandingCard({ demo = false } = {}) {
   const b = await api('/api/branding');
   let theme = structuredClone(b.theme);
   const look = { preset: 'cabover', accent: null, corners: 'soft', ...(b.theme.look || {}), font: b.theme.font };
   const root = document.documentElement;
   const kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
+  let fontStack = null;
   const preview = () => {
     for (const [k, [l, d]] of Object.entries(theme.colors)) root.style.setProperty('--c-' + kebab(k), `light-dark(${l},${d})`);
     root.style.setProperty('--radius', theme.radius + 'px');
+    if (fontStack) root.style.setProperty('--font', fontStack);
+  };
+  const keepForVisit = () => {
+    try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ colors: theme.colors, radius: theme.radius, fontStack })); } catch {}
+    preview(); done.textContent = 'Applied for this visit. In your own Cabover, Save keeps it for everyone in your business.';
   };
   const warnings = h('div', { 'aria-live': 'polite' });
   const showWarnings = list => warnings.replaceChildren(...list.map(w =>
@@ -227,7 +244,7 @@ async function brandingCard() {
   const removeBtn = h('button', { type: 'button', class: 'quiet', hidden: !b.logo, onclick: async () => {
     await post('/api/branding/logo', {}, 'DELETE'); showLogo(null); removeBtn.hidden = true;
   } }, 'Remove');
-  const logoSection = h('div', { class: 'logo-row' }, logoBox,
+  const logoSection = demo ? h('p', { class: 'muted', style: 'margin:0' }, 'Your own logo shows in the app, on the sign-in page, on the home-screen icon and at the top of every PDF report. Uploading is off in the demo; try a look and colours below.') : h('div', { class: 'logo-row' }, logoBox,
     h('div', { class: 'stack' },
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'quiet', onclick: () => fileIn.click() }, 'Upload logo'), removeBtn, fileIn),
       h('p', { class: 'muted', style: 'margin:0' }, 'Shows in the app, on the sign-in page, on your phone’s home-screen icon and at the top of every PDF report. Square works best.'),
@@ -238,7 +255,7 @@ async function brandingCard() {
   const refreshLook = () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      try { const r = await post('/api/branding/preview', { look }); theme = r.theme; preview(); showWarnings(r.warnings); } catch {}
+      try { const r = await post('/api/branding/preview', { look }); theme = r.theme; fontStack = r.fontStack || null; preview(); showWarnings(r.warnings); } catch {}
     }, 120);
     paint();
   };
@@ -270,9 +287,11 @@ async function brandingCard() {
     h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow), h('label', {}, 'Font', fontSel)),
     warnings,
     h('p', { class: 'error', role: 'alert' }),
-    h('div', { class: 'row set-foot' }, h('button', { type: 'submit' }, 'Save branding'),
-      h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
-  onSubmit(form, async d => afterSave(await post('/api/branding', { name: d.name, shortName: d.shortName, look }, 'PUT')));
+    h('div', { class: 'row set-foot' }, h('button', { type: 'submit' }, demo ? 'Use this look' : 'Save branding'),
+      demo ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
+        : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
+  if (demo) form.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
+  else onSubmit(form, async d => afterSave(await post('/api/branding', { name: d.name, shortName: d.shortName, look }, 'PUT')));
 
   /* --- Advanced: every colour by hand --- */
   const adv = h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: every colour'));
@@ -286,7 +305,8 @@ async function brandingCard() {
         })))));
     const f2 = h('form', {}, h('p', { class: 'muted' }, 'Left box: light mode. Right box: dark mode. Starts from the look above.'), swatches,
       h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Save these colours'));
-    onSubmit(f2, async () => {
+    if (demo) f2.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
+    else onSubmit(f2, async () => {
       const { look: _drop, ...custom } = theme;
       afterSave(await post('/api/branding', { name: form.elements.name.value, theme: { ...custom, font: look.font } }, 'PUT'));
     });

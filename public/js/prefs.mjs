@@ -15,11 +15,9 @@ export const HOME_CARDS = [
   { id: 'week', name: 'This week' },
   { id: 'kpis', name: 'Per mile, this month and fuel' },
   { id: 'chart', name: 'Money in and out, by month' },
-  { id: 'trips', name: 'Trips: best and worst' },
   { id: 'diesel', name: 'Diesel price paid, by month' },
   { id: 'cats', name: 'Where expenses went' },
   { id: 'latest', name: 'Latest entries' },
-  { id: 'tax', name: 'Tax set-aside' },
   { id: 'receipts', name: 'Receipts to sort' },
   { id: 'service', name: 'Maintenance coming due' },
 ];

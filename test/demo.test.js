@@ -12,7 +12,7 @@ test('the demo sample year adds up and stays inside the year', () => {
   for (const [, d] of rows) assert.match(d.date, /^2026-(0[1-9]|1[0-2])-\d\d$/);
   assert.ok(rows.every(([, d]) => d.date <= '2026-12-07'));
   const rev = trips.reduce((a, t) => a + t.revenue, 0), miles = trips.reduce((a, t) => a + t.actual, 0);
-  assert.ok(rev / miles > 1.5 && rev / miles < 2.2, 'about $1.60–2.00 a mile with fuel surcharge');
+  assert.ok(rev / miles > 1.8 && rev / miles < 2.4, 'about $2 a mile with fuel surcharge');
   const diesel = fuel.filter(f => f.type === 'diesel');
   assert.ok(diesel.every(f => f.miles > 0 && f.gal > 0 && f.miles / f.gal > 6 && f.miles / f.gal < 8.5));
   assert.ok(diesel.every((f, i) => i === 0 || f.odo > diesel[i - 1].odo), 'odometer only goes up');
