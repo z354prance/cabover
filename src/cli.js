@@ -7,6 +7,7 @@ const { WorkspacePool } = require('./workspace');
 const { Accounts } = require('./auth');
 const { createProxyHook } = require('./proxy');
 const { issueAdminSetupCode } = require('./admin');
+const { createBackups, restore } = require('./backup');
 
 const USAGE = `Usage: node src/cli.js <command>
   list                              List workspaces
@@ -14,6 +15,9 @@ const USAGE = `Usage: node src/cli.js <command>
   setup-code <slug>                 Print a new setup code (only while it has no users)
   status <slug> <${STATUSES.join('|')}>   Change a workspace's status
   reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")
+  backup-now                        Make an encrypted backup now (and send it offsite if set up)
+  backup-list                       List the backups kept on this server
+  backup-restore <file> <new-dir>   Unpack a backup into an empty folder to use as DATA_DIR (needs the master key)
   admin-setup                       Print a one-hour code to create an admin dashboard account (hosted mode)
   proxy-sync <slug|--all> [remove]  Run the reverse proxy step (Caddy / PROXY_HOOK_CMD / PROXY_HOOK_URL) for a workspace,
                                     or --all to add every open workspace (e.g. after rebuilding the proxy)`;
@@ -25,6 +29,7 @@ function main(argv, env = process.env, out = console.log) {
   const control = new Control(config.dataDir, loadMasterKey(config, out));
   const pool = new WorkspacePool(control);
   let later = null; // async work to run after the databases are closed
+  let keepOpen = false;
   const url = s => config.mode === 'hosted' ? `https://${s}.${config.baseDomain}` : (config.publicUrl || `http://localhost:${config.port}`);
   try {
     if (cmd === 'list') {
@@ -42,6 +47,29 @@ function main(argv, env = process.env, out = console.log) {
       const code = new Accounts(pool.get(need()), config).issueSetupCode();
       out(code ? `Setup code (valid 7 days): ${code}` : 'That workspace already has an owner; use a password reset instead.');
       return code ? 0 : 1;
+    }
+    if (cmd === 'backup-now') {
+      const b = createBackups({ config, control, pool, log: out });
+      keepOpen = true; // the databases stay open until the backup is done
+      return (async () => {
+        try {
+          const st = await b.run('command line');
+          out(st.ok ? `Saved ${st.name} (${Math.round(st.size / 1024)} KB) in ${b.dir}${st.offsite ? ' and sent it offsite' : ''}.` : `Backup failed: ${st.error || st.shipped.filter(x => !x.ok).map(x => x.error).join('; ')}`);
+          return st.ok ? 0 : 1;
+        } finally { pool.closeAll(); control.close(); }
+      })();
+    }
+    if (cmd === 'backup-list') {
+      const b = createBackups({ config, control, pool, log: out });
+      const list = b.listLocal();
+      if (!list.length) out(`No backups in ${b.dir} yet.`);
+      for (const f of list) out(`${f.name}  ${Math.round(f.size / 1024)} KB`);
+      return 0;
+    }
+    if (cmd === 'backup-restore') {
+      const n = restore(slug, rest[0], { masterKey: control.masterKey, passphrase: config.backup.passphrase });
+      out(`Restored ${n} files into ${rest[0]}. Copy your master key there (master.key) or set MASTER_KEY_FILE, then start Cabover with DATA_DIR=${rest[0]}.`);
+      return 0;
     }
     if (cmd === 'admin-setup') {
       if (config.mode !== 'hosted') throw new Error('The admin dashboard is part of hosted mode (CABOVER_MODE=hosted).');
@@ -70,7 +98,7 @@ function main(argv, env = process.env, out = console.log) {
     out(USAGE); return 1;
   } catch (e) { out('Error: ' + e.message); return 1; }
   finally {
-    pool.closeAll(); control.close();
+    if (!keepOpen) { pool.closeAll(); control.close(); }
     if (later) { const run = later; later = null; return run(); } // eslint-disable-line no-unsafe-finally
   }
 

@@ -19,7 +19,7 @@ const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|stu
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
-function createApp({ config, control, pool, log = console.log, stripe, mailer, proxy }) {
+function createApp({ config, control, pool, log = console.log, stripe, mailer, proxy, backups }) {
   // Notable events and problems are also kept in the control database for the admin dashboard.
   const print = log;
   const text = a => a.map(x => (x instanceof Error ? x.stack || x.message : String(x))).join(' ');
@@ -39,7 +39,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   // Links in emails are built only from configured addresses, never from the request's Host header.
   const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
   const mail = (to, subject, body) => mailer.send({ to, subject, text: body }).catch(e => log.error('email failed:', e.message));
-  const admin = config.mode === 'hosted' ? createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log }) : null;
+  const admin = config.mode === 'hosted' ? createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log, backups }) : null;
   const isAdminHost = req => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '') === 'admin.' + config.baseDomain;
   const isRoot = req => { const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''); return h === config.baseDomain || h === 'www.' + config.baseDomain; };
   const streams = new Set();

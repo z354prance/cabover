@@ -128,23 +128,77 @@ Open the dashboard, enter the code, choose a username and password, and add the 
 app (Google Authenticator, Authy, 1Password, Bitwarden). Signing in always needs the password **and** the current
 6-digit code. Run `admin-setup` again to add another admin.
 
-**Restart** only brings Cabover back if something restarts it: Docker's `restart: unless-stopped` (in
-`docker-compose.yml`) or systemd's `Restart=always`.
+**Restart** only brings Cabover back if something restarts it: Podman's unit (`Restart=always`, see section 7),
+Docker's `restart: unless-stopped` (in `docker-compose.yml`), or any other systemd `Restart=always`.
 
-## 6. Start it
+## 6. Backups
+
+Cabover backs itself up every 24 hours (`BACKUP_EVERY_HOURS`, 0 turns it off): every workspace, its receipt files and
+the list of customers, in one encrypted file (`cabover-<date>.cbk`). It keeps the newest 7 (`BACKUP_KEEP`) in
+`DATA_DIR/backups` (`BACKUP_DIR`). The dashboard shows the last backup, has a **Back up now** button, and warns when a
+backup fails, is overdue, or only exists on this server.
+
+**The master key is never in a backup.** Restoring needs the backup file *and* the master key, so keep a copy of the
+key in your password manager. With `BACKUP_PASSPHRASE` set, backups are locked with that phrase instead, and
+restoring needs both.
+
+**Offsite.** A copy on the same server won't survive losing the server. When there's a place for them, set either:
+
+- an S3-compatible bucket: `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`,
+  `BACKUP_S3_SECRET_KEY` (optional `BACKUP_S3_PREFIX`, default `cabover/`; `BACKUP_KEEP_REMOTE`, default 30).
+  Backblaze B2, Cloudflare R2, Wasabi and AWS S3 all work. Give the key access to that one bucket only.
+- `BACKUP_CMD`: a program run with the backup file's path, e.g. a script that calls `rsync` or `rclone`. It runs
+  inside the container, so the tool must be there too; the bucket settings need nothing extra.
+
+The files are encrypted before they leave, so the bucket's owner can't read them.
+
+**Restore:**
+
+```
+node src/cli.js backup-list
+node src/cli.js backup-restore data/backups/cabover-2026-12-06T08-00-00.cbk /srv/cabover-restored
+# then start Cabover with DATA_DIR=/srv/cabover-restored and the same master key
+```
+
+## 7. Podman (recommended on the server)
+
+`deploy/podman/cabover.container` runs Cabover as a rootless container under systemd: no root daemon, starts on
+boot, restarts on crash or from the dashboard. The steps are at the top of that file. In short:
+
+```
+podman build -t localhost/cabover:latest .
+head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -   # and save it in your password manager
+mkdir -p ~/.config/cabover ~/.config/containers/systemd
+cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env && chmod 600 ~/.config/cabover/cabover.env
+cp deploy/podman/cabover.container ~/.config/containers/systemd/
+systemctl --user daemon-reload && systemctl --user start cabover
+sudo loginctl enable-linger $USER
+```
+
+Caddy stays on the server itself (it needs ports 80 and 443). The container shares the server's network and Cabover
+listens on 127.0.0.1 only (`HOST=127.0.0.1`), so Caddy reaches it and its admin API without either being public.
+
+To update: `git pull`, `podman build -t localhost/cabover:latest .`, `systemctl --user restart cabover`.
+Commands: `podman exec cabover node src/cli.js admin-setup`. Logs: `journalctl --user -u cabover -f`.
+
+Docker works the same way (`docker-compose.yml`); self-hosted exports keep using Docker because more people have it.
+
+## 8. Start it
 
 ```
 CABOVER_MODE=hosted
 BASE_DOMAIN=cabover.cc
 PUBLIC_URL=https://cabover.cc
 TRUST_PROXY=1
-MASTER_KEY_FILE=/secrets/cabover-master.key     # keep it out of the data backups
+MASTER_KEY_FILE=/secrets/cabover-master.key     # keep it out of the data folder (Podman: a secret)
 STRIPE_SECRET_KEY=sk_live_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PRICE_ID=price_...
 SMTP_URL=smtps://notice%40cabover.cc:YOUR-MAIL-PASSWORD@mail.spacemail.com:465
 MAIL_FROM=Cabover <notice@cabover.cc>
 CADDY_ADMIN_URL=http://127.0.0.1:2019
+HOST=127.0.0.1
+# BACKUP_S3_... once there's a place for offsite backups (section 6)
 ```
 
 ## How a sign-up flows

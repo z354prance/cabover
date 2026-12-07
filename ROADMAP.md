@@ -48,7 +48,8 @@ workspaces, encryption and theming from day one.
 - [x] Forgot-password emails (any user with an email on file), and a command-line reset link
 - [x] Caddy: a route per workspace through its admin API, certificates handled by Caddy
 - [x] Admin dashboard: health, workspaces, sign-ups, problems with one-click fixes, authenticator sign-in
-- [ ] Encrypted offsite backups, shown in the admin dashboard
+- [x] Encrypted backups (local, S3-compatible bucket or a command), shown in the admin dashboard
+- [x] Rootless Podman unit for the hosted server
 - [ ] Terms of service and privacy policy
 
 ## Later

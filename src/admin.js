@@ -58,7 +58,7 @@ function issueAdminSetupCode(control) {
   return code;
 }
 
-function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log }) {
+function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log, backups }) {
   const db = control.db;
   const q = {
     count: db.prepare('SELECT COUNT(*) AS n FROM operators WHERE disabled=0'),
@@ -115,6 +115,11 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       stripe: { configured: !!stripe, lastEvent: ev.t || null, events: ev.n },
       proxy: { enabled: proxy.enabled, caddy: caddy ? { ok: caddy.ok, error: caddy.error || null, routes: caddy.routes?.length ?? null } : null },
       masterKeyInData: keyInData,
+      backup: backups ? {
+        last: backups.status(), lastOk: backups.lastOk(), everyHours: config.backup.everyHours, dir: config.backup.dir,
+        offsite: [config.backup.s3 ? 'bucket' : null, config.backup.cmd ? 'command' : null].filter(Boolean),
+        kept: backups.listLocal().length, passphrase: !!config.backup.passphrase,
+      } : null,
     };
     return { health, workspaces, signups, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
   }
@@ -135,7 +140,15 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     for (const s of signups.filter(x => x.state === 'ready' && now - x.created > 864e5)) add('warn', `${s.business} paid but hasn’t finished setup`, `${s.email} · paid ${Math.round((now - s.created) / 864e5)} days ago`, { action: 'resend-setup', id: s.id, label: 'Email a new setup link' });
     if (health.stripe.configured && signups.some(x => x.state === 'pending' && now - x.created > 3600e3 && now - x.created < 7 * 864e5) && (!health.stripe.lastEvent || now - health.stripe.lastEvent > 7 * 864e5))
       add('warn', 'No Stripe events in a week', 'People started checkout, but Stripe hasn’t sent any events. Check the webhook endpoint and STRIPE_WEBHOOK_SECRET.');
-    const otherErrors = errors24.filter(l => !/email failed/.test(l.msg));
+    const bk = health.backup;
+    if (bk) {
+      const fix = { action: 'backup-now', label: 'Back up now' };
+      if (!bk.everyHours) add('warn', 'Automatic backups are off', 'BACKUP_EVERY_HOURS is 0.', fix);
+      if (bk.last && !bk.last.ok) add('error', 'The last backup had a problem', bk.last.error || (bk.last.shipped || []).filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; '), fix);
+      else if (bk.everyHours && health.uptime > 3600e3 && (!bk.lastOk || now - bk.lastOk.at > 2 * bk.everyHours * 3600e3)) add('error', bk.lastOk ? 'Backups are overdue' : 'No backup yet', bk.lastOk ? `Last good backup ${Math.round((now - bk.lastOk.at) / 3600e3)} hours ago.` : 'Nothing has been backed up since Cabover started.', fix);
+      if (!bk.offsite.length) add('warn', 'Backups stay on this server', `They’re saved in ${bk.dir}, which won’t help if the server is lost. Set BACKUP_S3_* (a bucket) or BACKUP_CMD (e.g. rclone) once there’s a place for them.`);
+    }
+    const otherErrors = errors24.filter(l => !/email failed|backup/.test(l.msg));
     if (otherErrors.length) add('warn', `${otherErrors.length} error${otherErrors.length > 1 ? 's' : ''} logged in the last day`, otherErrors[0].msg.split('\n')[0]);
     return out;
   }
@@ -189,6 +202,12 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         await mailer.send({ to, subject: 'Cabover test email', text: `This is a test from your Cabover server (${config.baseDomain}). If you got it, email works.\n\nCabover` });
         audit(op, `test email to ${to}`);
         return { ok: true, message: mailer.enabled ? `Sent to ${to}.` : 'Email isn’t set up, so the message was written to the log instead.' };
+      }
+      case 'backup-now': {
+        if (!backups) throw userError('Backups aren’t available.', 409);
+        audit(op, 'backup requested');
+        const st = await backups.run('admin dashboard');
+        return { ok: st.ok, message: st.ok ? `Backup ${st.name} saved (${Math.round(st.size / 1024)} KB)${st.offsite ? ' and sent offsite' : ' on this server'}.` : `Backup problem: ${st.error || st.shipped.filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; ')}` };
       }
       case 'prune-signups': {
         const n = control.pruneSignups(30 * 864e5);

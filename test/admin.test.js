@@ -70,6 +70,12 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   assert.equal(r.status, 409, 'no owner yet');
   assert.equal((await adm.post('/api/action', { action: 'nope' })).status, 400);
   assert.equal((await adm.post('/api/action', { action: 'prune-signups' })).json.ok, true);
+  r = await adm.post('/api/action', { action: 'backup-now' });
+  assert.equal(r.json.ok, true, r.text);
+  assert.match(r.json.message, /on this server/);
+  r = await adm.get('/api/overview');
+  assert.ok(r.json.health.backup.lastOk, 'the dashboard shows the backup');
+  assert.ok(r.json.problems.some(p => /Backups stay on this server/.test(p.title)));
   assert.equal((await adm.post('/api/action', { action: 'set-status', slug: 'acme', status: 'active' }, { Origin: 'https://evil.test' })).status, 403);
   r = await adm.get('/api/overview');
   assert.ok(r.json.log.some(l => /admin boss: acme status active -> readonly/.test(l.msg)), 'actions are logged');

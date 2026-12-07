@@ -1,0 +1,41 @@
+# Cabover as a rootless Podman container, run by systemd (Quadlet). Needs Podman 4.4 or newer.
+#
+#   1. Build the image:          podman build -t localhost/cabover:latest .
+#   2. Store the master key:     head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -
+#                                (also save a copy in your password manager: backups can't be read without it)
+#   3. Settings:                 mkdir -p ~/.config/cabover && cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env
+#                                chmod 600 ~/.config/cabover/cabover.env   # then fill it in
+#   4. Install this unit:        mkdir -p ~/.config/containers/systemd && cp deploy/podman/cabover.container ~/.config/containers/systemd/
+#   5. Start it:                 systemctl --user daemon-reload && systemctl --user start cabover
+#   6. Keep it running after you log out:   sudo loginctl enable-linger $USER
+#
+# Logs: journalctl --user -u cabover -f      Commands: podman exec cabover node src/cli.js list
+[Unit]
+Description=Cabover
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=cabover
+Image=localhost/cabover:latest
+# Your own user inside the container too, so files in the volume belong to you.
+UserNS=keep-id
+# Shares the server's network so Cabover and Caddy reach each other on 127.0.0.1 (Caddy's admin API
+# only listens there). HOST keeps Cabover itself off the public internet: only Caddy talks to it.
+Network=host
+Environment=HOST=127.0.0.1
+Volume=cabover-data:/data:Z
+Secret=cabover-master-key,type=mount,target=/run/secrets/cabover-master.key,mode=0400,uid=%U
+Environment=MASTER_KEY_FILE=/run/secrets/cabover-master.key
+EnvironmentFile=%h/.config/cabover/cabover.env
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+# Brings Cabover back after a crash, a reboot, or the admin dashboard's Restart button.
+Restart=always
+RestartSec=3
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
