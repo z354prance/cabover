@@ -40,8 +40,9 @@ everything, but can't change anything. Paying again turns it back on. Nothing is
 
 ## 3. Email
 
-Cabover sends two emails: "your workspace is ready" (with a link to finish setup, valid 7 days) and "you're all set"
-(address and username, never the password). It sends them through your own mail server:
+Cabover sends: "your workspace is ready" (with a link to finish setup, valid 7 days), "you're all set"
+(address and username, never the password), password reset links (valid one hour, once) and a notice when a
+password changes. The owner's sign-up email is saved for resets; other users add theirs under **Your email**. It sends them through your own mail server:
 
 ```
 SMTP_URL=smtps://hello%40cabover.cc:PASSWORD@mail.example.com:465    # implicit TLS

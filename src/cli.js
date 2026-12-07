@@ -10,7 +10,8 @@ const USAGE = `Usage: node src/cli.js <command>
   list                              List workspaces
   create <slug> [name...]           Create a workspace and print its one-time setup code
   setup-code <slug>                 Print a new setup code (only while it has no users)
-  status <slug> <${STATUSES.join('|')}>   Change a workspace's status`;
+  status <slug> <${STATUSES.join('|')}>   Change a workspace's status
+  reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")`;
 
 function main(argv, env = process.env, out = console.log) {
   const [cmd, slug, ...rest] = argv;
@@ -18,7 +19,7 @@ function main(argv, env = process.env, out = console.log) {
   const config = loadConfig(env);
   const control = new Control(config.dataDir, loadMasterKey(config, out));
   const pool = new WorkspacePool(control);
-  const url = s => config.mode === 'hosted' ? `https://${s}.${config.baseDomain}` : `http://localhost:${config.port}`;
+  const url = s => config.mode === 'hosted' ? `https://${s}.${config.baseDomain}` : (config.publicUrl || `http://localhost:${config.port}`);
   try {
     if (cmd === 'list') {
       for (const w of control.list()) out(`${w.slug.padEnd(24)} ${w.status.padEnd(9)} ${w.name}`);
@@ -35,6 +36,13 @@ function main(argv, env = process.env, out = console.log) {
       const code = new Accounts(pool.get(need()), config).issueSetupCode();
       out(code ? `Setup code (valid 7 days): ${code}` : 'That workspace already has an owner; use a password reset instead.');
       return code ? 0 : 1;
+    }
+    if (cmd === 'reset-link') {
+      const w = need(), acc = new Accounts(pool.get(w), config);
+      const u = acc.q.byName.get(String(rest[0] || '').toLowerCase());
+      if (!u) throw new Error(`No user called "${rest[0]}" in ${w.slug}.`);
+      out(`Reset link for ${u.username} (valid 1 hour, once):\n${url(w.slug)}/reset?t=${acc.issueReset(u.id)}`);
+      return 0;
     }
     if (cmd === 'status') { const w = need(); control.setStatus(w.id, rest[0]); out(`${w.slug} is now ${rest[0]}.`); return 0; }
     out(USAGE); return 1;

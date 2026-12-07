@@ -186,3 +186,58 @@ test('the mailer refuses to log in over an unencrypted connection', async t => {
   assert.equal(smtp.auths.length, 0, 'no password was sent');
   assert.throws(() => createMailer({ url: 'http://x' }));
 });
+
+test('forgot password: emailed one-hour link, no account fishing, signs out everywhere', async t => {
+  const smtp = await fakeSmtp();
+  const env = { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', SMTP_URL: `smtp://127.0.0.1:${smtp.port}?insecure=1` };
+  const s = await start(env);
+  t.after(async () => { await s.stop(); await smtp.close(); });
+  const { main: cli } = require('../src/cli');
+  const lines = [];
+  cli(['create', 'acme', 'Acme'], { ...env, DATA_DIR: s.dataDir }, l => lines.push(l));
+  const code = lines.join('\n').match(/: (\S+-\S+)$/m)[1];
+  const jo = s.client('acme.cabover.test');
+  await jo.post('/api/setup', { code, username: 'jo', password: 'original password here' });
+  assert.equal((await jo.put('/api/me', { email: 'bad' })).status, 400);
+  assert.equal((await jo.put('/api/me', { email: 'Jo@Acme.test' })).json.email, 'Jo@Acme.test');
+  assert.equal((await jo.get('/api/session')).json.resetByEmail, true);
+
+  const anon = s.client('acme.cabover.test');
+  const known = await anon.post('/api/password/forgot', { who: 'jo@acme.test' });
+  const unknown = await anon.post('/api/password/forgot', { who: 'nobody' });
+  assert.equal(known.status, 200);
+  assert.deepEqual(known.json, unknown.json, 'same answer either way');
+  assert.ok(await until(() => smtp.messages.length === 1));
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(smtp.messages.length, 1, 'no email for an unknown account');
+  const link = new URL(smtp.body(smtp.messages[0]).match(/https:\/\/\S+/)[0]);
+  assert.equal(link.host, 'acme.cabover.test', 'the link uses the workspace address, not the request header');
+  const token = link.searchParams.get('t');
+
+  // A forged Host header can't redirect the link elsewhere.
+  await s.client('acme.cabover.test').post('/api/password/forgot', { who: 'jo' }, { 'X-Forwarded-Host': 'evil.test' });
+  assert.ok(await until(() => smtp.messages.length === 2));
+  assert.ok(!smtp.messages[1].includes('evil'));
+
+  assert.equal((await anon.post('/api/password/reset', { token, password: 'short' })).status, 400);
+  assert.equal((await anon.post('/api/password/reset', { token, password: 'a brand new password' })).status, 200);
+  assert.equal((await anon.post('/api/password/reset', { token, password: 'another new password' })).status, 400, 'links work once');
+  assert.equal((await jo.get('/api/doc?p=x/1')).status, 401, 'old sessions are signed out');
+  assert.equal((await anon.post('/api/login', { username: 'jo', password: 'a brand new password' })).status, 200);
+  assert.ok(await until(() => smtp.messages.some(m => /password was changed/.test(m))));
+  assert.match((await anon.get('/reset')).text, /<title>Cabover<\/title>/);
+});
+
+test('self-hosted reset without email: the command line prints a link', async t => {
+  const s = await start();
+  t.after(s.stop);
+  const web = s.client();
+  await web.post('/api/setup', { code: s.app.setupCodes.default, username: 'jo', password: 'original password here' });
+  assert.equal((await web.get('/api/session')).json.resetByEmail, false);
+  const { main: cli } = require('../src/cli');
+  const out = [];
+  assert.equal(cli(['reset-link', 'default', 'jo'], { DATA_DIR: s.dataDir }, l => out.push(l)), 0);
+  const token = out.join('\n').match(/reset\?t=([a-f0-9]+)/)[1];
+  assert.equal((await web.post('/api/password/reset', { token, password: 'a brand new password' })).status, 200);
+  assert.equal((await web.post('/api/login', { username: 'jo', password: 'a brand new password' })).status, 200);
+});

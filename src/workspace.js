@@ -22,8 +22,14 @@ CREATE TABLE IF NOT EXISTS users(
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created INTEGER NOT NULL, expires INTEGER NOT NULL, agent TEXT);
+CREATE TABLE IF NOT EXISTS resets(
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
+    // Schema 2: an optional email per user for password resets, stored encrypted plus a hash for lookups.
+    const cols = this.db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+    if (!cols.includes('email_hash')) this.db.exec('ALTER TABLE users ADD COLUMN email_hash TEXT; ALTER TABLE users ADD COLUMN email_enc BLOB; CREATE INDEX IF NOT EXISTS users_email ON users(email_hash);');
+    this.db.exec("UPDATE meta SET value='2' WHERE key='schema' AND value='1'");
     this.q = {
       get: this.db.prepare('SELECT data FROM docs WHERE path=?'),
       list: this.db.prepare('SELECT id, path, data FROM docs WHERE coll=? ORDER BY id'),

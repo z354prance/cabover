@@ -17,11 +17,15 @@ const BRAND = path.join(__dirname, '..', 'brand');
 function createApp({ config, control, pool, log = console.log, stripe, mailer }) {
   const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
   const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
+  const forgotLimit = new Limiter({ max: 5, windowMs: 60 * 60e3 });
   const accounts = new WeakMap();
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
   if (stripe === undefined) stripe = config.stripe ? createStripe(config.stripe) : null;
   if (mailer === undefined) mailer = createMailer({ url: config.smtpUrl, from: config.mailFrom, log });
   const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, log }) : null;
+  // Links in emails are built only from configured addresses, never from the request's Host header.
+  const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
+  const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => log('email failed:', e.message));
   const isRoot = req => { const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''); return h === config.baseDomain || h === 'www.' + config.baseDomain; };
   const streams = new Set();
   const ping = setInterval(() => { for (const s of streams) s.write(': ping\n\n'); }, 25e3); ping.unref();
@@ -99,7 +103,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
     if (method === 'GET' && route === '/api/session') {
       return send(res, 200, {
         workspace: { name: record.name, slug: record.slug, status: record.status, mode: config.mode },
-        setupNeeded: acc.count() === 0, user,
+        setupNeeded: acc.count() === 0, user: user && { ...user, email: acc.emailOf(user.id) },
+        resetByEmail: mailer.enabled && !!trustedBase(record),
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
       });
     }
@@ -129,6 +134,38 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
       return send(res, 200, { user: u });
     }
 
+    if (method === 'POST' && route === '/api/password/forgot') {
+      const ip = clientIp(req, config.trustProxy);
+      const b = await readJSON(req);
+      const who = String(b.who || '').trim().toLowerCase().slice(0, 200);
+      const base = trustedBase(record);
+      // Same answer whether or not the account exists, so this can't be used to find accounts.
+      const reply = { ok: true, message: 'If that account has an email address on file, a reset link is on its way. It works for one hour.' };
+      if (forgotLimit.blocked(ip) || forgotLimit.blocked(record.id + ':' + who)) return send(res, 200, reply);
+      forgotLimit.fail(ip); forgotLimit.fail(record.id + ':' + who);
+      if (mailer.enabled && base) {
+        for (const t of acc.resetTargets(who)) {
+          mail(t.email, 'Reset your Cabover password', [
+            `Someone asked to reset the password for ${t.user.username} at ${record.name}.`, '',
+            'Choose a new password here (the link works for one hour, once):', `${base}/reset?t=${acc.issueReset(t.user.id)}`, '',
+            'If you didn’t ask for this, ignore this email. Your password stays the same.', '', 'Cabover',
+          ].join('\n'));
+        }
+      }
+      await slow();
+      return send(res, 200, reply);
+    }
+    if (method === 'POST' && route === '/api/password/reset') {
+      const ip = clientIp(req, config.trustProxy);
+      if (byIp.blocked(ip)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes and try again.' });
+      const b = await readJSON(req);
+      let u;
+      try { u = acc.useReset(b.token, b.password); } catch (e) { if (e.status === 400 && /expired/.test(e.message)) byIp.fail(ip); throw e; }
+      const to = acc.emailOf(u.id);
+      if (to) mail(to, 'Your Cabover password was changed', `The password for ${u.username} at ${record.name} was just changed, and every device was signed out.\n\nIf this wasn’t you, contact your workspace owner right away.\n\nCabover`);
+      return send(res, 200, { ok: true });
+    }
+
     if (method === 'POST' && route === '/api/logout') { acc.endSession(token); clearSession(req, res); return send(res, 200, { ok: true }); }
 
     /* ---- everything below needs a signed-in user ---- */
@@ -136,6 +173,11 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
     const need = role => { if (!can(user.role, role)) throw userError('Your role can’t do that.', 403); };
     const writable = () => { if (record.status !== 'active') throw userError('This workspace is read-only right now. You can still view and export everything.', 423); };
 
+    if (method === 'PUT' && route === '/api/me') {
+      const b = await readJSON(req);
+      if (b.email !== undefined) acc.setEmail(user.id, b.email);
+      return send(res, 200, { ok: true, email: acc.emailOf(user.id) });
+    }
     if (method === 'POST' && route === '/api/logout-others') { acc.endOtherSessions(user.id, token); return send(res, 200, { ok: true }); }
     if (method === 'POST' && route === '/api/password') {
       const b = await readJSON(req);
@@ -201,7 +243,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
     if (route.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
 
     /* ---- the app's pages ---- */
-    if ((method === 'GET' || method === 'HEAD') && serveStatic(res, PUBLIC, route === '/' ? '/index.html' : route)) return;
+    if ((method === 'GET' || method === 'HEAD') && serveStatic(res, PUBLIC, route === '/' || route === '/reset' ? '/index.html' : route)) return;
     return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
   }
 

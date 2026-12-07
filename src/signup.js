@@ -142,6 +142,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
       const ws = pool.get(record), acc = accountsFor(ws);
       if (acc.count() > 0) { control.markClaimed(su.id); send(res, 409, { error: 'This workspace already has an owner. Sign in instead.' }); return true; }
       const owner = acc.create({ username: b.username, password: b.password, displayName: b.displayName, role: 'owner' });
+      acc.setEmail(owner.id, su.email); // for password resets
       control.markClaimed(su.id);
       // A one-time pass that signs them straight in at their own address (cookies can't cross subdomains).
       const pass = randomToken(24);

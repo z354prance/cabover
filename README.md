@@ -43,7 +43,7 @@ npm test
 | `MASTER_KEY` | (none) | The master key itself, base64, instead of a file |
 | `CABOVER_MODE` | `selfhost` | `hosted` runs many workspaces by subdomain |
 | `BASE_DOMAIN` | (none) | Hosted mode: workspaces live at `<slug>.BASE_DOMAIN` |
-| `PUBLIC_URL` | `https://BASE_DOMAIN` | Hosted mode: address of the sign-up site |
+| `PUBLIC_URL` | `https://BASE_DOMAIN` (hosted) | Hosted: address of the sign-up site. Self-hosted: your Cabover address, e.g. `https://books.example.com`; with `SMTP_URL`, it turns on forgot-password emails |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` | (none) | Hosted mode: turn on paid sign-ups. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `TRIAL_DAYS` | `14` | Free trial length for new sign-ups |
 | `PRICE_LABEL` | `$15/month` | Price shown on the sign-up pages (Stripe's price is what's charged) |
@@ -51,6 +51,10 @@ npm test
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
 Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.
+
+**Forgot your password?** With `PUBLIC_URL` and `SMTP_URL` set, the sign-in page can email a reset link to the
+address saved under **Your email**. Without them, print a one-hour link from the server:
+`node src/cli.js reset-link default YOUR-USERNAME` (in Docker: `docker exec cabover node src/cli.js reset-link default YOUR-USERNAME`).
 
 ## Hosted mode
 

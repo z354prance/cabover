@@ -43,6 +43,7 @@ function onSubmit(form, fn) {
 async function start() {
   const s = await api('/api/session');
   document.title = s.workspace.name;
+  if (location.pathname === '/reset') return showReset(s);
   if (s.setupNeeded) return showSetup(s);
   if (!s.user) return showLogin(s);
   return showHome(s);
@@ -74,7 +75,40 @@ function showLogin(s) {
     h('p', { class: 'error', role: 'alert' }),
     h('button', { type: 'submit' }, 'Sign in'));
   onSubmit(form, async d => { await post('/api/login', d); start(); });
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form));
+  const forgot = h('button', { type: 'button', class: 'link', onclick: () => showForgot(s) }, 'Forgot your password?');
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form, forgot));
+}
+
+function showForgot(s) {
+  const back = h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back to sign in');
+  if (!s.resetByEmail) {
+    return $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+      h('p', {}, 'Ask the owner of this workspace to help, or if you run Cabover yourself, print a reset link with:'),
+      h('p', {}, h('code', {}, 'node src/cli.js reset-link default YOUR-USERNAME')), back));
+  }
+  const done = h('p', { class: 'ok', 'aria-live': 'polite' });
+  const form = h('form', {},
+    field('Username or email', { name: 'who', required: true, autocomplete: 'username', autofocus: true }),
+    h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Email me a reset link'), done);
+  onSubmit(form, async d => { done.textContent = (await post('/api/password/forgot', d)).message; });
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+    h('p', { class: 'muted' }, 'We’ll email a link to choose a new one.'), form, back));
+}
+
+function showReset(s) {
+  const token = new URLSearchParams(location.search).get('t') || '';
+  history.replaceState(null, '', '/reset'); // keep the token out of the address bar and history
+  const form = h('form', {},
+    field('New password (10 characters or more)', { name: 'password', type: 'password', required: true, minlength: 10, autocomplete: 'new-password', autofocus: true }),
+    h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Set new password'));
+  onSubmit(form, async d => {
+    await post('/api/password/reset', { token, password: d.password });
+    history.replaceState(null, '', '/');
+    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Password changed'),
+      h('p', { class: 'muted' }, 'Every device was signed out. Sign in with your new password.'),
+      h('button', { type: 'button', onclick: () => start() }, 'Sign in')));
+  });
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Choose a new password'), h('p', { class: 'muted' }, s.workspace.name), form));
 }
 
 async function showHome(s) {
@@ -96,7 +130,7 @@ async function showHome(s) {
       } }, 'Manage billing'), err));
   }
   if (['admin', 'owner'].includes(s.user.role)) cards.push(await brandingCard());
-  cards.push(passwordCard());
+  cards.push(emailCard(s.user), passwordCard());
   $main.replaceChildren(...cards);
 }
 
@@ -139,6 +173,15 @@ async function brandingCard() {
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
   });
   return h('section', { class: 'card' }, h('h2', {}, 'Branding'), form);
+}
+
+function emailCard(user) {
+  const done = h('p', { class: 'ok', 'aria-live': 'polite' });
+  const form = h('form', {},
+    field('Email for password resets', { name: 'email', type: 'email', value: user.email || '', autocomplete: 'email', maxlength: 200 }),
+    h('p', { class: 'error', role: 'alert' }), h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save email'), done));
+  onSubmit(form, async d => { await post('/api/me', { email: d.email }, 'PUT'); done.textContent = d.email ? 'Saved.' : 'Removed.'; });
+  return h('section', { class: 'card' }, h('h2', {}, 'Your email'), h('p', { class: 'muted' }, 'Used only to send you a link if you forget your password.'), form);
 }
 
 function passwordCard() {

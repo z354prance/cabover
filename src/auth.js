@@ -1,11 +1,12 @@
 'use strict';
 // Accounts, roles, sessions, setup codes and guessing limits. All of it lives in the workspace's own database.
 const crypto = require('node:crypto');
-const { sha256, randomToken } = require('./crypto');
+const { sha256, randomToken, seal, open, toBuffer } = require('./crypto');
 
 const ROLES = ['viewer', 'member', 'admin', 'owner'];
 const can = (role, need) => ROLES.indexOf(role) >= ROLES.indexOf(need) && ROLES.includes(role);
 const USERNAME = /^[a-z0-9][a-z0-9._-]{1,39}$/;
+const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 /* ---------- passwords ---------- */
@@ -50,6 +51,13 @@ class Accounts {
       sesDel: db.prepare('DELETE FROM sessions WHERE token_hash=?'),
       sesDelUserExcept: db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?'),
       sesPurge: db.prepare('DELETE FROM sessions WHERE expires<?'),
+      sesDelUser: db.prepare('DELETE FROM sessions WHERE user_id=?'),
+      setEmail: db.prepare('UPDATE users SET email_hash=?, email_enc=? WHERE id=?'),
+      byEmail: db.prepare('SELECT * FROM users WHERE email_hash=?'),
+      rsAdd: db.prepare('INSERT INTO resets(token_hash,user_id,expires) VALUES(?,?,?)'),
+      rsGet: db.prepare('SELECT * FROM resets WHERE token_hash=?'),
+      rsDelUser: db.prepare('DELETE FROM resets WHERE user_id=?'),
+      rsPurge: db.prepare('DELETE FROM resets WHERE expires<?'),
     };
   }
 
@@ -99,7 +107,42 @@ class Accounts {
   }
   endSession(token) { if (token) this.q.sesDel.run(sha256(String(token))); }
   endOtherSessions(userId, keepToken) { this.q.sesDelUserExcept.run(userId, sha256(String(keepToken || ''))); }
-  purge() { this.q.sesPurge.run(Date.now()); }
+  purge() { this.q.sesPurge.run(Date.now()); this.q.rsPurge.run(Date.now()); }
+
+  /* ---- email and password resets ---- */
+  emailOf(u) {
+    const row = typeof u === 'string' ? this.q.byId.get(u) : u;
+    return row && row.email_enc ? open(this.ws.key, toBuffer(row.email_enc), `${this.ws.id}:email:${row.id}`).toString() : '';
+  }
+  setEmail(userId, email) {
+    email = String(email || '').trim();
+    if (email && (!EMAIL.test(email) || email.length > 200)) throw userError('Enter a valid email address, or leave it empty.');
+    if (!email) return this.q.setEmail.run(null, null, userId);
+    this.q.setEmail.run(sha256(email.toLowerCase()), seal(this.ws.key, email, `${this.ws.id}:email:${userId}`), userId);
+  }
+  /** Users who can get a reset email for "username or email": enabled, with an email on file. */
+  resetTargets(who) {
+    who = String(who || '').trim();
+    if (!who) return [];
+    const rows = who.includes('@') ? this.q.byEmail.all(sha256(who.toLowerCase())) : [this.q.byName.get(who.toLowerCase())].filter(Boolean);
+    return rows.filter(u => !u.disabled && u.email_enc).map(u => ({ user: publicUser(u), email: this.emailOf(u) }));
+  }
+  /** A one-time reset token, valid for an hour. Only its hash is stored. */
+  issueReset(userId) {
+    const token = randomToken(32);
+    this.q.rsAdd.run(sha256(token), userId, Date.now() + 3600e3);
+    return token;
+  }
+  /** Sets a new password from a reset token; signs the user out everywhere and voids their other reset links. */
+  useReset(token, password) {
+    const r = /^[a-f0-9]{64}$/.test(String(token || '')) ? this.q.rsGet.get(sha256(token)) : null;
+    if (!r || r.expires < Date.now()) throw userError('This reset link has expired or was already used. Ask for a new one.', 400);
+    const bad = checkPassword(password); if (bad) throw userError(bad);
+    this.q.setPw.run(hashPassword(password), r.user_id);
+    this.q.rsDelUser.run(r.user_id);
+    this.q.sesDelUser.run(r.user_id);
+    return publicUser(this.q.byId.get(r.user_id));
+  }
 
   /* ---- first-run setup code ---- */
   /** Makes a new one-time setup code (valid 7 days) if the workspace has no users yet. */
@@ -119,7 +162,7 @@ class Accounts {
 }
 
 const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created });
+const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created, hasEmail: !!u.email_enc });
 function userError(message, status = 400) { return Object.assign(new Error(message), { status, expose: true }); }
 
 /* ---------- guessing limits ---------- */

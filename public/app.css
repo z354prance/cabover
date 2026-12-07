@@ -28,3 +28,4 @@ button:disabled{opacity:.6;cursor:progress}
 .swatch input[type=color]{width:44px;height:36px;padding:2px;min-height:0}
 .warn{background:color-mix(in srgb,var(--c-negative) 10%,transparent);border-radius:calc(var(--radius) * .6);padding:10px 12px;font-size:14px}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95em}
+button.link{background:none;border:0;color:var(--c-accent);padding:8px 0;min-height:44px;font-weight:600;text-decoration:underline;justify-self:start}
