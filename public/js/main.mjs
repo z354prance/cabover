@@ -22,7 +22,7 @@ export async function mount(session, cards) {
     isAdmin: ['admin', 'owner'].includes(session.user.role),
     isOwner: session.user.role === 'owner',
     go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
-    openAdd, snapReceipt,
+    openAdd, snapReceipt, saveReceiptFile,
   };
   const { REPORTS } = await import('./reports.mjs');
   Object.defineProperty(ctx, 'reportList', { get: () => (P.on('students') ? REPORTS : REPORTS.filter(r => r.id !== 'students')) });
@@ -196,19 +196,23 @@ export function snapReceipt(link) {
   const input = h('input', { type: 'file', accept: 'image/*,application/pdf', style: 'display:none' });
   if (link?.from !== 'file') input.setAttribute('capture', 'environment');
   document.body.append(input);
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const file = input.files[0]; input.remove();
-    if (!file) return;
-    try {
-      toast('Saving receipt…');
-      const f = await uploadFile(await shrinkImage(file));
-      const id = await save('receipts', { date: link?.date || today(), asset: f.id, type: f.type, name: f.name, size: f.size, expense: link?.id || '', kind: link?.kind || '', note: '', ts: Date.now() });
-      if (f.queued) { toast('No signal: the receipt is saved on this phone and uploads when you’re back online.'); link?.onSaved?.(id); return; }
-      toast('Receipt saved.');
-      link?.onSaved?.(id);
-      // From the + sheet: show it, with buttons to turn it into a fuel stop or expense (read from the photo).
-      if (!link) ctx.go(`edit/receipts/${id}`);
-    } catch (e) { toast(e.message); }
+    if (file) saveReceiptFile(file, link);
   });
   input.click();
+}
+/** Shrinks and uploads a receipt photo or PDF, and saves it to Receipts (attached to link.id when given). */
+export async function saveReceiptFile(file, link) {
+  try {
+    toast('Saving receipt…');
+    const f = await uploadFile(await shrinkImage(file));
+    const id = await save('receipts', { date: link?.date || today(), asset: f.id, type: f.type, name: f.name, size: f.size, expense: link?.id || '', kind: link?.kind || '', note: '', ts: Date.now() });
+    if (f.queued) { toast('No signal: the receipt is saved on this phone and uploads when you’re back online.'); link?.onSaved?.(id); return id; }
+    toast('Receipt saved.');
+    link?.onSaved?.(id);
+    // From the + sheet: show it, with buttons to turn it into a fuel stop or expense (read from the photo).
+    if (!link) ctx.go(`edit/receipts/${id}`);
+    return id;
+  } catch (e) { toast(e.message); }
 }

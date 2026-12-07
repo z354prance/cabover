@@ -73,12 +73,14 @@ export const daysUntil = d => Math.round((new Date(d + 'T12:00') - new Date(toda
 
 /* ---- feedback ---- */
 let toastTimer;
-export function toast(msg) {
+/** A short message at the bottom. Pass {label, run} for a button in it, like Undo. */
+export function toast(msg, action) {
   document.querySelector('.toast')?.remove();
-  const t = h('div', { class: 'toast', role: 'status' }, msg);
+  const t = h('div', { class: 'toast', role: 'status' }, h('span', {}, msg),
+    action ? h('button', { type: 'button', class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label) : null);
   document.body.append(t);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.remove(), 3200);
+  toastTimer = setTimeout(() => t.remove(), action ? 7000 : 3200);
 }
 
 /** A bottom sheet (phone) or centered dialog (desktop). Returns {close}. */

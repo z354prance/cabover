@@ -19,132 +19,274 @@ export function open(ctx, kind, id, q = {}) {
 /* ---------- shared pieces ---------- */
 const inp = (name, value, attrs = {}) => h('input', { name, value: value ?? '', ...attrs });
 const money_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'decimal', step: '0.01', min: '0', ...attrs });
+const miles_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: '0', ...attrs });
 const tripList = () => h('datalist', { id: 'tripnums' }, [...new Set(store.data.trips.map(t => C.tripKey(t.trip)).filter(Boolean))].slice(0, 60).map(t => h('option', { value: t })));
-const lastTrip = () => store.data.trips[0]?.trip || '';
+/** The trip number used most recently on anything (trips, fuel, expenses): new entries start with it. */
+const lastTrip = () => {
+  const all = [...store.data.trips, ...store.data.fuel, ...store.data.expenses].filter(r => r.trip && r.date)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.ts || 0) - (a.ts || 0));
+  return all[0]?.trip || '';
+};
+const group = (title, ...kids) => h('fieldset', { class: 'fgroup' }, title ? h('legend', {}, title) : null, ...kids);
+const NOUN = { fuel: 'Fuel stop', expenses: 'Expense', trips: 'Trip', fixed: 'Settlement week', receipts: 'Receipt', students: 'Student', studentpay: 'Student pay' };
+const KINDS = () => [['fuel', 'Fuel', 'fuel'], ['expenses', 'Expense', 'receipt'], ['trips', 'Trip', 'truck'], ['fixed', 'Settlement week', 'week'],
+  ...(P.on('students') ? [['studentpay', 'Student pay', 'user']] : [])];
 
-function frame(ctx, kind, rec, body, onSave, extra) {
+/** A switch at the top of a new entry: Fuel / Expense / Trip / … keeps the date you picked. */
+function kindSwitch(ctx, kind) {
+  if (!KINDS().some(k => k[0] === kind)) return null;
+  return h('nav', { class: 'kinds', 'aria-label': 'What are you logging?' }, KINDS().map(([k, label, ic]) =>
+    h('button', { type: 'button', 'aria-pressed': String(k === kind), onclick: e => {
+      if (k === kind) return;
+      const d = e.currentTarget.closest('.entry')?.querySelector('input[name=date]')?.value;
+      ctx.go(`new/${k}${d && d !== today() ? '?date=' + d : ''}`, { replace: true });
+    } }, icon(ic, 18), h('span', {}, label))));
+}
+
+/**
+ * Every add/edit screen: a header, the form in groups, a live summary beside it (below on a phone),
+ * and a save bar that stays at the bottom. Delete asks for a second tap, then offers Undo.
+ */
+function frame(ctx, kind, rec, body, onSave, opts = {}) {
   const err = h('p', { class: 'error', role: 'alert' });
   const ro = !ctx.canWrite;
-  const back = () => history.length > 1 ? history.back() : ctx.go(kind === 'studentpay' ? 'students' : kind);
-  const form = h('form', { class: 'form', novalidate: true }, body, err,
-    ro ? h('p', { class: 'muted' }, 'You can view this but not change it.') :
-      h('div', { class: 'actions' },
-        h('button', { type: 'submit', class: 'grow', style: 'min-height:56px;font-size:17px' }, rec ? 'Save changes' : `Save ${TITLES[kind]}`),
-        rec ? h('button', { type: 'button', class: 'danger', onclick: async () => {
-          if (!confirm(`Delete this ${TITLES[kind]}? This can’t be undone.`)) return;
-          try { await remove(kind, rec); toast('Deleted.'); back(); } catch (x) { err.textContent = x.message; }
-        } }, 'Delete') : null));
-  if (ro) for (const el of form.querySelectorAll('input,select,textarea,button:not([type=button])')) el.disabled = true;
+  const home = kind === 'studentpay' || kind === 'students' ? 'students' : kind;
+  const back = () => history.length > 1 ? history.back() : ctx.go(home);
+  const yearNote = h('p', { class: 'yearnote', hidden: true, role: 'status' });
+  let again = false;
+  const form = h('form', { class: 'form entry-form', novalidate: true }, body, yearNote, err);
+  const saveBtn = h('button', { type: 'submit', class: 'grow' }, rec ? 'Save changes' : `Save ${NOUN[kind].toLowerCase()}`);
+  const anotherBtn = !rec && opts.another !== false ? h('button', { type: 'button', class: 'quiet', onclick: () => { again = true; form.requestSubmit(); } }, 'Save + add another') : null;
+  let armed = 0;
+  const delBtn = rec ? h('button', { type: 'button', class: 'danger-quiet', onclick: async e => {
+    const b = e.currentTarget;
+    if (!armed) { armed = setTimeout(() => { armed = 0; b.textContent = 'Delete'; b.classList.remove('armed'); }, 4000); b.textContent = 'Tap again to delete'; b.classList.add('armed'); return; }
+    clearTimeout(armed);
+    try {
+      await remove(kind, rec);
+      back();
+      toast(`${NOUN[kind]} deleted.`, { label: 'Undo', run: () => save(kind, rec).then(() => toast('Put back.')).catch(x => toast(x.message)) });
+    } catch (x) { err.textContent = x.message; }
+  } }, 'Delete') : null;
+  const bar = ro ? h('div', { class: 'formbar' }, h('p', { class: 'muted', style: 'margin:0' }, 'You can look at this but not change it.'))
+    : h('div', { class: 'formbar' }, delBtn, anotherBtn, saveBtn);
+  form.append(bar);
+  if (ro) for (const el of form.querySelectorAll('input,select,textarea,button:not(.formbar button)')) el.disabled = true;
+  const dateIn = () => form.elements.date;
+  const checkYear = () => {
+    const y = String(dateIn()?.value || '').slice(0, 4);
+    yearNote.hidden = !y || y === store.year;
+    yearNote.textContent = `Dated ${y}: this saves into your ${y} books, not ${store.year}.`;
+  };
+  form.addEventListener('input', checkYear); form.addEventListener('change', checkYear);
   form.addEventListener('submit', async e => {
     e.preventDefault(); err.textContent = '';
-    const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
-    try { await onSave(Object.fromEntries(new FormData(form)), form); toast('Saved.'); back(); }
-    catch (x) { err.textContent = x.message; }
-    finally { btn.disabled = false; }
+    for (const b of bar.querySelectorAll('button')) b.disabled = true;
+    try {
+      const d = Object.fromEntries(new FormData(form));
+      const id = await onSave(d, form);
+      if (opts.afterSave) await opts.afterSave(id, d);
+      toast(rec ? 'Changes saved.' : `${NOUN[kind]} saved.`);
+      if (again) ctx.go(`new/${kind}${d.date && d.date !== today() ? '?date=' + d.date : ''}`, { replace: true });
+      else back();
+    } catch (x) { err.textContent = x.message; err.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    finally { again = false; for (const b of bar.querySelectorAll('button')) b.disabled = false; }
   });
-  return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
-    h('div', { class: 'pagehead', style: 'justify-content:flex-start' },
+  queueMicrotask(checkYear);
+  const sub = rec ? [fmtDate(rec.date), rec.trip ? 'Trip ' + rec.trip : ''].filter(Boolean).join(' · ') : null;
+  return h('div', { class: 'entry' },
+    h('div', { class: 'entry-head' },
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: back }, icon('back')),
-      h('h1', {}, rec ? `Edit ${TITLES[kind]}` : `Log ${TITLES[kind]}`)),
-    form, extra || null);
+      h('div', {}, h('h1', {}, rec ? `Edit ${NOUN[kind].toLowerCase()}` : `New ${NOUN[kind].toLowerCase()}`), sub ? h('p', { class: 'sub' }, sub) : null)),
+    rec ? null : kindSwitch(ctx, kind),
+    h('div', { class: 'entry-grid' }, form, opts.summary ? h('aside', { class: 'entry-side', 'aria-live': 'polite' }, opts.summary) : null),
+    opts.extra || null);
 }
 const need = (cond, msg) => { if (!cond) throw new Error(msg); };
 const oldYear = rec => (rec?.date ? rec.date.slice(0, 4) : null);
 
-function receiptsFor(ctx, rec, kind) {
-  if (!rec) return h('p', { class: 'hint', style: 'margin:0' }, 'Save first, then attach a receipt photo.');
-  const list = store.data.receipts.filter(r => r.expense === rec.id);
-  return h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
-    list.map(r => h('a', { href: `#/edit/receipts/${r.id}`, class: 'row' }, icon('doc', 18), r.name || 'Receipt')),
-    ctx.canWrite ? h('button', { type: 'button', class: 'dashed', onclick: () => ctx.snapReceipt({ id: rec.id, kind, date: rec.date, onSaved: () => ctx.go(`edit/${kind}/${rec.id}`, { replace: true }) }) }, icon('camera', 20), list.length ? 'Add another receipt' : 'Add receipt photo') : null);
+/** A summary panel: big figure on top, then label/value lines. Call paint() whenever the form changes. */
+function summary(title) {
+  const el = h('section', { class: 'sumcard' });
+  return { el, paint: (big, bigLabel, lines = [], note) => el.replaceChildren(...[
+    h('span', { class: 'sum-k' }, title),
+    h('b', { class: 'sum-big' }, big), h('span', { class: 'sum-bl' }, bigLabel),
+    lines.filter(Boolean).length ? h('dl', {}, lines.filter(Boolean).map(([k, v, cls]) => h('div', { class: cls || '' }, h('dt', {}, k), h('dd', {}, v)))) : null,
+    note ? h('p', { class: 'sum-note' }, note) : null].filter(Boolean)) };
+}
+
+/**
+ * The receipt box. On a saved entry, photos save straight away. On a new one, the photo is held
+ * and saved with the entry (frame's afterSave calls box.commit(id)).
+ */
+function receiptBox(ctx, rec, kind, fromVault) {
+  let held = null;
+  const box = h('div', { class: 'rbox' });
+  const pick = from => {
+    const input = h('input', { type: 'file', accept: 'image/*,application/pdf', style: 'display:none' });
+    if (from === 'camera') input.setAttribute('capture', 'environment');
+    document.body.append(input);
+    input.addEventListener('change', () => { const f = input.files[0]; input.remove(); if (!f) return;
+      if (rec) ctx.saveReceiptFile(f, { id: rec.id, kind, date: rec.date, onSaved: paint });
+      else { held = f; paint(); } });
+    input.click();
+  };
+  const thumb = (src, name, isImg, href) => h(href ? 'a' : 'div', { class: 'rthumb', ...(href ? { href } : {}) },
+    isImg ? h('img', { src, alt: '' }) : h('span', { class: 'rdoc' }, icon('doc', 22)), h('span', {}, name));
+  function paint() {
+    const list = rec ? store.data.receipts.filter(r => r.expense === rec.id) : [];
+    const kids = [];
+    if (fromVault) kids.push(thumb(`/api/files/${fromVault.asset}`, fromVault.name || 'Receipt', String(fromVault.type).startsWith('image/')));
+    for (const r of list) kids.push(thumb(`/api/files/${r.asset}`, r.name || 'Receipt', String(r.type).startsWith('image/'), `#/edit/receipts/${r.id}`));
+    if (held) kids.push(h('div', { class: 'rthumb' }, held.type.startsWith('image/') ? h('img', { src: URL.createObjectURL(held), alt: '' }) : h('span', { class: 'rdoc' }, icon('doc', 22)),
+      h('span', {}, held.name), h('button', { type: 'button', class: 'rx', 'aria-label': 'Remove this photo', onclick: () => { held = null; paint(); } }, icon('close', 16))));
+    const any = kids.length;
+    box.replaceChildren(...[
+      any ? h('div', { class: 'rthumbs' }, kids) : null,
+      ctx.canWrite && !fromVault ? h('div', { class: 'rbtns' },
+        h('button', { type: 'button', class: 'quiet', onclick: () => pick('camera') }, icon('camera', 18), any ? 'Another photo' : 'Take a photo'),
+        h('button', { type: 'button', class: 'quiet', onclick: () => pick('file') }, icon('upload', 18), 'Upload')) : null,
+      !any && !ctx.canWrite ? h('p', { class: 'hint', style: 'margin:0' }, 'No receipt.') : null].filter(Boolean));
+  }
+  paint();
+  return { el: box, commit: async (id, date) => { if (held) await ctx.saveReceiptFile(held, { id, kind, date }); } };
 }
 
 /* ---------- fuel ---------- */
 function fuelForm(ctx, rec, q = {}) {
   const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
-  const r = rec || { date: receipt?.date || today(), type: 'diesel', trip: lastTrip(), partial: false };
+  const r = rec || { date: q.date || receipt?.date || today(), type: 'diesel', trip: lastTrip(), partial: false };
   let type = r.type || 'diesel';
   const types = { ...P.fuelTypes(), ...(type === 'reefer' ? { reefer: C.FUEL_TYPES.reefer } : {}) };
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
+  const seg = h('div', { class: 'seg wide', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
     h('button', { type: 'button', 'aria-pressed': String(k === type), onclick: e => { type = k; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); update(); } }, label)));
-  const gal = money_('gal', r.gal, { class: 'huge', step: '0.001', placeholder: '0.0' });
-  const ppg = money_('ppg', r.ppg ?? (r.cost && r.gal ? (r.cost / r.gal).toFixed(3) : ''), { class: 'huge', step: '0.001', placeholder: '$0.000' });
-  const cost = money_('cost', r.cost, { placeholder: '0.00' });
-  const odo = inp('odo', r.odo, { type: 'number', inputmode: 'numeric', min: '0' });
+  const gal = money_('gal', r.gal, { class: 'big', step: '0.001', placeholder: '0.0' });
+  const ppg = money_('ppg', r.ppg ?? (r.cost && r.gal ? (r.cost / r.gal).toFixed(3) : ''), { class: 'big', step: '0.001', placeholder: '0.000' });
+  const cost = money_('cost', r.cost, { class: 'big', placeholder: '0.00' });
+  // Any two of gallons, price and total work out the third: whichever you typed longest ago is the one filled in.
+  const order = rec ? ['ppg', 'gal', 'cost'] : [];
+  const els = { gal, ppg, cost };
+  for (const [k, el] of Object.entries(els)) el.addEventListener('input', () => {
+    const i = order.indexOf(k); if (i >= 0) order.splice(i, 1); order.push(k);
+    const [a, b] = order.slice(-2), out = ['gal', 'ppg', 'cost'].find(x => x !== a && x !== b);
+    if (order.length >= 2 && +els[a].value && +els[b].value) {
+      const G = +gal.value, Pp = +ppg.value, T = +cost.value;
+      if (out === 'cost') cost.value = (G * Pp).toFixed(2);
+      else if (out === 'ppg') ppg.value = (T / G).toFixed(3);
+      else gal.value = (T / Pp).toFixed(3);
+    }
+    update();
+  });
+  const odo = inp('odo', r.odo, { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'Optional' });
   const full = h('input', { type: 'checkbox', name: 'full', checked: !r.partial });
-  const hint = h('p', { class: 'hint' });
-  let costTouched = !!rec;
-  cost.addEventListener('input', () => { costTouched = true; if (+gal.value && +cost.value) ppg.value = (cost.value / gal.value).toFixed(3); update(); });
-  for (const el of [gal, ppg]) el.addEventListener('input', () => { if (+gal.value && +ppg.value && (!costTouched || el === ppg || el === gal)) cost.value = (gal.value * ppg.value).toFixed(2); update(); });
-  for (const el of [odo, full]) el.addEventListener('input', update);
-  const totalOut = h('b', {}, money(r.cost, true));
+  const tripIn = inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' });
+  for (const el of [odo, full, tripIn]) el.addEventListener('input', update);
+  const sum = summary('This fill');
   function update() {
-    totalOut.textContent = money(cost.value, true);
-    const miles = C.milesSinceLastFill(store.data.fuel, odo.value, r.date, r.id);
-    hint.textContent = type !== 'diesel' ? '' : miles == null ? 'Add the odometer to track your mpg.'
-      : full.checked && +gal.value ? `Last full fill was ${num(miles)} mi ago, so this works out to ${num(miles / gal.value, 1)} mpg.` : `${num(miles)} mi since your last full fill.`;
+    const G = +gal.value, T = +cost.value;
+    const miles = type === 'diesel' ? C.milesSinceLastFill(store.data.fuel, odo.value, r.date, r.id) : null;
+    const k = C.tripKey(tripIn.value);
+    const onTrip = k ? store.data.fuel.filter(f => C.tripKey(f.trip) === k && f.id !== r.id).reduce((a, f) => a + C.n(f.cost), 0) + T : 0;
+    sum.paint(money(T, true), types[type] || 'Fuel', [
+      ['Gallons', G ? num(G, 3) : '–'],
+      ['Price per gallon', G && T ? '$' + (T / G).toFixed(3) : '–'],
+      miles != null ? ['Miles since last full fill', num(miles)] : null,
+      miles != null && full.checked && G ? ['Mileage', num(miles / G, 2) + ' mpg', 'hi'] : null,
+      k ? [`Fuel on trip ${k}`, money(onTrip, true)] : null,
+    ], type !== 'diesel' ? null : miles == null ? (odo.value ? 'No earlier full fill with an odometer reading yet, so mpg starts with the next one.' : 'Add the odometer to see your mpg.') : !full.checked ? 'Partial fill: mpg shows on the next full fill.' : null);
   }
-  update();
   const locIn = inp('loc', r.loc, { placeholder: 'Pilot, Joplin, MO', autocomplete: 'off' });
-  const readOut = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:0' });
+  const readOut = h('p', { class: 'readout', 'aria-live': 'polite' });
   if (receipt) readReceiptInto(receipt, readOut, x => {
     const set = (el, v) => { if (v != null && v !== '' && !el.value) { el.value = v; el.dispatchEvent(new Event('input')); } };
     if (x.fuelType && types[x.fuelType]) seg.querySelector(`button:nth-child(${Object.keys(types).indexOf(x.fuelType) + 1})`)?.click();
-    set(gal, x.gallons); set(ppg, x.ppg);
-    if (x.total != null && !cost.value) { cost.value = x.total.toFixed(2); costTouched = true; cost.dispatchEvent(new Event('input')); }
+    set(gal, x.gallons); set(ppg, x.ppg); set(cost, x.total != null ? x.total.toFixed(2) : null);
     const form = gal.form; if (x.date && form) form.elements.date.value = x.date;
     set(locIn, [x.vendor, x.where].filter(Boolean).join(', '));
   });
-  const here = P.on('byState') && navigator.geolocation ? h('button', { type: 'button', class: 'quiet small-btn', onclick: e => fillStateFromLocation(locIn, e.currentTarget) }, 'Use my location for the state') : null;
-  return frame(ctx, 'fuel', rec, [
+  const here = P.on('byState') && navigator.geolocation ? h('button', { type: 'button', class: 'linkbtn', onclick: e => fillStateFromLocation(locIn, e.currentTarget) }, 'Use my location') : null;
+  const rbox = receiptBox(ctx, rec, 'fuel', receipt);
+  const view = frame(ctx, 'fuel', rec, [
     receipt ? readOut : null,
-    seg,
-    h('div', { class: 'two' }, field('Gallons', gal), field('Price per gallon', ppg)),
-    h('div', { class: 'total' }, h('span', { style: 'font-weight:600' }, 'Total'), totalOut),
-    field('Total paid (if different)', cost),
-    h('div', { class: 'two' }, field('Date', inp('date', r.date, { type: 'date', required: true })), field('Where', locIn)),
-    P.on('byState') ? h('div', { class: 'row', style: 'align-items:center' }, h('p', { class: 'hint', style: 'margin:0;flex:1 1 200px' }, 'End “Where” with the state, like “, MO”, to get fuel-by-state totals.'), here) : null,
-    h('div', { class: 'two' }, field('Odometer', odo), field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' }))), tripList(),
-    h('label', { class: 'check' }, 'Filled the tank', full), hint,
-    receipt ? h('p', { class: 'hint', style: 'margin:0' }, `The receipt “${receipt.name || 'Receipt'}” will be attached.`) : receiptsFor(ctx, rec, 'fuel'),
+    group(null, seg,
+      h('div', { class: 'three' }, field('Gallons', gal), field('Price / gal', ppg), field('Total', cost)),
+      h('p', { class: 'hint' }, 'Type any two; the third fills in.')),
+    group('Where and when',
+      h('div', { class: 'two' }, field('Date', inp('date', r.date, { type: 'date', required: true })),
+        h('label', {}, h('span', { class: 'lrow' }, 'Where', here), locIn)),
+      P.on('byState') ? h('p', { class: 'hint' }, 'End with the state, like “, MO”, for fuel-by-state totals.') : null),
+    group('Truck',
+      h('div', { class: 'two' }, field('Odometer', odo), field('Trip', tripIn)), tripList(),
+      h('label', { class: 'switch-row' }, h('span', {}, h('b', {}, 'Filled the tank'), h('small', {}, 'Turn off for a partial fill, so mpg stays right.')), full)),
+    group('Receipt', rbox.el),
   ], async d => {
     need(+d.gal > 0 || +d.cost > 0, 'Enter the gallons and price, or the total.');
     need(d.date, 'Pick a date.');
     const miles = type === 'diesel' ? C.milesSinceLastFill(store.data.fuel, d.odo, d.date, r.id) : null;
     const id = await save('fuel', { ...(rec || {}), date: d.date, type, trip: d.trip.trim(), loc: d.loc.trim(), gal: +d.gal || null, cost: +d.cost || 0,
       ppg: +d.ppg || (d.cost && d.gal ? Math.round(d.cost / d.gal * 1000) / 1000 : null), odo: +d.odo || null,
-      miles: type === 'reefer' ? null : (miles ?? (rec?.miles || null)), partial: !full.checked }, oldYear(rec));
+      miles: type === 'reefer' ? null : (miles ?? (rec?.miles || null)), partial: !full.checked, ...(rec ? {} : { ts: Date.now() }) }, oldYear(rec));
     if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'fuel' });
-  });
+    return id;
+  }, { summary: sum.el, afterSave: (id, d) => rbox.commit(id, d.date) });
+  update();
+  return view;
 }
 
 /* ---------- expense ---------- */
 function expenseForm(ctx, rec, q) {
   const from = q.from ? store.data.expenses.find(e => e.id === q.from) : null;
   const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
-  const r = rec || { date: receipt?.date || today(), trip: lastTrip(), cat: from?.cat || 'Lumper', cost: from?.cost, desc: from?.desc };
-  const readOut = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:0' });
+  const r = rec || { date: q.date || receipt?.date || today(), trip: lastTrip(), cat: from?.cat || q.cat || 'Lumper', cost: from?.cost, desc: from?.desc };
+  let cat = r.cat;
+  const catIn = h('input', { type: 'hidden', name: 'cat', value: cat });
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' });
+  const paintChips = () => chips.replaceChildren(...P.catList(cat).map(c => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(c === cat), onclick: () => { cat = c; catIn.value = c; paintChips(); update(); } }, P.catLabel(c))));
+  paintChips();
+  const cost = money_('cost', r.cost, { class: 'huge', placeholder: '0.00', required: true });
+  const readOut = h('p', { class: 'readout', 'aria-live': 'polite' });
+  const desc = inp('desc', r.desc, { maxlength: 120, placeholder: 'Lumper at Walmart DC, Tire on drive axle…' });
+  const dateIn = inp('date', r.date, { type: 'date', required: true });
   if (receipt) setTimeout(() => readReceiptInto(receipt, readOut, x => {
-    const f = readOut.closest('form');
-    if (!f) return;
-    if (x.total != null && !f.elements.cost.value) f.elements.cost.value = x.total.toFixed(2);
-    if (x.date) f.elements.date.value = x.date;
-    if (x.vendor && !f.elements.desc.value) f.elements.desc.value = [x.vendor, x.where].filter(Boolean).join(', ');
+    if (x.total != null && !cost.value) cost.value = x.total.toFixed(2);
+    if (x.date) dateIn.value = x.date;
+    if (x.vendor && !desc.value) desc.value = [x.vendor, x.where].filter(Boolean).join(', ');
     if (x.fuel) readOut.append(' ', h('a', { href: `#/new/fuel?receipt=${receipt.id}` }, 'This looks like fuel: log it as a fuel stop instead'));
+    update();
   }), 0);
-  return frame(ctx, 'expenses', rec, [
+  const tripIn = inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' });
+  for (const el of [cost, dateIn, tripIn]) el.addEventListener('input', () => update());
+  const sum = summary('This expense');
+  function update() {
+    const amt = +cost.value || 0, mon = String(dateIn.value || '').slice(0, 7);
+    const others = store.data.expenses.filter(e => e.id !== r.id && e.cat === cat);
+    const inMonth = others.filter(e => String(e.date).startsWith(mon)).reduce((a, e) => a + C.n(e.cost), 0) + amt;
+    const inYear = others.reduce((a, e) => a + C.n(e.cost), 0) + (String(dateIn.value).startsWith(store.year) ? amt : 0);
+    const k = C.tripKey(tripIn.value);
+    const onTrip = k ? store.data.expenses.filter(e => e.id !== r.id && C.tripKey(e.trip) === k).reduce((a, e) => a + C.n(e.cost), 0) + amt : 0;
+    sum.paint(money(amt, true), P.catLabel(cat), [
+      mon ? [`${P.catLabel(cat)} this month`, money(inMonth, true)] : null,
+      [`${P.catLabel(cat)} in ${store.year}`, money(inYear, true)],
+      k ? [`Expenses on trip ${k}`, money(onTrip, true)] : null,
+    ], 'The category decides where it lands on the tax worksheet.');
+  }
+  const rbox = receiptBox(ctx, rec, 'expenses', receipt);
+  const view = frame(ctx, 'expenses', rec, [
     receipt ? readOut : null,
-    field('Amount', money_('cost', r.cost, { class: 'huge', placeholder: '$0.00', required: true })),
-    h('div', { class: 'two' }, field('Category', h('select', { name: 'cat' }, P.catList(r.cat).map(c => h('option', { value: c, selected: c === r.cat }, P.catLabel(c))))), field('Date', inp('date', r.date, { type: 'date', required: true }))),
-    field('What was it for?', inp('desc', r.desc, { maxlength: 120, placeholder: 'Optional' })),
-    field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' })), tripList(),
-    P.on('students') && store.data.students.length ? field('Student (if it was for one)', h('select', { name: 'student' }, h('option', { value: '' }, 'None'), store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name)))) : null,
-    receipt ? h('p', { class: 'hint', style: 'margin:0' }, `The receipt “${receipt.name || 'Receipt'}” will be attached.`) : receiptsFor(ctx, rec, 'expenses'),
+    group(null, field('Amount', cost), h('div', { class: 'catpick' }, h('span', { class: 'flabel' }, 'Category'), chips, catIn)),
+    group('Details',
+      h('div', { class: 'two' }, field('Date', dateIn), field('Trip', tripIn)), tripList(),
+      field('What was it for?', desc),
+      P.on('students') && store.data.students.length ? field('Student (if it was for one)', h('select', { name: 'student' }, h('option', { value: '' }, 'None'), store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name)))) : null),
+    group('Receipt', rbox.el),
   ], async d => {
     need(+d.cost > 0, 'Enter the amount.'); need(d.date, 'Pick a date.');
-    const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim(), ...(d.student !== undefined ? { student: d.student } : {}) }, oldYear(rec));
+    const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim(), ...(d.student !== undefined ? { student: d.student } : {}), ...(rec ? {} : { ts: Date.now() }) }, oldYear(rec));
     if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'expenses' });
-  });
+    return id;
+  }, { summary: sum.el, afterSave: (id, d) => rbox.commit(id, d.date) });
+  update();
+  return view;
 }
 
 /* ---------- reading a receipt photo, and the state from the phone's location ---------- */
@@ -183,11 +325,10 @@ async function fillStateFromLocation(input, btn) {
 /* ---------- students (trainer) ---------- */
 function studentForm(ctx, rec) {
   const r = rec || { start: today() };
-  return frame(ctx, 'students', rec, [
+  return frame(ctx, 'students', rec, [group(null,
     field('Name', inp('name', r.name, { required: true, maxlength: 60, autocomplete: 'off' })),
     h('div', { class: 'two' }, field('Started', inp('start', r.start, { type: 'date', required: true })), field('Finished', inp('end', r.end, { type: 'date' }))),
-    field('Notes', inp('notes', r.notes, { maxlength: 200, placeholder: 'Optional' })),
-  ], async d => {
+    field('Notes', inp('notes', r.notes, { maxlength: 200, placeholder: 'Optional' })))], async d => {
     need(d.name.trim(), 'Enter the student’s name.'); need(d.start, 'Pick the start date.');
     if (!rec) need(!store.data.students.some(s => (s.name || '').toLowerCase() === d.name.trim().toLowerCase()), 'There’s already a student with that name.');
     await save('students', { ...(rec || {}), name: d.name.trim(), start: d.start, end: d.end, notes: d.notes.trim(), date: d.start }, oldYear(rec));
@@ -197,96 +338,122 @@ function studentForm(ctx, rec) {
 function studentPayForm(ctx, rec, q) {
   const r = rec || { date: today(), student: q.student || store.data.students[0]?.id || '' };
   if (!store.data.students.length) return h('section', { class: 'panel' }, h('h1', {}, 'Add a student first'),
-    h('p', {}, 'Student pay belongs to a student.'), h('a', { href: '#/new/students' }, 'Add a student'));
-  const out = h('div', { class: 'total' });
+    h('p', {}, 'Student pay belongs to a student.'), h('a', { class: 'button', href: '#/new/students' }, 'Add a student'));
+  const sum = summary('This week');
   const calc = form => {
     const v = k => +form.elements[k]?.value || 0;
     const cost = v('wages') + v('taxes') + v('workComp') + v('other');
     const net = v('trainingPay') - cost;
-    out.replaceChildren(h('span', {}, net >= 0 ? 'Training pay covers it, with this left over' : 'This week’s student costs you'), h('b', {}, money(Math.abs(net), true)));
+    sum.paint(money(Math.abs(net), true), net >= 0 ? 'left over after training pay' : 'this student costs you this week',
+      [['Wages, taxes and fees', money(cost, true)], ['Training pay', money(v('trainingPay'), true)]]);
   };
-  const body = [
+  const body = [group(null,
     h('div', { class: 'two' }, field('Week ending (settlement date)', inp('date', r.date, { type: 'date', required: true })),
       field('Student', h('select', { name: 'student', required: true }, store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name))))),
     h('div', { class: 'two' }, field('Wages paid', money_('wages', r.wages)), field('Payroll taxes (FICA, FUTA, SUTA)', money_('taxes', r.taxes))),
     h('div', { class: 'two' }, field('Workers’ comp', money_('workComp', r.workComp)), field('Other (payroll fee…)', money_('other', r.other))),
     field('Training pay you received', money_('trainingPay', r.trainingPay)),
-    out,
-    field('Note', inp('note', r.note, { maxlength: 120, placeholder: 'Optional' })),
-  ];
+    field('Note', inp('note', r.note, { maxlength: 120, placeholder: 'Optional' })))];
   const view = frame(ctx, 'studentpay', rec, body, async d => {
     need(d.date, 'Pick the week.'); need(d.student, 'Pick the student.');
     const n = k => (d[k] === '' ? 0 : +d[k]);
     need(['wages', 'taxes', 'workComp', 'other', 'trainingPay'].some(k => n(k)), 'Enter at least one amount.');
-    await save('studentpay', { ...(rec || {}), date: d.date, student: d.student, wages: n('wages'), taxes: n('taxes'), workComp: n('workComp'), other: n('other'), trainingPay: n('trainingPay'), note: d.note.trim() }, oldYear(rec));
-  });
+    return save('studentpay', { ...(rec || {}), date: d.date, student: d.student, wages: n('wages'), taxes: n('taxes'), workComp: n('workComp'), other: n('other'), trainingPay: n('trainingPay'), note: d.note.trim() }, oldYear(rec));
+  }, { summary: sum.el });
   const form = view.querySelector('form');
   form.addEventListener('input', () => calc(form)); calc(form);
   return view;
 }
 
 /* ---------- trip ---------- */
-function tripForm(ctx, rec) {
-  const r = rec || { date: today() };
-  const lh = money_('lineHaul', r.lineHaul), fsc = money_('fsc', r.fsc), oth = money_('other', r.other);
-  const pay = money_('revenue', r.revenue, { class: 'huge', placeholder: '$0.00' });
+function tripForm(ctx, rec, q = {}) {
+  const r = rec || { date: q.date || today() };
+  const lh = money_('lineHaul', r.lineHaul, { placeholder: '0.00' }), fsc = money_('fsc', r.fsc, { placeholder: '0.00' }), oth = money_('other', r.other, { placeholder: '0.00' });
+  const pay = money_('revenue', r.revenue, { class: 'huge', placeholder: '0.00' });
   let payTouched = rec && r.revenue != null && (r.lineHaul == null && r.fsc == null);
-  pay.addEventListener('input', () => { payTouched = true; });
-  for (const el of [lh, fsc, oth]) el.addEventListener('input', () => { if (!payTouched) pay.value = ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); });
-  return frame(ctx, 'trips', rec, [
-    h('div', { class: 'two' }, field('Trip number', inp('trip', r.trip, { autocomplete: 'off', placeholder: '48213' })), field('Date', inp('date', r.date, { type: 'date', required: true }))),
-    h('div', { class: 'two' }, field('Pickup', inp('pickup', r.pickup, { placeholder: 'Springdale, AR' })), field('Delivery', inp('delivery', r.delivery, { placeholder: 'Dallas, TX' }))),
-    h('div', { class: 'two' }, field('Customer', inp('customer', r.customer)), field('Trailer', inp('trailer', r.trailer))),
-    h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
-    field('Total pay', pay, 'Adds up the three above, or type the total.'),
-    field('Miles driven', inp('actual', r.actual, { type: 'number', inputmode: 'numeric', min: '0', placeholder: '0' })),
+  pay.addEventListener('input', () => { payTouched = pay.value !== ''; update(); });
+  for (const el of [lh, fsc, oth]) el.addEventListener('input', () => { if (!payTouched) pay.value = ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); update(); });
+  const tripIn = inp('trip', r.trip, { autocomplete: 'off', placeholder: '48213' });
+  const actual = miles_('actual', r.actual), disp = miles_('dispatch', r.dispatch), dead = miles_('deadhead', r.deadhead);
+  const fuelOv = money_('fuelCost', r.fuelCost, { placeholder: 'From the fuel log' });
+  for (const el of [tripIn, actual, disp, dead, fuelOv]) el.addEventListener('input', () => update());
+  const sum = summary('This trip');
+  function update() {
+    const t = { trip: tripIn.value, revenue: pay.value === '' ? null : +pay.value, lineHaul: +lh.value || null, fsc: +fsc.value || null, other: +oth.value || null, actual: +actual.value || null, fuelCost: fuelOv.value === '' ? null : +fuelOv.value };
+    const c = C.tripCalc(t, C.byTrip(store.data));
+    const A = +actual.value || 0, D = +disp.value || 0, DH = +dead.value || 0;
+    sum.paint(money(c.kept, true), 'kept after fuel and expenses', [
+      ['Pay', money(c.pay, true)],
+      ['Fuel', money(-c.fuel, true)],
+      ['Expenses', money(-c.exp, true)],
+      A ? ['Per mile', money(c.pay / A, true), 'hi'] : null,
+      A && DH ? ['Per loaded mile', money(c.pay / Math.max(1, A - DH), true)] : null,
+      D && A ? ['Out-of-route miles', num(A - D)] : null,
+    ], C.tripKey(tripIn.value) ? `Fuel and expenses logged with trip ${C.tripKey(tripIn.value)} count here.` : 'Add the trip number to tie fuel and expenses to this load.');
+  }
+  const view = frame(ctx, 'trips', rec, [
+    group('Load',
+      h('div', { class: 'two' }, field('Trip number', tripIn), field('Date', inp('date', r.date, { type: 'date', required: true }))),
+      h('div', { class: 'two' }, field('Customer', inp('customer', r.customer, { placeholder: 'Optional' })), field('Trailer', inp('trailer', r.trailer, { placeholder: 'Optional' })))),
+    group('Route',
+      h('div', { class: 'two route' }, field('Pickup', inp('pickup', r.pickup, { placeholder: 'Springdale, AR' })), field('Delivery', inp('delivery', r.delivery, { placeholder: 'Dallas, TX' }))),
+      h('div', { class: 'three' }, field('Miles driven', actual), field('Dispatched', disp), field('Deadhead', dead))),
+    group('Pay',
+      h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
+      field('Total pay', pay, 'Adds up the three above, or type the total.'),
+      h('details', { class: 'more', open: r.fuelCost != null && r.fuelCost !== '' }, h('summary', {}, 'Fuel cost for this trip'),
+        field('Fuel cost', fuelOv, 'Leave blank to add up the fuel logged with this trip number. Fill it in only if the log is missing fuel.'))),
   ], async d => {
     need(d.date, 'Pick a date.');
     const parts = (+d.lineHaul || 0) + (+d.fsc || 0) + (+d.other || 0);
-    await save('trips', { ...(rec || {}), trip: d.trip.trim(), date: d.date, pickup: d.pickup.trim(), delivery: d.delivery.trim(), customer: d.customer.trim(), trailer: d.trailer.trim(),
-      lineHaul: d.lineHaul === '' ? null : +d.lineHaul, fsc: d.fsc === '' ? null : +d.fsc, other: d.other === '' ? null : +d.other,
-      revenue: d.revenue !== '' ? +d.revenue : parts, actual: +d.actual || null }, oldYear(rec));
-  }, rec ? tripSummary(rec) : null);
-}
-function tripSummary(t) {
-  const c = C.tripCalc(t, C.byTrip(store.data));
-  return h('section', { class: 'panel' }, h('h2', {}, 'This trip'),
-    h('table', { class: 'ledger' }, h('tbody', {},
-      [['Pay', c.pay], ['− Fuel on this trip', -c.fuel], ['− Expenses on this trip', -c.exp], ['Kept', c.kept, 'tot']].map(([l, v, k]) => h('tr', { class: k || '' }, h('td', {}, l), h('td', {}, money(v, true)))))),
-    c.rpm != null ? h('p', { class: 'muted', style: 'margin:0' }, `${money(c.rpm, true)} per mile.`) : null);
+    const nz = k => (d[k] === '' ? null : +d[k]);
+    return save('trips', { ...(rec || {}), trip: d.trip.trim(), date: d.date, pickup: d.pickup.trim(), delivery: d.delivery.trim(), customer: d.customer.trim(), trailer: d.trailer.trim(),
+      lineHaul: nz('lineHaul'), fsc: nz('fsc'), other: nz('other'), revenue: d.revenue !== '' ? +d.revenue : parts,
+      actual: +d.actual || null, dispatch: +d.dispatch || null, deadhead: +d.deadhead || null, fuelCost: nz('fuelCost'), ...(rec ? {} : { ts: Date.now() }) }, oldYear(rec));
+  }, { summary: sum.el });
+  update();
+  return view;
 }
 
 /* ---------- settlement week ---------- */
-function fixedForm(ctx, rec) {
+function fixedForm(ctx, rec, q = {}) {
   const tpl = store.template.items || [];
-  const r = rec || { date: today(), items: tpl.map(i => ({ ...i })), fuelDiscount: null, credits: [] };
+  const r = rec || { date: q.date || today(), items: tpl.map(i => ({ ...i })), fuelDiscount: null, credits: [] };
   let items = (r.items || []).map(i => ({ ...i }));
-  const rows = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
-  const total = h('b', {});
+  const rows = h('div', { class: 'lines' });
+  const sum = summary('This week');
+  const disc = money_('fuelDiscount', r.fuelDiscount, { placeholder: '0.00' });
+  const cred = money_('credits', (r.credits || []).reduce((a, c) => a + C.n(c.amt), 0) || '', { placeholder: '0.00' });
+  for (const el of [disc, cred]) el.addEventListener('input', () => paintSum());
   const draw = () => {
-    rows.replaceChildren(...items.map((it, i) => h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) 120px 44px;gap:8px;align-items:center' },
+    rows.replaceChildren(...items.map((it, i) => h('div', { class: 'line' },
       h('input', { value: it.name || '', 'aria-label': 'Item', placeholder: 'Truck payment', oninput: e => { it.name = e.target.value; } }),
-      h('input', { type: 'number', inputmode: 'decimal', step: '0.01', value: it.amt ?? '', 'aria-label': `${it.name || 'Item'} amount`, oninput: e => { it.amt = e.target.value === '' ? null : +e.target.value; sum(); } }),
+      h('input', { type: 'number', inputmode: 'decimal', step: '0.01', value: it.amt ?? '', placeholder: '0.00', 'aria-label': `${it.name || 'Item'} amount`, oninput: e => { it.amt = e.target.value === '' ? null : +e.target.value; paintSum(); } }),
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${it.name || 'item'}`, onclick: () => { items.splice(i, 1); draw(); } }, icon('close', 18)))));
-    sum();
+    paintSum();
   };
-  const sum = () => { total.textContent = money(items.reduce((a, i) => a + C.n(i.amt), 0), true); };
+  function paintSum() {
+    const out = items.reduce((a, i) => a + C.n(i.amt), 0), back = (+disc.value || 0) + (+cred.value || 0);
+    sum.paint(money(out, true), 'taken out this week', [
+      ['Lines', String(items.filter(i => C.n(i.amt)).length)],
+      back ? ['Fuel discount and other pay', money(back, true)] : null,
+      back ? ['Net cost of the week', money(out - back, true), 'hi'] : null,
+    ], tpl.length ? null : 'Set up your usual week under Truck & fixed costs, and every new week starts from it.');
+  }
   draw();
-  const cred = (r.credits || []).reduce((a, c) => a + C.n(c.amt), 0);
   return frame(ctx, 'fixed', rec, [
-    field('Week ending', inp('date', r.date, { type: 'date', required: true })),
-    h('div', { class: 'pagehead' }, h('span', { class: 'kicker' }, 'Fixed costs this week'), total),
-    tpl.length || items.length ? null : h('p', { class: 'hint', style: 'margin:0' }, 'Tip: set up your usual week under Truck & fixed costs, and every new week starts from it.'),
-    rows,
-    h('button', { type: 'button', class: 'dashed', onclick: () => { items.push({ name: '', amt: null, group: 'Other fixed' }); draw(); } }, '+ Add a line'),
-    h('div', { class: 'two' }, field('Fuel discount received', money_('fuelDiscount', r.fuelDiscount)), field('Other pay (bonuses, credits)', money_('credits', cred || ''))),
-    field('Note', inp('note', r.note, { maxlength: 200 })),
+    group(null, field('Week ending (settlement date)', inp('date', r.date, { type: 'date', required: true }))),
+    group('Taken out this week', rows,
+      h('button', { type: 'button', class: 'dashed', onclick: () => { items.push({ name: '', amt: null, group: 'Other fixed' }); draw(); rows.lastChild?.querySelector('input')?.focus(); } }, '+ Add a line')),
+    group('Paid back',
+      h('div', { class: 'two' }, field('Fuel discount received', disc), field('Other pay (bonuses, credits)', cred))),
+    group(null, field('Note', inp('note', r.note, { maxlength: 200, placeholder: 'Optional' }))),
   ], async d => {
     need(d.date, 'Pick the week’s date.');
     const clean = items.filter(i => i.name || C.n(i.amt)).map(i => ({ name: (i.name || 'Item').trim(), amt: C.n(i.amt), group: i.group || 'Other fixed' }));
     const credits = +d.credits ? (rec?.credits?.length === 1 || !rec?.credits?.length ? [{ name: rec?.credits?.[0]?.name || 'Other pay', amt: +d.credits }] : rec.credits) : [];
-    await save('fixed', { ...(rec || {}), date: d.date, items: clean, fuelDiscount: +d.fuelDiscount || 0, credits, note: d.note.trim(), source: rec?.source || 'manual', weeks: rec?.weeks || 1 }, oldYear(rec));
-  });
+    return save('fixed', { ...(rec || {}), date: d.date, items: clean, fuelDiscount: +d.fuelDiscount || 0, credits, note: d.note.trim(), source: rec?.source || 'manual', weeks: rec?.weeks || 1 }, oldYear(rec));
+  }, { summary: sum.el });
 }
 
 /* ---------- the usual week ---------- */
