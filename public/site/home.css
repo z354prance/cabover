@@ -38,7 +38,7 @@ p { margin: 0; text-wrap: pretty; }
 .btn.ghost:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .btn.small { min-height: 44px; padding: 8px 18px; font-size: 16px; }
 
-/* ---- the cab: header, pitch, phone, livery ---- */
+/* ---- the cab: header, pitch, browser window, livery ---- */
 .cab { position: relative; background: var(--cab); color: var(--on-cab); overflow: hidden; padding-bottom: clamp(28px, 4vw, 48px); }
 .livery { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .livery polyline { fill: none; stroke-width: 24; stroke-linejoin: miter; vector-effect: non-scaling-stroke; }
@@ -49,17 +49,20 @@ p { margin: 0; text-wrap: pretty; }
 .links a:not(.btn) { color: var(--on-cab); text-decoration: none; font-weight: 600; font-size: 16px; }
 .links a:not(.btn):hover { color: #fff; text-decoration: underline; }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: clamp(24px, 5vw, 72px); align-items: center; padding-top: clamp(24px, 5vw, 64px); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(24px, 5vw, 72px); align-items: center; padding-top: clamp(24px, 5vw, 64px); }
 .pitch { display: flex; flex-direction: column; gap: 22px; padding-bottom: clamp(110px, 12vw, 170px); }
 .pitch h1 { color: var(--on-cab); max-width: 11ch; }
 .lede { font-size: clamp(18px, 1.6vw, 21px); color: var(--on-cab-2); max-width: 36em; }
 .ctas { display: flex; flex-wrap: wrap; gap: 12px; }
 .terms { font-size: 15px; color: var(--on-cab-2); }
 
-.phone { margin: 0; justify-self: center; width: min(320px, 100%); padding: 10px; border-radius: 46px; background: #140c07;
-  box-shadow: 0 0 0 2px #5a4030, 0 30px 60px -20px rgba(0, 0, 0, .6); }
-.phone img { display: block; width: 100%; border-radius: 36px; }
-.phone.small { width: min(280px, 100%); box-shadow: 0 0 0 2px #cfc7bc, 0 24px 48px -24px rgba(35, 23, 15, .45); }
+/* A plain browser window, bleeding off the right edge: Cabover is a website, not something to install. */
+.browser { margin: 0 calc(-1 * clamp(20px, 4vw, 40px) - 200px) 0 0; width: calc(100% + 200px); max-width: 980px; border-radius: 12px; overflow: hidden;
+  background: #f3efe9; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 40px 80px -30px rgba(0, 0, 0, .7); }
+.browser .chrome { height: 40px; display: flex; align-items: center; padding: 0 14px; background: #e4ded5; border-bottom: 1px solid #cfc7bc; }
+.browser .addr { flex: 1; max-width: 340px; margin: 0 auto; height: 26px; border-radius: 13px; background: #fbf9f6; color: #5c4a3d; font-size: 13px;
+  display: flex; align-items: center; justify-content: center; }
+.browser img { display: block; width: 100%; }
 
 /* ---- the week: an explanation and a settlement slip ---- */
 main > section { max-width: 1200px; margin: 0 auto; padding: clamp(56px, 8vw, 104px) clamp(20px, 4vw, 40px); }
@@ -91,8 +94,8 @@ main > section { max-width: 1200px; margin: 0 auto; padding: clamp(56px, 8vw, 10
 /* ---- what else ---- */
 .does { border-top: 1px solid var(--line); }
 .does h2 { margin-bottom: clamp(28px, 4vw, 48px); }
-.does-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: clamp(32px, 6vw, 80px); align-items: start; }
-.does dl { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 48px); }
+.does-grid { display: block; }
+.does dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 48px); }
 .does dt { font-weight: 800; font-stretch: 80%; font-size: 23px; line-height: 1.15; margin-bottom: 8px; }
 .does dd { margin: 0; color: var(--ink-2); font-size: 17px; }
 
@@ -118,12 +121,11 @@ main > section { max-width: 1200px; margin: 0 auto; padding: clamp(56px, 8vw, 10
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; }
   .pitch { padding-bottom: 0; }
-  .phone { width: min(300px, 82%); margin-top: 8px; }
+  .browser { width: 100%; max-width: none; margin: 8px 0 0; }
+  .does dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .livery { height: 30%; top: auto; bottom: 0; }
   .week, .price { grid-template-columns: 1fr; }
   .explain { position: static; }
-  .does-grid { grid-template-columns: 1fr; }
-  .does .phone.small { justify-self: start; width: min(260px, 70%); }
 }
 @media (max-width: 620px) {
   body.home { font-size: 17px; }
