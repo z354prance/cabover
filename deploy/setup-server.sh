@@ -50,7 +50,8 @@ ufw --force enable >/dev/null
 ok "firewall on (22, 80, 443)"
 
 say "3/8  Can this server send email? (${MAIL_HOST}:465)"
-if timeout 15 openssl s_client -connect "${MAIL_HOST}:465" -quiet </dev/null 2>/dev/null | head -1 | grep -q '^220'; then
+mail_ok() { timeout 15 openssl s_client "$@" -connect "${MAIL_HOST}:465" -quiet </dev/null 2>&1 | grep -m1 -q '^220'; }
+if mail_ok -4 || mail_ok; then
   ok "yes, the mail server answered"
   MAIL_OK=1
 else
