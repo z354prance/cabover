@@ -16,7 +16,9 @@ function createProxyHook({ cmd, url, secret, caddy, timeoutMs = 30e3, log = cons
 
   async function caddyCall(method, p, body) {
     const r = await fetchImpl(caddy.adminUrl.replace(/\/+$/, '') + p, {
-      method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs),
+      // Newer Caddy versions refuse admin requests without an Origin; this one names the admin address itself.
+      method, headers: { Origin: new URL(caddy.adminUrl).origin, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await r.text().catch(() => '');
     return { status: r.status, text };

@@ -94,9 +94,15 @@ ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/caddy.json --resume
 # (it resumes the saved routes). If routes are ever lost: admin dashboard → Re-add every route to Caddy.
 ExecReload=
 EOF
+# Installing Caddy starts it with its own default (plain web pages) and saves that. --resume would keep loading
+# that saved default, so drop it unless it's already Cabover's.
+AUTOSAVE=/var/lib/caddy/.config/caddy/autosave.json
+if [ -f "$AUTOSAVE" ] && ! grep -q cabover-site "$AUTOSAVE"; then rm -f "$AUTOSAVE"; fi
 systemctl daemon-reload
 systemctl enable --now caddy >/dev/null 2>&1
 systemctl restart caddy
+for i in $(seq 1 20); do ss -tln | grep -q ':443 ' && break; sleep 0.5; done
+ss -tln | grep -q ':443 ' || warn "Caddy isn't listening for HTTPS (port 443). See: sudo journalctl -u caddy -n 30"
 ok "Caddy serves ${DOMAIN}, www.${DOMAIN} and admin.${DOMAIN}; its admin API stays on 127.0.0.1"
 
 install -m 755 "$SRC/deploy/cabover-cli.sh" /usr/local/bin/cabover
