@@ -77,7 +77,12 @@ function restoreBackup(ws, zipBuf) {
     receipts++;
   }
   if (data.settings && typeof data.settings === 'object') {
-    for (const [k, v] of Object.entries(data.settings)) if (k === 'theme' && v && typeof v === 'object') ws.setSetting(k, v);
+    const st = data.settings;
+    if (st.theme && typeof st.theme === 'object') { try { ws.setSetting('theme', require('./theme').validateTheme(st.theme)); } catch {} }
+    if (typeof st.short_name === 'string') ws.setSetting('short_name', st.short_name.replace(/[\u0000-\u001f<>]/g, '').slice(0, 12));
+    const L = st.logo;
+    if (L && ['image/png', 'image/jpeg', 'image/webp'].includes(L.type) && [L.data, L.icon192, L.icon512].every(x => typeof x === 'string' && /^[A-Za-z0-9+/=]+$/.test(x) && x.length < 2e6))
+      ws.setSetting('logo', { type: L.type, data: L.data, icon192: L.icon192, icon512: L.icon512, updated: Date.now() });
   }
   if (docs.length) ws.putMany(docs); else ws.emit('*');
   return { records: docs.length, receipts };

@@ -398,6 +398,7 @@ export function reports(ctx, q) {
     const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
     if (format === 'csv') return download(new Blob([R.toCSV(spec)], { type: 'text/csv' }), base + '.csv');
     if (spec.receipts) spec.images = await receiptImages(spec.receipts, status);
+    spec.brand = await reportBrand(ctx);
     status.textContent = 'Building the PDF…';
     download(new Blob([P.renderReport(spec)], { type: 'application/pdf' }), base + '.pdf');
     status.textContent = `Downloaded ${spec.title}.`;
@@ -418,6 +419,30 @@ function download(blob, name) {
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30e3);
+}
+
+/** The business's logo (as a JPEG) and accent colour for the top of reports. Cabover's own look when unset. */
+async function reportBrand(ctx) {
+  const brand = {};
+  const probe = document.createElement('span');
+  probe.style.cssText = 'color-scheme:light;color:var(--c-accent);position:absolute;visibility:hidden';
+  document.body.append(probe);
+  const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g); probe.remove();
+  let res = null;
+  try { res = await fetch(`/brand-logo?v=${Date.now()}`); } catch {}
+  const hasLogo = !!res?.ok;
+  const looksCustom = hasLogo || (m && `${m.slice(0, 3)}` !== '184,74,20');
+  if (looksCustom && m) brand.accent = m.slice(0, 3).map(Number);
+  if (hasLogo) {
+    try {
+      const bmp = await createImageBitmap(await res.blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+      brand.logo = { jpeg: new Uint8Array(await blob.arrayBuffer()), pxW: c.width, pxH: c.height };
+    } catch {}
+  }
+  return brand;
 }
 
 /** Loads each receipt and turns photos into JPEGs for the PDF. PDFs and missing files get a note instead. */

@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { send, readBody, readJSON, parseCookies, cookie, serveStatic } = require('./http');
 const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
-const { DEFAULT_THEME, TOKENS, FONTS, validateTheme, themeCss, contrastWarnings } = require('./theme');
+const { DEFAULT_THEME, TOKENS, FONTS, PRESETS, CORNERS, validateTheme, themeCss, contrastWarnings, buildTheme } = require('./theme');
 const { splitPath } = require('./paths');
 const crypto = require('node:crypto');
 const { sha256 } = require('./crypto');
@@ -103,12 +103,27 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     }
     if (method === 'GET' && route === '/manifest.webmanifest') {
       const t = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
+      const logo = ws.getSetting('logo'), v = logo ? `?v=${logo.updated}` : '';
       return send(res, 200, {
-        name: record.name, short_name: record.name.slice(0, 12), start_url: '/', display: 'standalone',
+        name: record.name, short_name: ws.getSetting('short_name') || record.name.slice(0, 12), start_url: '/', display: 'standalone',
         background_color: t.colors.bg[0], theme_color: t.colors.accent[0],
-        icons: [{ src: '/brand/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/brand/icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/brand/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
-      }, 'application/manifest+json');
+        icons: [{ src: `/icon-192.png${v}`, sizes: '192x192', type: 'image/png' }, { src: `/icon-512.png${v}`, sizes: '512x512', type: 'image/png' },
+          { src: `/icon-512.png${v}`, sizes: '512x512', type: 'image/png', purpose: 'maskable' }],
+      }, 'application/manifest+json', { 'Cache-Control': 'no-cache' });
+    }
+    // The business's own logo and home-screen icons (Cabover's when none is set). Public: the sign-in page shows them.
+    if (method === 'GET' && (route === '/brand-logo' || route === '/icon-192.png' || route === '/icon-512.png' || route === '/apple-touch-icon.png')) {
+      const logo = ws.getSetting('logo');
+      if (!logo) {
+        if (route === '/brand-logo') return send(res, 404, { error: 'No logo.' });
+        const file = route === '/icon-192.png' ? 'icon-192.png' : route === '/icon-512.png' ? 'icon-maskable-512.png' : 'apple-touch-icon.png';
+        return serveStatic(res, BRAND, '/' + file);
+      }
+      const pick = route === '/brand-logo' ? [logo.type, logo.data] : ['image/png', route === '/icon-192.png' || route === '/apple-touch-icon.png' ? logo.icon192 : logo.icon512];
+      const body = Buffer.from(pick[1], 'base64');
+      res.writeHead(200, { 'Content-Type': pick[0], 'Content-Length': body.length, 'Cache-Control': 'public, max-age=300',
+        'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+      return res.end(body);
     }
 
     // One-time pass from the sign-up page: signs the new owner in at their own address.
@@ -130,6 +145,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         workspace: { name: record.name, slug: record.slug, status: record.status, mode: config.mode },
         setupNeeded: acc.count() === 0, user: user && { ...user, email: acc.emailOf(user.id) },
         resetByEmail: mailer.enabled && !!trustedBase(record),
+        logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '',
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
         // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
         desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],
@@ -266,17 +282,46 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       return send(res, 200, { url: portal.url });
     }
 
+    if (route === '/api/branding/logo' && (method === 'PUT' || method === 'DELETE')) {
+      need('admin'); writable();
+      if (method === 'DELETE') { ws.deleteSetting('logo'); return send(res, 200, { logo: null }); }
+      const b = await readJSON(req, 3 * 1024 * 1024);
+      const img = (v, types, max) => {
+        const buf = Buffer.from(String(v || ''), 'base64');
+        const type = buf.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
+          : buf[0] === 0xff && buf[1] === 0xd8 ? 'image/jpeg' : buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+        if (!type || !types.includes(type) || buf.length > max) throw userError('That picture can’t be used as a logo. Try a PNG or JPG under 1 MB.');
+        return { type, data: buf.toString('base64') };
+      };
+      const logo = img(b.logo, ['image/png', 'image/jpeg', 'image/webp'], 1024 * 1024);
+      const logo2 = { ...logo, icon192: img(b.icon192, ['image/png'], 256 * 1024).data, icon512: img(b.icon512, ['image/png'], 1024 * 1024).data, updated: Date.now() };
+      ws.setSetting('logo', logo2);
+      return send(res, 200, { logo: logo2.updated });
+    }
+    if (method === 'POST' && route === '/api/branding/preview') {
+      need('admin');
+      const b = await readJSON(req);
+      const theme = validateTheme(buildTheme(b.look || {}));
+      return send(res, 200, { theme, warnings: contrastWarnings(theme) });
+    }
     if (route === '/api/branding') {
       if (method === 'GET') {
         const theme = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
-        return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.keys(FONTS) });
+        return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.keys(FONTS),
+          presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, colors: p.colors })), corners: Object.keys(CORNERS),
+          logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '' });
       }
       if (method === 'PUT') {
         need('admin'); writable();
         const b = await readJSON(req);
-        const theme = validateTheme(b.theme);
+        // Either the simple choices (a look, accent, corners, font) or every colour by hand (Advanced).
+        const theme = b.look ? validateTheme(buildTheme({ ...b.look, font: b.look.font || 'system' })) : validateTheme(b.theme);
         ws.setSetting('theme', theme);
         if (b.name) control.rename(record.id, b.name);
+        if (b.shortName !== undefined) {
+          const sn = String(b.shortName || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12);
+          if (sn) ws.setSetting('short_name', sn); else ws.deleteSetting('short_name');
+        }
         return send(res, 200, { name: control.byId(record.id).name, theme, warnings: contrastWarnings(theme) });
       }
     }

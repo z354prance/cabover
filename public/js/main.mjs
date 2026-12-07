@@ -40,7 +40,9 @@ export async function mount(session, cards) {
 
 function sideNav() {
   const nav = h('nav', { class: 'side', 'aria-label': 'Main' },
-    h('div', { class: 'brand' }, h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
+    h('div', { class: 'brand' }, ctx.session.logo
+      ? h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
+      : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
     NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
     h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
   return nav;

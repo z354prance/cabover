@@ -169,3 +169,27 @@ dialog.sheet::backdrop{background:color-mix(in srgb,var(--c-ink) 55%,transparent
 .invite{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--c-line);padding-top:14px;margin-top:6px}
 .invite .row>label{flex:1 1 200px;min-width:0}
 .invite select{width:100%;max-width:100%;min-width:0}
+/* Branding */
+.logo-row{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
+.logo-preview{width:96px;height:96px;border:1px dashed var(--c-line);border-radius:calc(var(--radius) * .8);display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--c-bg);flex:none;font-size:12px;text-align:center}
+.logo-preview img{max-width:100%;max-height:100%;object-fit:contain}
+.logo-row .stack{display:flex;flex-direction:column;gap:6px;flex:1 1 200px}
+.preset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+button.preset{background:var(--c-panel);color:var(--c-ink);border:1px solid var(--c-line);text-align:left;display:flex;flex-direction:column;gap:8px;font-weight:700}
+button.preset[aria-pressed=true]{border:2px solid var(--c-accent);padding:9px 17px}
+.preset .dots{display:flex;gap:4px;align-items:center}
+.preset .dots span{width:20px;height:20px;border-radius:50%;border:1px solid color-mix(in srgb,var(--c-ink) 18%,transparent)}
+.preset .dots .sep{width:1px;height:16px;border:0;border-radius:0;background:var(--c-line);margin:0 3px}
+.accent-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.swatch-btn{width:44px;height:44px;padding:0;border-radius:50%;border:3px solid var(--c-panel);box-shadow:0 0 0 1px var(--c-line);min-height:0}
+.swatch-btn[aria-pressed=true]{box-shadow:0 0 0 2px var(--c-ink)}
+.swatch-btn.own{width:auto;border-radius:22px;padding:0 14px;background:var(--c-panel);color:var(--c-ink);font-size:14px}
+label.swatch-btn.custom{display:flex;align-items:center;justify-content:center;overflow:hidden;background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);cursor:pointer}
+label.swatch-btn.custom input{opacity:0;width:100%;height:100%;cursor:pointer}
+.seg{display:flex;gap:0;border:1px solid var(--c-line);border-radius:calc(var(--radius) * .6);overflow:hidden;width:max-content}
+.seg button{border:0;border-radius:0;background:var(--c-panel);color:var(--c-ink);font-weight:600}
+.seg button[aria-pressed=true]{background:var(--c-ink);color:var(--c-bg)}
+details.advanced{border-top:1px solid var(--c-line);margin-top:14px;padding-top:10px}
+details.advanced summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.brand img.biz-logo{width:44px;height:44px;object-fit:contain;border-radius:8px}
+.top img.logo.biz{height:56px;width:auto;max-width:220px;object-fit:contain}

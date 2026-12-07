@@ -42,6 +42,9 @@ function onSubmit(form, fn) {
 
 async function start() {
   const s = await api('/api/session');
+  // The business's own logo on the sign-in screens, when it has one.
+  const $logo = document.getElementById('logo');
+  if ($logo && s.logo) { $logo.src = `/brand-logo?v=${s.logo}`; $logo.alt = s.workspace.name; $logo.classList.add('biz'); $logo.removeAttribute('width'); $logo.removeAttribute('height'); }
   document.title = s.workspace.name;
   if (location.pathname === '/reset') return showReset(s);
   if (s.setupNeeded) return showSetup(s);
@@ -132,9 +135,34 @@ function billingCard(s) {
     } }, 'Manage billing'), err);
 }
 
+/** Makes a logo (max 512 px) and square home-screen icons from a picture, in the browser. */
+async function logoImages(file, background) {
+  const bmp = await createImageBitmap(file);
+  const draw = (w, h, fit, pad, bg) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    if (bg) { g.fillStyle = bg; g.fillRect(0, 0, w, h); }
+    const s = Math.min((w * (1 - 2 * pad)) / bmp.width, (h * (1 - 2 * pad)) / bmp.height, fit ? Infinity : 1);
+    g.drawImage(bmp, (w - bmp.width * s) / 2, (h - bmp.height * s) / 2, bmp.width * s, bmp.height * s);
+    return c;
+  };
+  const b64 = async (canvas, type, q) => {
+    const blob = await new Promise(r => canvas.toBlob(r, type, q));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  };
+  const scale = Math.min(1, 512 / Math.max(bmp.width, bmp.height));
+  const logoCanvas = draw(Math.round(bmp.width * scale), Math.round(bmp.height * scale), true, 0, null);
+  let logo = await b64(logoCanvas, 'image/png');
+  if (logo.length > 1.2e6) logo = await b64(logoCanvas, 'image/webp', 0.9); // photos make big PNGs
+  return { logo, icon192: await b64(draw(192, 192, true, 0.16, background), 'image/png'), icon512: await b64(draw(512, 512, true, 0.18, background), 'image/png') };
+}
+
 async function brandingCard() {
   const b = await api('/api/branding');
-  const theme = structuredClone(b.theme);
+  let theme = structuredClone(b.theme);
+  const look = { preset: 'cabover', accent: null, corners: 'soft', ...(b.theme.look || {}), font: b.theme.font };
   const root = document.documentElement;
   const kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
   const preview = () => {
@@ -145,32 +173,99 @@ async function brandingCard() {
   const showWarnings = list => warnings.replaceChildren(...list.map(w =>
     h('p', { class: 'warn' }, `Hard to read in ${w.mode} mode: ${b.tokens[w.text]} on ${b.tokens[w.background]} (contrast ${w.ratio}, needs ${w.needed}).`)));
   showWarnings(b.warnings);
-
-  const swatches = h('div', { class: 'swatches' }, Object.entries(b.tokens).map(([k, label]) =>
-    h('div', { class: 'swatch' }, h('span', {}, label),
-      ['light', 'dark'].map((mode, i) => h('input', {
-        type: 'color', value: theme.colors[k][i], 'aria-label': `${label}, ${mode} mode`, title: `${mode} mode`,
-        oninput: e => { theme.colors[k][i] = e.target.value; preview(); },
-      })))));
-  const fontSel = h('select', { name: 'font', onchange: e => { theme.font = e.target.value; } },
-    b.fonts.map(f => h('option', { value: f, selected: f === theme.font }, f[0].toUpperCase() + f.slice(1))));
-  const radius = h('input', { type: 'range', min: 0, max: 24, value: theme.radius, oninput: e => { theme.radius = +e.target.value; preview(); } });
   const done = h('p', { class: 'ok', 'aria-live': 'polite' });
-  const form = h('form', {},
-    field('Business name', { name: 'name', value: b.name, maxlength: 60, required: true }),
-    h('div', { class: 'row' }, h('label', {}, 'Font', fontSel), h('label', {}, 'Corner roundness', radius)),
-    h('p', { class: 'muted' }, 'Colours: the left box is light mode, the right box dark mode.'),
-    swatches, warnings,
-    h('p', { class: 'error', role: 'alert' }),
-    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save branding'),
-      h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
-  onSubmit(form, async d => {
-    const r = await post('/api/branding', { name: d.name, theme }, 'PUT');
+  const afterSave = r => {
     showWarnings(r.warnings); done.textContent = 'Saved.'; document.title = r.name;
     root.removeAttribute('style');
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
+  };
+
+  /* --- logo --- */
+  const logoBox = h('div', { class: 'logo-preview' });
+  const showLogo = v => logoBox.replaceChildren(v ? h('img', { src: `/brand-logo?v=${v}`, alt: 'Your logo' }) : h('span', { class: 'muted' }, 'No logo yet'));
+  showLogo(b.logo);
+  const logoErr = h('p', { class: 'error', role: 'alert' });
+  const fileIn = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
+    const f = fileIn.files[0]; fileIn.value = '';
+    if (!f) return;
+    logoErr.textContent = ''; logoBox.replaceChildren(h('span', { class: 'muted' }, 'Saving…'));
+    try {
+      const imgs = await logoImages(f, theme.colors.bg[0]);
+      const r = await post('/api/branding/logo', imgs, 'PUT');
+      showLogo(r.logo); removeBtn.hidden = false;
+      document.querySelectorAll('img[data-brand-logo]').forEach(i => { i.src = `/brand-logo?v=${r.logo}`; });
+    } catch (x) { logoErr.textContent = x.message || 'That picture couldn’t be read.'; showLogo(b.logo); }
+  } });
+  const removeBtn = h('button', { type: 'button', class: 'quiet', hidden: !b.logo, onclick: async () => {
+    await post('/api/branding/logo', {}, 'DELETE'); showLogo(null); removeBtn.hidden = true;
+  } }, 'Remove');
+  const logoSection = h('div', { class: 'logo-row' }, logoBox,
+    h('div', { class: 'stack' },
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'quiet', onclick: () => fileIn.click() }, 'Upload logo'), removeBtn, fileIn),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Shows in the app, on the sign-in page, on your phone’s home-screen icon and at the top of every PDF report. Square works best.'),
+      logoErr));
+
+  /* --- the look: ready-made, accent, corners, font --- */
+  let timer;
+  const refreshLook = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try { const r = await post('/api/branding/preview', { look }); theme = r.theme; preview(); showWarnings(r.warnings); } catch {}
+    }, 120);
+    paint();
+  };
+  const presetGrid = h('div', { class: 'preset-grid' });
+  const accentRow = h('div', { class: 'accent-row' });
+  const cornerRow = h('div', { class: 'seg' });
+  const ACCENTS = [['#b84a14', 'Orange'], ['#1f5fa8', 'Blue'], ['#b3261e', 'Red'], ['#2e6b45', 'Green'], ['#7a3a8c', 'Purple'], ['#8a6a00', 'Gold'], ['#2b2b2b', 'Black']];
+  const customAccent = h('input', { type: 'color', 'aria-label': 'Any colour', title: 'Any colour', value: look.accent || '#b84a14', oninput: e => { look.accent = e.target.value; refreshLook(); } });
+  function paint() {
+    presetGrid.replaceChildren(...b.presets.map(p => h('button', { type: 'button', class: 'preset', 'aria-pressed': String(p.id === look.preset), onclick: () => { look.preset = p.id; refreshLook(); } },
+      h('span', { class: 'name' }, p.name),
+      h('span', { class: 'dots' }, ['bg', 'ink', 'accent', 'chart2'].map(k => h('span', { style: `background:${p.colors[k][0]}` })), h('span', { class: 'sep' }), ['bg', 'accent'].map(k => h('span', { style: `background:${p.colors[k][1]}` }))))));
+    accentRow.replaceChildren(
+      h('button', { type: 'button', class: 'swatch-btn own', 'aria-pressed': String(!look.accent), onclick: () => { look.accent = null; refreshLook(); } }, 'Look’s own'),
+      ...ACCENTS.map(([c, label]) => h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label, title: label, 'aria-pressed': String(look.accent === c), style: `background:${c}`, onclick: () => { look.accent = c; customAccent.value = c; refreshLook(); } })),
+      h('label', { class: 'swatch-btn custom', title: 'Any colour' }, customAccent));
+    cornerRow.replaceChildren(...b.corners.map(c => h('button', { type: 'button', 'aria-pressed': String(c === look.corners), onclick: () => { look.corners = c; refreshLook(); } }, c[0].toUpperCase() + c.slice(1))));
+  }
+  paint();
+  const fontSel = h('select', { name: 'font', onchange: e => { look.font = e.target.value; refreshLook(); } },
+    b.fonts.map(f => h('option', { value: f, selected: f === look.font }, f[0].toUpperCase() + f.slice(1))));
+
+  const form = h('form', {},
+    h('div', { class: 'row' },
+      field('Business name', { name: 'name', value: b.name, maxlength: 60, required: true }),
+      field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) })),
+    h('h3', {}, 'Look'), presetGrid,
+    h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover adjusts it so text stays readable in light and dark mode.'), accentRow,
+    h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow), h('label', {}, 'Font', fontSel)),
+    warnings,
+    h('p', { class: 'error', role: 'alert' }),
+    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save branding'),
+      h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
+  onSubmit(form, async d => afterSave(await post('/api/branding', { name: d.name, shortName: d.shortName, look }, 'PUT')));
+
+  /* --- Advanced: every colour by hand --- */
+  const adv = h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: every colour'));
+  adv.addEventListener('toggle', () => {
+    if (!adv.open || adv.querySelector('form')) return;
+    const swatches = h('div', { class: 'swatches' }, Object.entries(b.tokens).map(([k, label]) =>
+      h('div', { class: 'swatch' }, h('span', {}, label),
+        ['light', 'dark'].map((mode, i) => h('input', {
+          type: 'color', value: theme.colors[k][i], 'aria-label': `${label}, ${mode} mode`, title: `${mode} mode`,
+          oninput: e => { theme.colors[k][i] = e.target.value; preview(); },
+        })))));
+    const f2 = h('form', {}, h('p', { class: 'muted' }, 'Left box: light mode. Right box: dark mode. Starts from the look above.'), swatches,
+      h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Save these colours'));
+    onSubmit(f2, async () => {
+      const { look: _drop, ...custom } = theme;
+      afterSave(await post('/api/branding', { name: form.elements.name.value, theme: { ...custom, font: look.font } }, 'PUT'));
+    });
+    adv.append(f2);
   });
-  return h('section', { class: 'card' }, h('h2', {}, 'Branding'), form);
+
+  return h('section', { class: 'card' }, h('h2', {}, 'Branding'), logoSection, form, adv);
 }
 
 function emailCard(user) {

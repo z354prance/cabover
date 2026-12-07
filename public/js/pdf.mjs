@@ -129,7 +129,8 @@ const STRIPES = [[224, 96, 31], [242, 165, 26], [168, 54, 28]];
  * Lays out a report spec as a PDF:
  * { title, period, business: {name, ids, address}, generated, sections: [
  *     {h, note, kv: [[label, value, 'tot'?]]} | {h, note, cols: [{label, align, w}], rows: [[...]], totals: [...]} | {h, note, text} ],
- *   images: [{caption, jpeg, pxW, pxH} | {caption, missing: 'why'}] }
+ *   images: [{caption, jpeg, pxW, pxH} | {caption, missing: 'why'}],
+ *   brand: {logo: {jpeg, pxW, pxH}, accent: [r, g, b]} (optional: the business's logo and colour) }
  */
 export function renderReport(spec) {
   const pdf = new PDF({ title: `${spec.title} · ${spec.period}`, author: spec.business?.name || 'Cabover' });
@@ -139,14 +140,23 @@ export function renderReport(spec) {
     pdf.addPage();
     if (first) {
       y = M;
-      pdf.text(M, y, spec.business?.name || '', { size: 15, bold: true, color: INK, maxWidth: CW });
+      const logo = spec.brand?.logo, accent = spec.brand?.accent;
+      let tx = M;
+      if (logo) {
+        const lh = 46, lw = Math.min(140, (logo.pxW / logo.pxH) * lh), lh2 = lw / (logo.pxW / logo.pxH);
+        pdf.image(logo.jpeg, logo.pxW, logo.pxH, M, y - 12, lw, lh2);
+        tx = M + lw + 12;
+      }
+      pdf.text(tx, y, spec.business?.name || '', { size: 15, bold: true, color: INK, maxWidth: CW - (tx - M) });
       y += 19;
       const sub = [spec.business?.ids, spec.business?.address].filter(Boolean).join(' · ');
-      if (sub) { pdf.text(M, y, sub, { size: 9, color: MUTED, maxWidth: CW }); y += 13; }
+      if (sub) { pdf.text(tx, y, sub, { size: 9, color: MUTED, maxWidth: CW - (tx - M) }); y += 13; }
+      if (logo) y = Math.max(y, M + 40);
       y += 10;
-      pdf.text(M, y, spec.title, { size: 22, bold: true, color: STRIPES[0], maxWidth: CW }); y += 27;
+      pdf.text(M, y, spec.title, { size: 22, bold: true, color: accent || STRIPES[0], maxWidth: CW }); y += 27;
       pdf.text(M, y, spec.period, { size: 11, color: INK }); y += 18;
-      STRIPES.forEach((c, i) => pdf.rect(M, y + i * 3.2, CW, 3.2, { fill: c }));
+      if (accent) pdf.rect(M, y, CW, 4, { fill: accent });
+      else STRIPES.forEach((c, i) => pdf.rect(M, y + i * 3.2, CW, 3.2, { fill: c }));
       y += 9.6 + 16;
     } else {
       y = M;
