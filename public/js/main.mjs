@@ -145,6 +145,8 @@ export function snapReceipt(link) {
       const id = await save('receipts', { date: link?.date || today(), asset: f.id, type: f.type, name: f.name, size: f.size, expense: link?.id || '', kind: link?.kind || '', note: '', ts: Date.now() });
       toast('Receipt saved.');
       link?.onSaved?.(id);
+      // From the + sheet: show it, with buttons to turn it into a fuel stop or expense (read from the photo).
+      if (!link) ctx.go(`edit/receipts/${id}`);
     } catch (e) { toast(e.message); }
   });
   input.click();

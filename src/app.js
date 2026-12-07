@@ -94,8 +94,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         || (d.endsWith('.' + config.baseDomain) && (() => { const w = control.bySlug(d.slice(0, -config.baseDomain.length - 1)); return !!w && w.status !== 'closed'; })());
       return send(res, ok ? 200 : 404, { ok });
     }
-    if (method === 'GET' && route === '/favicon.ico' && serveStatic(res, BRAND, '/favicon.ico')) return;
-    if (method === 'GET' && route.startsWith('/brand/') && serveStatic(res, BRAND, route.slice(6))) return;
+    if (method === 'GET' && route === '/favicon.ico' && serveStatic(res, BRAND, '/favicon.ico', req)) return;
+    if (method === 'GET' && route.startsWith('/brand/') && serveStatic(res, BRAND, route.slice(6), req)) return;
 
     if (admin && isAdminHost(req)) return admin.handle(req, res, url);
     if (site && isRoot(req)) {
@@ -137,7 +137,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (!logo) {
         if (route === '/brand-logo') return send(res, 404, { error: 'No logo.' });
         const file = route === '/icon-192.png' ? 'icon-192.png' : route === '/icon-512.png' ? 'icon-maskable-512.png' : 'apple-touch-icon.png';
-        return serveStatic(res, BRAND, '/' + file);
+        return serveStatic(res, BRAND, '/' + file, req);
       }
       const pick = route === '/brand-logo' ? [logo.type, logo.data] : ['image/png', route === '/icon-192.png' || route === '/apple-touch-icon.png' ? logo.icon192 : logo.icon512];
       const body = Buffer.from(pick[1], 'base64');
@@ -529,7 +529,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (route.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
 
     /* ---- the app's pages ---- */
-    if ((method === 'GET' || method === 'HEAD') && serveStatic(res, PUBLIC, route === '/' || route === '/reset' ? '/index.html' : route)) return;
+    if ((method === 'GET' || method === 'HEAD') && serveStatic(res, PUBLIC, route === '/' || route === '/reset' ? '/index.html' : route, req)) return;
     return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
   }
 

@@ -46,10 +46,16 @@ function choose(ctx, rerender) {
     for (const [n, f] of files.entries()) {
       status.textContent = `Reading ${n + 1} of ${files.length}…`;
       try {
-        const lines = await S.readPdf(f);
-        if (lines.join('').length < 200) { out.push({ file: f.name, failed: 'This looks like a scanned statement (a picture of paper). Cabover can’t read those yet; enter the week by hand.' }); continue; }
-        if (carrier === 'prime' || (S.looksPrime(lines) && P.on('prime'))) out.push({ file: f.name, ...S.parsePrime(lines, f.name, store.prefs.primeCodes || {}), carrier: 'prime' });
-        else { const c = carriers()[carrier]; out.push({ file: f.name, ...S.parseGeneric(lines, f.name, { rules: c.rules || {}, amountCol: c.amountCol }), carrier, raw: lines }); }
+        let lines = await S.readPdf(f), scan = false;
+        if (lines.join('').length < 200) {
+          // A scan (a picture of paper): read the page images on this device.
+          scan = true;
+          const { readScannedPdf } = await import('./ocr.mjs');
+          lines = await readScannedPdf(f, (pg, all) => { status.textContent = `Reading ${n + 1} of ${files.length}: scanned, page ${pg} of ${all}… (the first time takes longer)`; });
+          if (lines.join('').length < 100) { out.push({ file: f.name, failed: 'This scan couldn’t be read clearly. Enter the week by hand.' }); continue; }
+        }
+        if (carrier === 'prime' || (S.looksPrime(lines) && P.on('prime'))) out.push({ file: f.name, ...S.parsePrime(lines, f.name, store.prefs.primeCodes || {}), carrier: 'prime', scan });
+        else { const c = carriers()[carrier]; out.push({ file: f.name, ...S.parseGeneric(lines, f.name, { rules: c.rules || {}, amountCol: c.amountCol }), carrier, raw: lines, scan }); }
       } catch (e) { console.error(e); out.push({ file: f.name, failed: 'This PDF couldn’t be read.' }); }
     }
     state.results = out; state.busy = '';
@@ -62,7 +68,7 @@ function choose(ctx, rerender) {
       h('label', {}, 'Company', sel), nameRow,
       h('button', { type: 'button', onclick: () => { if (pick === 'new' && !nameIn.value.trim()) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; } input.click(); } }, 'Choose PDFs'), input, status,
       h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, P.on('prime')
-        ? 'Prime statements are read automatically and checked against Prime’s printed totals. For other companies, you say what each line is the first time; Cabover remembers it for next week.'
+        ? 'Prime statements are read automatically and checked against Prime’s printed totals. For other companies, you say what each line is the first time; Cabover remembers it for next week. Scanned statements work too, more slowly.'
         : 'You say what each line is the first time; Cabover remembers it for that company next week.')));
 }
 
@@ -77,7 +83,7 @@ function review(ctx, rerender) {
   const cards = list.map((r, n) => {
     if (r.failed) return h('section', { class: 'card' }, h('h2', {}, r.file), h('p', { class: 'error' }, r.failed));
     r.import ??= true;
-    const warn = [...(r.warnings || []), ...(r.check || []).filter(c => !c.ok).map(c => `${c.name} adds up to ${money(c.got, true)}, but the statement’s total says ${money(c.want, true)}. Import it and check this week, or enter it by hand.`)];
+    const warn = [...(r.scan && !((r.check || []).length && r.check.every(c => c.ok)) ? ['Read from a scan: check every amount against the paper before importing.'] : []), ...(r.warnings || []), ...(r.check || []).filter(c => !c.ok).map(c => `${c.name} adds up to ${money(c.got, true)}, but the statement’s total says ${money(c.want, true)}. Import it and check this week, or enter it by hand.`)];
     const id = r.carrier === 'prime' ? `prime-${(r.date || '').replace(/-/g, '')}` : `stmt-${r.carrier}-${(r.date || '').replace(/-/g, '')}`;
     const again = r.date && store.data.fixed.some(d => d.id === id);
     const okChk = (r.check || []).length && (r.check || []).every(c => c.ok);
@@ -86,7 +92,7 @@ function review(ctx, rerender) {
       h('h2', { style: 'margin:0' }, r.carrier === 'prime' ? 'Prime settlement' : `${carriers()[r.carrier]?.name || 'Settlement'}`),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.import, onchange: e => { r.import = e.target.checked; } }), 'Import'));
     const parts = [head, h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, r.file), field('Settlement date', dateIn)];
-    if (okChk) parts.push(h('p', { class: 'ok', style: 'margin:0' }, '✓ Matches Prime’s printed totals.'));
+    if (okChk) parts.push(h('p', { class: 'ok', style: 'margin:0' }, `✓ Matches Prime’s printed totals${r.scan ? ' (read from a scan)' : ''}.`));
     if (again) parts.push(h('p', { class: 'warn', style: 'margin:0' }, 'Already imported. Importing again replaces it.'));
     for (const w of warn) parts.push(h('p', { class: 'warn', style: 'margin:0' }, w));
 

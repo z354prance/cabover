@@ -25,9 +25,9 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Feature switches (Prime, trainer & students, reefer, fuel by state, per diem), own expense categories, Home cards
 - [x] Settlement statements: Prime read automatically and checked against its totals; any other carrier learned after the first week
 - [x] Branding: six ready-made looks, readable accent colours, corners, logo on the app, sign-in, home-screen icon and reports
-- [ ] Scanned (photographed) statements
+- [x] Scanned statements (read on the device; Prime totals still checked)
 - [x] Search (and a Students screen)
-- [ ] Read receipt photos to fill in entries; fill the fuel stop from location
+- [x] Read receipt photos into fuel stops and expenses; the state from the phone's location (on the device)
 
 ## 3. Accounts, the rest
 - [x] People screen: invite with a one-time link, change role, switch off, send a password link

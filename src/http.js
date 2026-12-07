@@ -8,7 +8,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(self), geolocation=(), microphone=()',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -51,18 +51,23 @@ function cookie(name, value, { maxAge, secure }) {
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
 };
 
 /** Serves a file from `root` if `urlPath` names one inside it. Returns false otherwise. */
-function serveStatic(res, root, urlPath) {
+function serveStatic(res, root, urlPath, req) {
   let rel;
   try { rel = decodeURIComponent(urlPath); } catch { return false; }
   const file = path.normalize(path.join(root, rel));
   if (!file.startsWith(root + path.sep)) return false;
   let st; try { st = fs.statSync(file); } catch { return false; }
   if (!st.isFile()) return false;
-  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
+  // Revalidated with an ETag, so big files (the PDF and text readers) aren't downloaded again unless they changed.
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const head = { 'Cache-Control': 'no-cache', ETag: etag, ...SECURITY_HEADERS };
+  if (req && req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, ...head });
+  if (req && req.method === 'HEAD') { res.end(); return true; }
   fs.createReadStream(file).pipe(res);
   return true;
 }

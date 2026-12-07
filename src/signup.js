@@ -198,8 +198,8 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       res.end(method === 'HEAD' ? undefined : blankPackage);
       return true;
     }
-    if ((method === 'GET' || method === 'HEAD') && PAGES[route] && serveStatic(res, PUBLIC, PAGES[route])) return true;
-    if ((method === 'GET' || method === 'HEAD') && /^\/(site\/[\w.-]+|app\.css)$/.test(route) && serveStatic(res, PUBLIC, route)) return true;
+    if ((method === 'GET' || method === 'HEAD') && PAGES[route] && serveStatic(res, PUBLIC, PAGES[route], req)) return true;
+    if ((method === 'GET' || method === 'HEAD') && /^\/(site\/[\w.-]+|app\.css)$/.test(route) && serveStatic(res, PUBLIC, route, req)) return true;
     return false;
   }
 

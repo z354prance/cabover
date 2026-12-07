@@ -60,8 +60,9 @@ function receiptsFor(ctx, rec, kind) {
 }
 
 /* ---------- fuel ---------- */
-function fuelForm(ctx, rec) {
-  const r = rec || { date: today(), type: 'diesel', trip: lastTrip(), partial: false };
+function fuelForm(ctx, rec, q = {}) {
+  const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
+  const r = rec || { date: receipt?.date || today(), type: 'diesel', trip: lastTrip(), partial: false };
   let type = r.type || 'diesel';
   const types = { ...P.fuelTypes(), ...(type === 'reefer' ? { reefer: C.FUEL_TYPES.reefer } : {}) };
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
@@ -84,23 +85,36 @@ function fuelForm(ctx, rec) {
       : full.checked && +gal.value ? `Last full fill was ${num(miles)} mi ago, so this works out to ${num(miles / gal.value, 1)} mpg.` : `${num(miles)} mi since your last full fill.`;
   }
   update();
+  const locIn = inp('loc', r.loc, { placeholder: 'Pilot, Joplin, MO', autocomplete: 'off' });
+  const readOut = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:0' });
+  if (receipt) readReceiptInto(receipt, readOut, x => {
+    const set = (el, v) => { if (v != null && v !== '' && !el.value) { el.value = v; el.dispatchEvent(new Event('input')); } };
+    if (x.fuelType && types[x.fuelType]) seg.querySelector(`button:nth-child(${Object.keys(types).indexOf(x.fuelType) + 1})`)?.click();
+    set(gal, x.gallons); set(ppg, x.ppg);
+    if (x.total != null && !cost.value) { cost.value = x.total.toFixed(2); costTouched = true; cost.dispatchEvent(new Event('input')); }
+    const form = gal.form; if (x.date && form) form.elements.date.value = x.date;
+    set(locIn, [x.vendor, x.where].filter(Boolean).join(', '));
+  });
+  const here = P.on('byState') && navigator.geolocation ? h('button', { type: 'button', class: 'quiet small-btn', onclick: e => fillStateFromLocation(locIn, e.currentTarget) }, 'Use my location for the state') : null;
   return frame(ctx, 'fuel', rec, [
+    receipt ? readOut : null,
     seg,
     h('div', { class: 'two' }, field('Gallons', gal), field('Price per gallon', ppg)),
     h('div', { class: 'total' }, h('span', { style: 'font-weight:600' }, 'Total'), totalOut),
     field('Total paid (if different)', cost),
-    h('div', { class: 'two' }, field('Date', inp('date', r.date, { type: 'date', required: true })), field('Where', inp('loc', r.loc, { placeholder: 'Pilot, Joplin, MO', autocomplete: 'off' }))),
-    P.on('byState') ? h('p', { class: 'hint' }, 'End “Where” with the state, like “, MO”, to get fuel-by-state totals.') : null,
+    h('div', { class: 'two' }, field('Date', inp('date', r.date, { type: 'date', required: true })), field('Where', locIn)),
+    P.on('byState') ? h('div', { class: 'row', style: 'align-items:center' }, h('p', { class: 'hint', style: 'margin:0;flex:1 1 200px' }, 'End “Where” with the state, like “, MO”, to get fuel-by-state totals.'), here) : null,
     h('div', { class: 'two' }, field('Odometer', odo), field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' }))), tripList(),
     h('label', { class: 'check' }, 'Filled the tank', full), hint,
-    receiptsFor(ctx, rec, 'fuel'),
+    receipt ? h('p', { class: 'hint', style: 'margin:0' }, `The receipt “${receipt.name || 'Receipt'}” will be attached.`) : receiptsFor(ctx, rec, 'fuel'),
   ], async d => {
     need(+d.gal > 0 || +d.cost > 0, 'Enter the gallons and price, or the total.');
     need(d.date, 'Pick a date.');
     const miles = type === 'diesel' ? C.milesSinceLastFill(store.data.fuel, d.odo, d.date, r.id) : null;
-    await save('fuel', { ...(rec || {}), date: d.date, type, trip: d.trip.trim(), loc: d.loc.trim(), gal: +d.gal || null, cost: +d.cost || 0,
+    const id = await save('fuel', { ...(rec || {}), date: d.date, type, trip: d.trip.trim(), loc: d.loc.trim(), gal: +d.gal || null, cost: +d.cost || 0,
       ppg: +d.ppg || (d.cost && d.gal ? Math.round(d.cost / d.gal * 1000) / 1000 : null), odo: +d.odo || null,
       miles: type === 'reefer' ? null : (miles ?? (rec?.miles || null)), partial: !full.checked }, oldYear(rec));
+    if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'fuel' });
   });
 }
 
@@ -109,7 +123,17 @@ function expenseForm(ctx, rec, q) {
   const from = q.from ? store.data.expenses.find(e => e.id === q.from) : null;
   const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
   const r = rec || { date: receipt?.date || today(), trip: lastTrip(), cat: from?.cat || 'Lumper', cost: from?.cost, desc: from?.desc };
+  const readOut = h('p', { class: 'hint', 'aria-live': 'polite', style: 'margin:0' });
+  if (receipt) setTimeout(() => readReceiptInto(receipt, readOut, x => {
+    const f = readOut.closest('form');
+    if (!f) return;
+    if (x.total != null && !f.elements.cost.value) f.elements.cost.value = x.total.toFixed(2);
+    if (x.date) f.elements.date.value = x.date;
+    if (x.vendor && !f.elements.desc.value) f.elements.desc.value = [x.vendor, x.where].filter(Boolean).join(', ');
+    if (x.fuel) readOut.append(' ', h('a', { href: `#/new/fuel?receipt=${receipt.id}` }, 'This looks like fuel: log it as a fuel stop instead'));
+  }), 0);
   return frame(ctx, 'expenses', rec, [
+    receipt ? readOut : null,
     field('Amount', money_('cost', r.cost, { class: 'huge', placeholder: '$0.00', required: true })),
     h('div', { class: 'two' }, field('Category', h('select', { name: 'cat' }, P.catList(r.cat).map(c => h('option', { value: c, selected: c === r.cat }, P.catLabel(c))))), field('Date', inp('date', r.date, { type: 'date', required: true }))),
     field('What was it for?', inp('desc', r.desc, { maxlength: 120, placeholder: 'Optional' })),
@@ -121,6 +145,39 @@ function expenseForm(ctx, rec, q) {
     const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim(), ...(d.student !== undefined ? { student: d.student } : {}) }, oldYear(rec));
     if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'expenses' });
   });
+}
+
+/* ---------- reading a receipt photo, and the state from the phone's location ---------- */
+/** Reads a receipt photo on this device and hands what it found to fill(). Says what happened in `out`. */
+async function readReceiptInto(receipt, out, fill) {
+  if (!String(receipt.type).startsWith('image/')) return;
+  out.textContent = 'Reading the receipt photo…';
+  try {
+    const { readImage, parseReceipt } = await import('./ocr.mjs');
+    const blob = await (await fetch(`/api/files/${receipt.asset}`)).blob();
+    const lines = await readImage(blob, p => { out.textContent = `Reading the receipt photo… ${Math.round(p * 100)}%`; });
+    const x = parseReceipt(lines);
+    const got = [x.total != null && 'the total', x.date && 'the date', x.gallons != null && 'the gallons', x.where && 'where'].filter(Boolean);
+    const list = got.length > 1 ? `${got.slice(0, -1).join(', ')} and ${got.at(-1)}` : got[0];
+    out.textContent = got.length ? `Filled in ${list} from the photo. Check before saving.` : 'Couldn’t read this photo clearly. Fill it in by hand.';
+    fill(x);
+  } catch (e) { console.error(e); out.textContent = 'Couldn’t read the photo here. Fill it in by hand.'; }
+}
+
+/** Adds ", ST" to the Where field from the phone's location (worked out on this device; the location isn't sent). */
+async function fillStateFromLocation(input, btn) {
+  btn.disabled = true; const label = btn.textContent; btn.textContent = 'Finding you…';
+  try {
+    const pos = await new Promise((ok, bad) => navigator.geolocation.getCurrentPosition(ok, bad, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }));
+    const { stateAt } = await import('./geo.mjs');
+    const st = await stateAt(pos.coords.longitude, pos.coords.latitude);
+    if (!st) { toast('Couldn’t tell which state you’re in.'); return; }
+    const v = input.value.trim().replace(/,?\s*\b[A-Z]{2}$/, '');
+    input.value = v ? `${v}, ${st}` : `, ${st}`.replace(/^, /, '');
+    input.dispatchEvent(new Event('input'));
+    toast(`State: ${st}`);
+  } catch (e) { toast(e.code === 1 ? 'Location is turned off for this site.' : 'Couldn’t get your location.'); }
+  finally { btn.disabled = false; btn.textContent = label; }
 }
 
 /* ---------- students (trainer) ---------- */
@@ -271,7 +328,8 @@ function receiptView(ctx, rec) {
     h('p', { class: 'muted', style: 'margin:0' }, fmtDate(rec.date), linked ? [' · attached to ', h('a', { href: `#/edit/${linkKind}/${linked.id}` }, linkKind === 'fuel' ? 'a fuel stop' : `${linked.cat || 'an expense'} ${money(linked.cost, true)}`)] : ' · not attached yet'),
     preview,
     ctx.canWrite ? h('div', { class: 'actions' },
-      !linked ? h('button', { type: 'button', onclick: () => ctx.go(`new/expenses?receipt=${rec.id}`) }, 'New expense from this') : null,
+      !linked ? h('button', { type: 'button', onclick: () => ctx.go(`new/fuel?receipt=${rec.id}`) }, 'Fuel stop from this') : null,
+      !linked ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go(`new/expenses?receipt=${rec.id}`) }, 'Expense from this') : null,
       h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (!confirm('Delete this receipt and its photo? This can’t be undone.')) return;
         try { await api(`/api/files/${rec.asset}`, { method: 'DELETE' }).catch(() => {}); await remove('receipts', rec); toast('Deleted.'); history.back(); } catch (x) { err.textContent = x.message; }
