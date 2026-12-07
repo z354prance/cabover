@@ -3,38 +3,116 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Cabover · Bookkeeping for owner-operators</title>
-<meta name="description" content="Fuel, trips, expenses, receipts and tax estimates for owner-operators. Hosted for you, or self-host free.">
+<title>Cabover: bookkeeping for owner-operators</title>
+<meta name="description" content="Log fuel, loads and receipts from your phone. Cabover works out what you keep after fuel, the truck, insurance and taxes. 14 days free, then $15 a month.">
+<meta name="theme-color" content="#3b2416">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/brand/cabover-icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/theme.css">
-<link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/site/site.css">
+<link rel="preload" href="/site/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site/home.css">
 <script src="/site/site.js" defer></script>
 </head>
-<body data-page="home">
-<header class="top"><a href="/"><img class="logo" src="/brand/cabover-logo.svg" alt="Cabover" width="216" height="72"></a><nav class="row"><a class="btn" href="/signup">Start free trial</a></nav></header>
-<main class="site">
-  <section class="hero">
-    <h1>Bookkeeping built for owner-operators.</h1>
-    <p class="lede">Log fuel, trips and expenses from your phone, snap receipts, and know what you actually keep after fixed costs and taxes.</p>
-    <div class="row"><a class="btn big" href="/signup">Start your free trial</a><a class="btn big ghost" href="/demo">Try the live demo</a></div>
-    <p class="muted" data-price>Free trial, then a flat monthly price.</p>
-    <div class="stripes" aria-hidden="true"></div>
+<body data-page="home" class="home">
+
+<header class="cab">
+  <nav class="bar" aria-label="Main">
+    <a href="/" class="mark"><img src="/brand/cabover-logo.svg" alt="Cabover" width="180" height="60"></a>
+    <span class="links">
+      <a href="/demo">Live demo</a>
+      <a href="/selfhost">Run it yourself</a>
+      <a class="btn small" href="/signup">Start free trial</a>
+    </span>
+  </nav>
+
+  <div class="hero">
+    <div class="pitch">
+      <h1>Know what you keep after every load.</h1>
+      <p class="lede">Cabover is bookkeeping for owner-operators. Log fuel, loads and receipts from your phone, and it works out what’s left after fuel, the truck, insurance and taxes.</p>
+      <p class="ctas"><a class="btn" href="/signup">Start your free trial</a><a class="btn ghost" href="/demo">Try the live demo</a></p>
+      <p class="terms" data-price>14 days free, then $15 a month.</p>
+    </div>
+    <figure class="phone">
+      <img src="/site/app-home.webp" width="390" height="844" alt="Cabover’s Home screen on a phone: $36,652 kept this year after every cost, 47 cents a mile over 78,469 miles, with a chart of what was kept each month.">
+    </figure>
+  </div>
+
+  <svg class="livery" viewBox="0 0 1440 600" preserveAspectRatio="none" aria-hidden="true">
+    <polyline points="-10,520 880,520 1210,-20" stroke="#e0601f" />
+    <polyline points="-10,550 898,550 1234,-20" stroke="#f2a51a" />
+    <polyline points="-10,580 916,580 1258,-20" stroke="#a8361c" />
+  </svg>
+</header>
+
+<main>
+  <section class="week">
+    <div class="explain">
+      <h2>One week, worked out.</h2>
+      <p>This is a real week from the live demo’s driver: three loads out of Laredo, four fuel stops, a lumper, and the weekly deductions from the settlement.</p>
+      <p>You log as you go, from the pump or the dock. Prime settlement statements read themselves in. Cabover subtracts everything and shows what’s yours, per week, per load and per mile.</p>
+      <p><a href="/demo">Look through the whole year in the demo</a></p>
+    </div>
+
+    <figure class="slip" aria-label="Sample settlement week">
+      <figcaption>Red Oak Freight <span>Week of Nov 16–22</span></figcaption>
+      <table>
+        <tbody class="in">
+          <tr><th scope="row">Laredo, TX to Memphis, TN <small>962 mi</small></th><td>1,736.32</td></tr>
+          <tr><th scope="row">Memphis, TN to Harrisburg, PA <small>888 mi</small></th><td>1,685.90</td></tr>
+          <tr><th scope="row">Harrisburg, PA to Joplin, MO <small>1,108 mi</small></th><td>2,099.21</td></tr>
+        </tbody>
+        <tbody class="out">
+          <tr><th scope="row">Diesel and DEF, 4 stops</th><td>−1,836.74</td></tr>
+          <tr><th scope="row">Fuel discount</th><td>70.52</td></tr>
+          <tr><th scope="row">Lumper, scales, tolls, meals</th><td>−260.60</td></tr>
+          <tr><th scope="row">Truck lease</th><td>−785.00</td></tr>
+          <tr><th scope="row">Insurance</th><td>−100.25</td></tr>
+          <tr><th scope="row">Plates, permits, satellite</th><td>−43.90</td></tr>
+          <tr><th scope="row">Health plan</th><td>−92.40</td></tr>
+          <tr><th scope="row">Maintenance escrow</th><td>−201.06</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Kept <small>2,958 mi, 77¢ a mile</small></th><td>$2,272.00</td></tr>
+        </tfoot>
+      </table>
+    </figure>
   </section>
-  <section class="features">
-    <div class="card"><h2>Every mile counted</h2><p class="muted">Fuel by state, trips by customer, profit per trip and per mile.</p></div>
-    <div class="card"><h2>Receipts that stay put</h2><p class="muted">Photos and PDFs attached to each expense, encrypted, and ready for your tax preparer.</p></div>
-    <div class="card"><h2>Settlement statements</h2><p class="muted">Reads Prime settlement statements automatically. Other carriers: a guided import that learns your statement after the first week, or enter it by hand.</p></div>
-    <div class="card"><h2>Tax time without the shoebox</h2><p class="muted">Quarterly estimates and a tax package with every receipt built in.</p></div>
-    <div class="card"><h2>Your data, your call</h2><p class="muted">Download everything any time, or take it home and run Cabover yourself. Nothing is locked in.</p></div>
+
+  <section class="does">
+    <h2>What else it does</h2>
+    <div class="does-grid">
+      <dl>
+        <div><dt>Is this load worth it?</dt><dd>Type in the rate and the miles. You see what you’d keep after fuel, running costs and the truck’s share, and the lowest rate that breaks even.</dd></div>
+        <div><dt>Prime statements, read for you</dt><dd>Open the PDF and it’s checked against Prime’s own totals. Another carrier? It learns your statement after the first week.</dd></div>
+        <div><dt>Receipts from the pump</dt><dd>Snap the receipt. Cabover reads the total, gallons and date, keeps the photo encrypted, and prints it into your tax package.</dd></div>
+        <div><dt>No signal, no problem</dt><dd>Log at the dock or in a dead zone. Entries wait on your phone and send when you’re back in range.</dd></div>
+        <div><dt>Quarterly taxes</dt><dd>How much to set aside, when it’s due, and per diem for your days out.</dd></div>
+        <div><dt>Maintenance by the odometer</dt><dd>Oil, filters, grease and the DOT inspection, counted down from your fuel stops.</dd></div>
+      </dl>
+      <figure class="phone small">
+        <img src="/site/app-load.webp" width="390" height="844" loading="lazy" alt="The load check on a phone: a $2,850 load over 1,275 miles keeps $952 after every cost, at $2.24 a mile against a $1.49 break-even.">
+      </figure>
+    </div>
   </section>
-  <section class="card selfhost">
-    <h2>Rather run it yourself?</h2>
-    <p class="muted">Self-hosting is free, with every feature: one business, on your own computer or server.</p>
-    <p><a href="/selfhost">Self-hosting guide and download</a></p>
+
+  <section class="price">
+    <div>
+      <h2>$15 a month. The first 14 days are free.</h2>
+      <p>One price, everything included, for you and anyone who helps with your books. Your card goes in at sign-up; cancel before the trial ends and you’re not charged.</p>
+      <p class="ctas"><a class="btn" href="/signup">Start your free trial</a></p>
+    </div>
+    <div class="faq">
+      <details><summary>Do I have to be leased to Prime?</summary><p>No. Prime statements read in automatically, but any owner-operator can use Cabover: other carriers’ statements are learned after the first week, or you can enter settlements by hand.</p></details>
+      <details><summary>Who can see my numbers?</summary><p>You and the people you invite. Each business’s records and receipts are encrypted with their own key. We don’t sell data or show ads. <a href="/privacy">Privacy policy</a></p></details>
+      <details><summary>Does it work on my phone?</summary><p>Yes, in any phone’s browser, and you can add it to your home screen like an app. It works on a laptop too.</p></details>
+      <details><summary>Can I take my records with me?</summary><p>Any time. Download everything, receipts included, or move to running Cabover on your own computer for free.</p></details>
+    </div>
   </section>
 </main>
-<footer class="site-foot"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/selfhost">Self-hosting</a> · <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></footer>
+
+<footer class="foot">
+  <img src="/brand/cabover-logo.svg" alt="Cabover" width="150" height="50">
+  <p>Bookkeeping for owner-operators. <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></p>
+  <p class="fine"><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/selfhost">Run it yourself, free</a></p>
+</footer>
 </body>
 </html>

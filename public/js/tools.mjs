@@ -16,7 +16,7 @@ export function loadcheck(ctx) {
       field('Loaded miles', numIn('loaded', '', { class: 'huge', placeholder: '0', step: '1' }))),
     h('div', { class: 'two' },
       field('Empty miles to get to it', numIn('deadhead', '', { placeholder: '0', step: '1' })),
-      field('Lumper, tolls, other costs', numIn('extra', '', { placeholder: '$0' }))),
+      field('Lumper, tolls, other', numIn('extra', '', { placeholder: '$0' }))),
     h('details', { open: !has },
       h('summary', {}, has ? `Your costs (from your ${store.year} numbers; change any of them)` : 'Your costs (fill these in: there’s nothing logged yet to work them out from)'),
       h('div', { class: 'two', style: 'margin-top:10px' },
@@ -58,7 +58,7 @@ export function loadcheck(ctx) {
           line('= Before fixed costs', L.beforeFixed, 'sub'),
           line('− Share of fixed costs', -L.fixed),
           line('= Kept', L.kept, 'tot')))),
-      ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/trips') }, 'Took it? Log the trip') : null);
+      ...(ctx.canWrite ? [h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/trips') }, 'Took it? Log the trip')] : []));
   };
   form.addEventListener('input', paint);
   paint();
