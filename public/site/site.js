@@ -89,8 +89,23 @@ async function welcome() {
   form.addEventListener('submit', async e => {
     e.preventDefault(); err.textContent = '';
     const btn = form.querySelector('button'); btn.disabled = true;
-    try { location.href = (await api('/api/signup/claim', { ...key, ...Object.fromEntries(new FormData(form)) })).url; }
-    catch (x) { err.textContent = x.message; btn.disabled = false; }
+    let r;
+    try { r = await api('/api/signup/claim', { ...key, ...Object.fromEntries(new FormData(form)) }); }
+    catch (x) { err.textContent = x.message; btn.disabled = false; return; }
+    // A new address needs its security certificate before the browser will open it: usually under a minute.
+    if (r.waitForCert) {
+      const note = h('p', { class: 'muted', role: 'status' }, 'Your workspace is made. Getting its secure address ready, usually under a minute…');
+      const go = h('a', { href: r.url, class: 'button' }, 'Open my workspace now');
+      form.replaceWith(h('div', { class: 'readying' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), note));
+      const started = Date.now();
+      for (;;) {
+        await new Promise(res => setTimeout(res, 2500));
+        try { if ((await api(`/api/signup/ready?slug=${encodeURIComponent(r.slug)}`)).ready) break; } catch {}
+        if (Date.now() - started > 120e3) { note.textContent = 'This is taking longer than usual. Try opening it now; if your browser warns about security, wait a minute and reload.'; note.after(go); return; }
+      }
+      note.textContent = 'Ready. Taking you there…';
+    }
+    location.href = r.url;
   });
   show(h('h1', {}, 'Payment received. Let’s set you up.'),
     h('p', { class: 'muted' }, `Pick the web address for ${s.businessName} and how you’ll sign in. You can change the business name later; the address stays.`),

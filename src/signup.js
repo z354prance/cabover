@@ -6,6 +6,7 @@ const { send, readJSON, readBody, serveStatic, parseCookies } = require('./http'
 const { Limiter, clientIp, checkPassword, userError } = require('./auth');
 const fs = require('node:fs');
 const { sha256, randomToken } = require('./crypto');
+const tls = require('node:tls');
 const { DEFAULT_THEME, themeCss } = require('./theme');
 const { verifyWebhook, workspaceStatusFor } = require('./stripe');
 
@@ -208,7 +209,15 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       // A one-time pass that signs them straight in at their own address (cookies can't cross subdomains).
       const pass = randomToken(24);
       pool.get(record).setSetting('handoff', { hash: sha256(pass), until: Date.now() + 10 * 60e3, user: owner.id });
-      send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}`, routed: routed.ok }); return true;
+      const needsCert = routed.ok && !!config.caddy?.adminUrl && pub.protocol === 'https:';
+      send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}`, routed: routed.ok, slug: record.slug, waitForCert: needsCert }); return true;
+    }
+
+    // The welcome page asks this every few seconds after setup, and goes to the new address once it's ready.
+    if (method === 'GET' && route === '/api/signup/ready') {
+      const slug = String(new URL(req.url, 'http://x').searchParams.get('slug') || '');
+      if (!/^[a-z0-9-]{1,40}$/.test(slug) || !control.bySlug(slug)) { send(res, 404, { error: 'No such workspace.' }); return true; }
+      send(res, 200, { ready: await certReady(`${slug}.${config.baseDomain}`) }); return true;
     }
 
     if ((method === 'GET' || method === 'HEAD') && route === '/selfhost/cabover-selfhost.zip') {
@@ -259,7 +268,22 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
     return { email, link };
   }
 
-  return { handle, workspaceUrl, resendSetup, startFree };
+  /**
+   * Does the new address answer HTTPS with a real certificate yet? Caddy asks Let's Encrypt for it when the
+   * address is added, which takes a few seconds; sending someone there sooner shows a security warning.
+   */
+  function certReady(host) {
+    if (config.certCheck === false) return Promise.resolve(true);
+    return new Promise(resolve => {
+      const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: true, timeout: 4000, ALPNProtocols: ['http/1.1'] });
+      const done = ok => { sock.destroy(); resolve(ok); };
+      sock.once('secureConnect', () => done(sock.authorized));
+      sock.once('error', () => done(false));
+      sock.once('timeout', () => done(false));
+    });
+  }
+
+  return { handle, workspaceUrl, resendSetup, startFree, certReady };
 }
 
 module.exports = { createSite };

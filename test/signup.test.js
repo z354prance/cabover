@@ -380,6 +380,8 @@ test('a free workspace from the admin dashboard: emailed link, no card, never bi
   const b = s.app.control.billing(ws.id);
   assert.equal(b.sub_status, 'free'); assert.equal(b.stripe_customer, null);
   assert.equal(stripe.calls.length, 0, 'Stripe is never asked for anything');
+  assert.equal(res.json.waitForCert, false, 'no Caddy here, so nothing to wait for');
+  assert.equal((await site.get('/api/signup/ready?slug=nope')).status, 404, 'only real workspaces can be checked');
   assert.equal(ws.status, 'active');
   assert.ok(await until(() => smtp.messages.length === 2), 'the “all set” email went out');
 });
