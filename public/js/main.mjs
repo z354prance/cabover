@@ -20,7 +20,8 @@ export async function mount(session, cards) {
   if (session.demo) cards.applyDemoLook();
   ctx = {
     session, cards, store, demo: !!session.demo,
-    canWrite: ['member', 'admin', 'owner'].includes(session.user.role) && session.workspace.status === 'active',
+    // Demo visitors get every form and button to try; the server refuses the save and says it's the demo.
+    canWrite: (['member', 'admin', 'owner'].includes(session.user.role) && session.workspace.status === 'active') || !!session.demo,
     isAdmin: ['admin', 'owner'].includes(session.user.role),
     isOwner: session.user.role === 'owner',
     go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
@@ -35,8 +36,8 @@ export async function mount(session, cards) {
   shell.append(sideNav(), body, tabBar());
   document.getElementById('main').replaceWith(shell);
   if (session.demo) body.prepend(h('div', { class: 'demo-bar', role: 'note' },
-    h('span', {}, h('b', {}, 'Live demo.'), h('span', { class: 'demo-long' }, ' Three years of a made-up driver’s books.'), ' ',
-      h('a', { href: '#/settings?s=business' }, 'Try the looks and features in Settings'), h('span', { class: 'demo-long' }, ': they last for your visit only.')),
+    h('span', {}, h('b', {}, 'Live demo.'), h('span', { class: 'demo-long' }, ' Three years of a made-up driver’s books. Open any form and try it;'), ' ',
+      h('a', { href: '#/settings?s=business' }, 'change the look in Settings'), h('span', { class: 'demo-long' }, '. Nothing is saved.')),
     h('span', { class: 'demo-acts' },
       h('button', { type: 'button', class: 'quiet small-btn', onclick: exitDemo }, 'Exit demo'),
       h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial'))));

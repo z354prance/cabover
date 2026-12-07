@@ -200,7 +200,9 @@ function fuelForm(ctx, rec, q = {}) {
   if (receipt) readReceiptInto(receipt, readOut, x => {
     const set = (el, v) => { if (v != null && v !== '' && !el.value) { el.value = v; el.dispatchEvent(new Event('input')); } };
     if (x.fuelType && types[x.fuelType]) seg.querySelector(`button:nth-child(${Object.keys(types).indexOf(x.fuelType) + 1})`)?.click();
-    set(gal, x.gallons); set(ppg, x.ppg); set(cost, x.total != null ? x.total.toFixed(2) : null);
+    // Gallons and the total as printed; the price per gallon is worked out from them so the total stays exact.
+    set(gal, x.gallons);
+    if (x.total != null && !cost.value) { cost.value = x.total.toFixed(2); cost.dispatchEvent(new Event('input')); } else set(ppg, x.ppg);
     const form = gal.form; if (x.date && form) form.elements.date.value = x.date;
     set(locIn, [x.vendor, x.where].filter(Boolean).join(', '));
   });

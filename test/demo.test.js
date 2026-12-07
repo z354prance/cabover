@@ -54,3 +54,24 @@ test('live demo: one click in, look around, change nothing', async t => {
   assert.equal((await v.post('/api/logout')).status, 200, 'leaving still works');
 
 });
+
+test('the demo shows every feature: students each year, reefer, partial fills, receipts with pictures', () => {
+  const { demoReceipts } = require('../src/demo');
+  const now = new Date(Date.UTC(2026, 11, 7, 15));
+  const rows = [...sampleYear(2024, new Date(Date.UTC(2024, 11, 31)), 2), ...sampleYear(2025, new Date(Date.UTC(2025, 11, 31)), 1), ...sampleYear(2026, now)];
+  for (const y of ['2024', '2025', '2026']) {
+    assert.ok(rows.some(([p]) => p.startsWith(`years/${y}/students/`)), `a student in ${y}`);
+    assert.ok(rows.some(([p]) => p.startsWith(`years/${y}/studentpay/`)), `student pay in ${y}`);
+  }
+  const fuel = rows.filter(([p]) => p.includes('/fuel/')).map(([, d]) => d);
+  assert.ok(fuel.some(f => f.type === 'reefer') && fuel.some(f => f.type === 'def') && fuel.some(f => f.partial));
+  assert.ok(rows.some(([p, d]) => p.includes('/expenses/') && d.student), 'expenses tagged to a student');
+  assert.ok(rows.some(([p, d]) => p.includes('/trips/') && d.dispatch && d.deadhead));
+  const [files, docs] = demoReceipts(rows, 2026, now);
+  assert.ok(files.length >= 15);
+  for (const [id, bytes, meta] of files) { assert.match(id, /^[a-f0-9]{24}$/); assert.equal(bytes.subarray(1, 4).toString(), 'PNG'); assert.equal(meta.type, 'image/png'); }
+  const ids = new Set(rows.map(([p]) => p.split('/')[3]));
+  const linked = docs.filter(([, d]) => d.expense), loose = docs.filter(([, d]) => !d.expense);
+  assert.ok(linked.every(([, d]) => ids.has(d.expense)), 'attached receipts point at real entries');
+  assert.equal(loose.length, 2, 'two receipts waiting to be sorted');
+});
