@@ -13,6 +13,7 @@ const USAGE = `Usage: node src/cli.js <command>
   status <slug> <${STATUSES.join('|')}>   Change a workspace's status
   reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")
   codes-off <slug> <username>       Turn off someone's authenticator codes (lost phone and recovery codes)
+  stripe-setup                      Set up Stripe from STRIPE_SECRET_KEY: product, price, customer portal, webhook
   backup-now                        Send an encrypted backup offsite now (needs BACKUP_S3_* or BACKUP_TO_DIR)
   backup-list                       List the backup snapshots offsite
   backup-restore <snapshot|latest> <new-dir> [--from <folder>]
@@ -25,6 +26,12 @@ const USAGE = `Usage: node src/cli.js <command>
 function main(argv, env = process.env, out = console.log) {
   const [cmd, slug, ...rest] = argv;
   if (!cmd || cmd === 'help' || cmd === '--help') { out(USAGE); return 0; }
+  if (cmd === 'stripe-setup') {
+    // Needs only the secret key and the site address, so it runs before the rest of the Stripe settings exist.
+    const publicUrl = env.PUBLIC_URL || (env.BASE_DOMAIN ? `https://${env.BASE_DOMAIN}` : '');
+    return require('./stripe-setup').stripeSetup({ secretKey: env.STRIPE_SECRET_KEY, publicUrl, apiBase: env.STRIPE_API_BASE || undefined, out })
+      .then(() => 0, e => { out(`Stripe setup stopped: ${e.message}`); return 1; });
+  }
   const config = loadConfig(env);
   const control = new Control(config.dataDir, loadMasterKey(config, out));
   const pool = new WorkspacePool(control);

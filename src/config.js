@@ -16,6 +16,7 @@ function loadConfig(env = process.env) {
     webhookSecret: env.STRIPE_WEBHOOK_SECRET || '',
     priceId: env.STRIPE_PRICE_ID || '',
     apiBase: env.STRIPE_API_BASE || 'https://api.stripe.com',
+    portalConfig: env.STRIPE_PORTAL_CONFIG || '',
   } : null;
   if (stripe && (!stripe.webhookSecret || !stripe.priceId)) throw new Error('With STRIPE_SECRET_KEY set, also set STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_ID.');
   const trialDays = env.TRIAL_DAYS === undefined || env.TRIAL_DAYS === '' ? 14 : Number(env.TRIAL_DAYS);

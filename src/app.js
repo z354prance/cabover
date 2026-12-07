@@ -372,7 +372,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       const b = control.billing(record.id);
       if (!stripe || !b || !b.stripe_customer) return send(res, 404, { error: 'This workspace has no billing account.' });
       const proto = isHttps(req) ? 'https' : 'http';
-      const portal = await stripe.portalSession({ customer: b.stripe_customer, returnUrl: `${proto}://${req.headers.host}/` });
+      const portal = await stripe.portalSession({ customer: b.stripe_customer, returnUrl: `${proto}://${req.headers.host}/`, configuration: config.stripe?.portalConfig });
       return send(res, 200, { url: portal.url });
     }
 

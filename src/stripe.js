@@ -41,8 +41,8 @@ function createStripe({ secretKey, apiBase = 'https://api.stripe.com', fetchImpl
       });
     },
     /** Stripe's own page where a customer changes their card or cancels. */
-    portalSession({ customer, returnUrl }) {
-      return call('/v1/billing_portal/sessions', { customer, return_url: returnUrl });
+    portalSession({ customer, returnUrl, configuration }) {
+      return call('/v1/billing_portal/sessions', { customer, return_url: returnUrl, configuration: configuration || undefined });
     },
   };
 }

@@ -49,7 +49,7 @@ npm test
 | `CABOVER_MODE` | `selfhost` | `hosted` runs many workspaces by subdomain |
 | `BASE_DOMAIN` | (none) | Hosted mode: workspaces live at `<slug>.BASE_DOMAIN` |
 | `PUBLIC_URL` | `https://BASE_DOMAIN` (hosted) | Hosted: address of the sign-up site. Self-hosted: your Cabover address, e.g. `https://books.example.com`; with `SMTP_URL`, it turns on forgot-password emails |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` | (none) | Hosted mode: turn on paid sign-ups. See [docs/HOSTING.md](docs/HOSTING.md) |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, `STRIPE_PORTAL_CONFIG` | (none) | Hosted mode: turn on paid sign-ups. `node src/cli.js stripe-setup` makes all of them from the secret key. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `TRIAL_DAYS` | `14` | Free trial length for new sign-ups |
 | `PRICE_LABEL` | `$15/month` | Price shown on the sign-up pages (Stripe's price is what's charged) |
 | `SMTP_URL`, `MAIL_FROM` | (none) | Your mail server for sign-up emails, e.g. `smtps://user:pass@mail.example.com:465` |

@@ -38,22 +38,39 @@ certificates.
 
 ## 2. Stripe
 
-1. **Product and price:** in the Stripe dashboard, create a product "Cabover" with a recurring price of
-   **$15.00 / month**. Copy the price ID (`price_...`) into `STRIPE_PRICE_ID`.
-2. **API key:** Developers → API keys → copy the secret key (`sk_live_...`, or `sk_test_...` while testing) into
-   `STRIPE_SECRET_KEY`. A restricted key works too, with write access to Checkout Sessions and Customer portal.
-3. **Webhook:** Developers → Webhooks → Add endpoint:
-   - URL: `https://cabover.cc/api/stripe/webhook`
-   - Events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`,
-     `invoice.paid` (marks the first real payment, which unlocks the desktop app)
-   - Copy the signing secret (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`.
-4. **Customer portal:** Settings → Billing → Customer portal. Turn on updating payment methods, viewing invoices and
-   canceling. This is the page behind **Manage billing** in each workspace.
-5. **Customer emails:** Settings → Billing → Subscriptions and emails. Turn on trial-ending reminders (card networks
-   expect a reminder before a free trial becomes a charge), failed-payment emails with Smart Retries, and receipts for
-   successful payments.
-6. **Test first:** do all of this in test mode, try a sign-up end to end, then repeat steps 1–3 in live mode (live mode
-   has its own product, keys and webhook).
+One command sets up everything Cabover needs in a Stripe account: the product and $15/month price, the customer
+portal (change card, see invoices, cancel at the end of the paid month), and the webhook. It prints the four lines
+for the settings file. Run it against your sandbox key to test, then against your live key to go live: nothing to
+click through either time. Running it again is safe; it reuses what it made before.
+
+On the server (the key is typed in, so it doesn't land in your shell history):
+
+```
+read -rs STRIPE_SECRET_KEY && export STRIPE_SECRET_KEY     # paste the sk_test_… or sk_live_… key, press Enter
+podman run --rm --entrypoint node -e STRIPE_SECRET_KEY -e PUBLIC_URL=https://cabover.cc \
+  localhost/cabover:latest src/cli.js stripe-setup
+```
+
+(Or anywhere with Node 22 and this repository: `PUBLIC_URL=https://cabover.cc node src/cli.js stripe-setup`.)
+
+Copy the printed `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PORTAL_CONFIG` lines, plus
+`STRIPE_SECRET_KEY`, into `cabover.env` and restart Cabover.
+
+Stripe only offers one thing in its dashboard: **Settings → Billing → Subscriptions and emails**. Turn on
+trial-ending reminders (card networks expect one before a free trial becomes a charge), failed-payment emails
+with Smart Retries, and receipts for successful payments. Do it in each account you use.
+
+<details><summary>Doing it by hand instead</summary>
+
+1. Product "Cabover hosted bookkeeping", category SaaS – business use, recurring $15.00/month → `STRIPE_PRICE_ID`.
+2. Developers → API keys → secret key → `STRIPE_SECRET_KEY`.
+3. Developers → Webhooks → endpoint `https://cabover.cc/api/stripe/webhook` with `checkout.session.completed`,
+   `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` → signing secret →
+   `STRIPE_WEBHOOK_SECRET`.
+4. Settings → Billing → Customer portal: payment method updates, invoice history, cancel at period end.
+   (`STRIPE_PORTAL_CONFIG` can stay unset; the default portal is used.)
+
+</details>
 
 The free trial length comes from `TRIAL_DAYS` (default 14). Stripe collects the card at sign-up and charges when the
 trial ends.
