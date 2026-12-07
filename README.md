@@ -7,7 +7,8 @@
 - **Move either way at any time.** Your data is never locked in.
 
 > **Status: early.** Fuel, trips, expenses, fixed costs, receipts, tax planning and PDF reports (including a tax
-> package with every receipt) work. The Prime statement reader and the students module are next.
+> package with every receipt), settlement statements (Prime read automatically, other carriers learned), branding
+> and a people screen work. A students screen and reading scanned statements are next.
 > See [ROADMAP.md](ROADMAP.md).
 >
 > Have records in a JSON backup (paths like `years/2026/trips/<id>`)? Import them under
