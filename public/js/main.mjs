@@ -95,11 +95,28 @@ function topBar() {
       : h('img', { src: '/brand/cabover-icon.svg', alt: '' })),
     h('button', { type: 'button', class: 'tb-search', onclick: () => ctx.go('search') },
       icon('search', 18), h('span', {}, 'Search everything'), h('kbd', { 'aria-hidden': 'true' }, '/')),
+    modeBtn(),
     h('button', { type: 'button', class: 'tb-icon', 'aria-label': 'Help: how Cabover works', title: 'Help', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 20)),
     year,
     ctx.canWrite ? h('button', { type: 'button', class: 'tb-add', onclick: add }, icon('plus', 18), h('span', {}, 'Add')) : null);
   paintYears();
   return bar;
+}
+
+/** Light, dark, or match the device. Kept on this device only. */
+const MODES = { auto: ['auto', 'Match this device'], light: ['sun', 'Light'], dark: ['moon', 'Dark'] };
+function modeBtn() {
+  let mode = 'auto'; try { mode = localStorage.getItem('cabover-mode') || 'auto'; } catch {}
+  const b = h('button', { type: 'button', class: 'tb-icon tb-mode' });
+  const paint = () => { b.replaceChildren(icon(MODES[mode][0], 20)); b.title = `Look: ${MODES[mode][1]}`; b.setAttribute('aria-label', `Light or dark: ${MODES[mode][1]}. Tap to change.`); };
+  b.onclick = () => {
+    mode = { auto: 'light', light: 'dark', dark: 'auto' }[mode];
+    try { localStorage.setItem('cabover-mode', mode); } catch {}
+    if (mode === 'auto') delete document.documentElement.dataset.mode; else document.documentElement.dataset.mode = mode;
+    paint(); toast(`Look: ${MODES[mode][1]}`);
+  };
+  paint();
+  return b;
 }
 
 function sideNav() {

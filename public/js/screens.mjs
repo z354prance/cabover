@@ -19,6 +19,36 @@ const yearPicker = () => null;
 const addBtn = () => null;
 const empty = msg => h('div', { class: 'empty' }, msg);
 
+/**
+ * A list with a month menu and a quick filter, grouped by month with each month's count and total,
+ * 60 rows at a time. Filtering redraws only the list, so the box you're typing in keeps its place.
+ */
+function monthList({ items, row, amount, text, noun, wrap = 'list', fmt = v => money(v, true) }) {
+  let month = '', query = '', limit = 60;
+  const months = [...new Set(items.map(r => String(r.date || '').slice(5, 7)).filter(Boolean))].sort().reverse();
+  const sel = h('select', { class: 'pill', 'aria-label': 'Month', onchange: e => { month = e.target.value; limit = 60; draw(); } },
+    h('option', { value: '' }, 'All months'), months.map(m => h('option', { value: m }, MONTHS[+m - 1])));
+  const find = h('input', { type: 'search', class: 'lfind', placeholder: `Filter ${noun}…`, 'aria-label': `Filter ${noun}`, oninput: e => { query = e.target.value.trim().toLowerCase(); limit = 60; draw(); } });
+  const line = h('p', { class: 'lsum', 'aria-live': 'polite' });
+  const out = h('div', { class: 'mlist' });
+  function draw() {
+    const hit = items.filter(r => (!month || String(r.date || '').slice(5, 7) === month) && (!query || text(r).toLowerCase().includes(query)));
+    const tot = hit.reduce((a, r) => a + amount(r), 0);
+    line.replaceChildren(h('b', {}, String(hit.length)), ` ${hit.length === 1 ? noun.replace(/s$/, '') : noun}`, ...(hit.length ? [' · ', h('b', {}, fmt(tot))] : []));
+    if (!hit.length) { out.replaceChildren(h('div', { class: 'empty' }, query || month ? `No ${noun} match.` : `No ${noun} yet.`)); return; }
+    const shown = hit.slice(0, limit), groups = [];
+    for (const r of shown) { const k = String(r.date || '').slice(0, 7); if (groups.at(-1)?.k !== k) groups.push({ k, rows: [] }); groups.at(-1).rows.push(r); }
+    out.replaceChildren(...groups.map(g => {
+      const all = hit.filter(r => String(r.date || '').startsWith(g.k));
+      return h('section', { class: 'mgroup' },
+        h('div', { class: 'mhead' }, h('span', {}, g.k ? `${MONTHS[+g.k.slice(5) - 1]} ${g.k.slice(0, 4)}` : 'No date'), h('span', {}, `${all.length} · ${fmt(all.reduce((a, r) => a + amount(r), 0))}`)),
+        h('div', { class: wrap }, g.rows.map(row)));
+    }), ...(hit.length > limit ? [h('button', { type: 'button', class: 'quiet more-btn', onclick: () => { limit += 120; draw(); } }, `Show ${Math.min(120, hit.length - limit)} more`)] : []));
+  }
+  draw();
+  return [h('div', { class: 'ltools' }, sel, find, line), out];
+}
+
 function entryRow(ctx, kind, r) {
   const T = {
     fuel: () => ({ tag: r.type in C.FUEL_TYPES ? r.type : 'other', tagText: C.FUEL_TYPES[r.type] || 'Fuel', title: r.loc || 'Fuel stop', sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
@@ -113,7 +143,9 @@ export function trips(ctx, q) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('Trips', `${d.trips.length} in ${store.year}${T.breakEven ? ` · break-even ${money(T.breakEven, true)}/mi` : ''}`, yearPicker(), addBtn(ctx, 'trips', 'Trip')),
     h('div', { class: 'pills' }, pill('new', 'Newest'), pill('best', 'Best rate'), pill('worst', 'Least kept')),
-    list.length ? h('div', { class: 'trips' }, list.map(({ t, c }) => tripCard(ctx, t, c, T.breakEven))) : empty('No trips yet.'),
+    sort === 'new'
+      ? monthList({ items: list.map(x => ({ ...x, date: x.t.date })), noun: 'trips', wrap: 'trips', row: ({ t, c }) => tripCard(ctx, t, c, T.breakEven), amount: x => x.c.pay, text: ({ t }) => [t.trip, t.customer, t.pickup, t.delivery, t.trailer, t.revenue].join(' ') })
+      : list.length ? h('div', { class: 'trips' }, list.slice(0, 30).map(({ t, c }) => tripCard(ctx, t, c, T.breakEven))) : empty('No trips yet.'),
     h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, 'Kept is the trip’s pay minus its own fuel and expenses. Fixed costs are counted for the year, in the break-even rate.'));
 }
 function tripCard(ctx, t, c, be) {
@@ -147,7 +179,7 @@ export function fuel(ctx, q) {
     h('section', { class: 'kpis' }, kpi('Spent', money(cost), `${num(gal)} gal`), kpi('Diesel price', T.ppg ? money(T.ppg, true) : '—', 'per gallon'), kpi('Mileage', T.mpg ? num(T.mpg, 2) + ' mpg' : '—', 'full fills'),
       T.disc ? kpi('Prime discounts', money(T.disc), 'from settlements') : null),
     h('div', { class: 'pills' }, pill('all', 'All'), pill('diesel', 'Diesel'), P.on('reefer') || d.fuel.some(f => f.type === 'reefer') ? pill('reefer', 'Reefer') : null, pill('def', 'DEF')),
-    h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'fuel', r)) : empty('No fuel logged.')),
+    monthList({ items: list, noun: 'fuel stops', row: r => entryRow(ctx, 'fuel', r), amount: r => C.n(r.cost), text: r => [r.loc, r.trip, r.type, r.cost, r.gal].join(' ') }),
     P.on('byState') && Object.keys(byState).length > 1 ? h('section', { class: 'panel' }, h('h2', {}, 'Diesel gallons by state'),
       h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, Object.entries(byState).sort((a, b) => b[1] - a[1]).map(([s, g]) => h('tr', {}, h('td', {}, s), h('td', {}, num(g, 1)))))))) : null);
 }
@@ -163,7 +195,7 @@ export function expenses(ctx, q) {
     head('Expenses', `${money(total)} in ${store.year}`, yearPicker(), addBtn(ctx, 'expenses', 'Expense')),
     h('select', { class: 'pill', 'aria-label': 'Category', style: 'align-self:flex-start', onchange: e => ctx.go(`expenses?cat=${encodeURIComponent(e.target.value)}`, { replace: true }) },
       h('option', { value: '' }, 'All categories'), [...new Set([...P.catList(), ...Object.keys(by)])].map(c => h('option', { value: c, selected: c === cat }, `${P.catLabel(c)}${by[c] ? ' · ' + money(by[c]) : ''}`))),
-    h('div', { class: 'list' }, list.length ? list.map(r => expenseRow(ctx, r, q)) : empty('No expenses here.')));
+    monthList({ items: list, noun: 'expenses', row: r => expenseRow(ctx, r, q), amount: r => C.n(r.cost), text: r => [P.catLabel(r.cat), r.desc, r.trip, r.cost].join(' ') }));
 }
 
 /** An expense, with its receipt: take a photo or upload one right from the list, or open the one attached. */
@@ -259,12 +291,38 @@ export function fixed(ctx) {
   const weekly = tpl.reduce((a, i) => a + C.n(i.amt), 0);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('Truck & fixed costs', store.year, yearPicker(), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('statements') }, 'Read statements') : null, addBtn(ctx, 'fixed', 'Week')),
-    h('section', { class: 'kpis' }, kpi('This year', money(T.fixed), `${T.weeks} weeks`), kpi('Average week', T.weeks ? money(T.fixed / T.weeks) : '—', ''), kpi('Your usual week', money(weekly), `${tpl.length} items`)),
+    h('section', { class: 'kpis' }, kpi('This year', money(T.fixed), `${T.weeks} weeks`), kpi('Average week', T.weeks ? money(T.fixed / T.weeks) : '—', T.miles ? `${money(T.fixed / T.miles, true)} a mile` : ''), kpi('Your usual week', money(weekly), `${tpl.length} items`)),
+    fixedPicture(d, T, weekly),
     h('section', { class: 'panel' },
       h('div', { class: 'pagehead' }, h('h2', {}, 'Your usual week'), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('edit/template/usual') }, 'Edit') : null),
       tpl.length ? h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, tpl.map(i => h('tr', {}, h('td', {}, i.name, h('br'), h('small', { class: 'muted' }, i.group || '')), h('td', {}, money(i.amt, true)))))))
         : h('p', { class: 'muted', style: 'margin:0' }, 'List the deductions you pay every week (truck payment, insurance, permits…). New settlement weeks start from this list.')),
-    h('div', { class: 'list' }, d.fixed.length ? d.fixed.map(r => entryRow(ctx, 'fixed', r)) : empty('No settlement weeks yet.')));
+    monthList({ items: d.fixed, noun: 'settlement weeks', row: r => entryRow(ctx, 'fixed', r), amount: r => C.fxSum(r), text: r => [r.note, r.source, ...(r.items || []).map(i => i.name)].join(' ') }));
+}
+
+const GROUP_COLORS = ['var(--c-chart1)', 'var(--c-chart2)', 'var(--c-chart3)', 'var(--c-chart4)', 'var(--c-accent)', 'color-mix(in srgb,var(--c-chart1) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-chart2) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-muted) 70%,var(--c-bg))'];
+/** Where the weekly deductions go, a usual week against real weeks, and what came back. */
+function fixedPicture(d, T, weekly) {
+  if (!T.fixed) return null;
+  const by = {};
+  for (const w of d.fixed) for (const i of w.items || []) { const g = i.group || 'Other fixed'; by[g] = (by[g] || 0) + C.n(i.amt); }
+  const gs = Object.entries(by).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  const color = i => GROUP_COLORS[i] || GROUP_COLORS.at(-1);
+  const avg = T.weeks ? T.fixed / T.weeks : 0, top = Math.max(avg, weekly, 1);
+  const disc = d.fixed.reduce((a, w) => a + C.fxDisc(w), 0), cred = d.fixed.reduce((a, w) => a + C.fxCred(w), 0), backTop = Math.max(disc, cred, 1);
+  const bar = (label, v, max, c) => h('div', { class: 'pm' }, h('span', {}, label), h('span', { class: 't' }, h('i', { style: `width:${v / max * 100}%;background:${c}` })), h('b', {}, money(v)));
+  return h('section', { class: 'fxpic' },
+    h('div', { class: 'panel' }, h('h2', {}, 'Where it goes'),
+      h('div', { class: 'split', role: 'img', 'aria-label': gs.map(([g, v]) => `${g} ${Math.round(v / T.fixed * 100)}%`).join(', ') },
+        gs.map(([, v], i) => h('i', { style: `width:${(v / T.fixed * 100).toFixed(2)}%;background:${color(i)}` }))),
+      h('ul', { class: 'dleg' }, gs.map(([g, v], i) => h('li', {}, h('i', { style: `background:${color(i)}` }), h('span', {}, g), h('b', {}, Math.round(v / T.fixed * 100) + '%'), h('small', {}, money(v)))))),
+    h('div', { class: 'minis two' },
+      h('div', { class: 'mini' }, h('h3', {}, 'A week, usual vs real', h('small', {}, `${T.weeks} week${T.weeks === 1 ? '' : 's'}`)),
+        bar('Usual', weekly, top, 'var(--c-chart2)'), bar('Real', avg, top, 'var(--c-accent)'),
+        h('p', { class: 'muted small' }, !weekly ? 'Set up your usual week to compare.' : avg > weekly + 1 ? `Real weeks run ${money(avg - weekly)} over your usual week, mostly lines that change, like mileage charges and tolls.` : 'Real weeks are at or under your usual week.')),
+      h('div', { class: 'mini' }, h('h3', {}, 'Money back', h('small', {}, money(disc + cred))),
+        bar('Fuel discounts', disc, backTop, 'var(--c-chart3)'), bar('Other pay', cred, backTop, 'var(--c-positive)'),
+        h('p', { class: 'muted small' }, 'Fuel discounts lower your fuel cost; other pay counts as money in.'))));
 }
 
 /* ---------------- Receipts ---------------- */
@@ -328,7 +386,22 @@ export function more(ctx) {
     h('nav', { class: 'list morelist', 'aria-label': 'More' },
       link('loadcheck', 'calc', 'Is this load worth it?'), link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'), link('maintenance', 'wrench', 'Maintenance'),
       P.on('students') ? link('students', 'user', 'Students') : null, link('search', 'search', 'Search'),
-      link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')));
+      link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')),
+    h('button', { type: 'button', class: 'quiet', style: 'align-self:flex-start', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 18), ' How Cabover works'),
+    appearance());
+}
+/** Light, dark, or match the device: on this device only (the same choice as the top bar's button on a computer). */
+function appearance() {
+  let mode = 'auto'; try { mode = localStorage.getItem('cabover-mode') || 'auto'; } catch {}
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Light or dark' });
+  const paint = () => seg.replaceChildren(...[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([m, label]) =>
+    h('button', { type: 'button', 'aria-pressed': String(m === mode), onclick: () => {
+      mode = m; try { localStorage.setItem('cabover-mode', m); } catch {}
+      if (m === 'auto') delete document.documentElement.dataset.mode; else document.documentElement.dataset.mode = m;
+      paint();
+    } }, label)));
+  paint();
+  return h('section', { class: 'panel', style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap' }, h('b', {}, 'Light or dark'), seg);
 }
 
 /* ---------------- Settings ---------------- */

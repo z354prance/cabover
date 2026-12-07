@@ -552,3 +552,25 @@ input[type=file]::file-selector-button{font:inherit;font-weight:600;font-size:14
 body:has(.entry) .toast{bottom:100px}
 .entry-form input[type=date]{min-width:0;max-width:100%;-webkit-appearance:none;appearance:none}
 .entry-form .three,.entry-form .two{align-items:end}
+/* month-grouped lists */
+.ltools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lfind{flex:1 1 200px;max-width:340px;min-height:40px;border-radius:999px;padding:0 16px;border:1px solid var(--c-line);background:var(--c-panel);font:inherit;font-size:15px;color:var(--c-ink)}
+.lsum{margin:0 0 0 auto;color:var(--c-muted);font-size:14px}
+.lsum b{color:var(--c-ink)}
+.mlist{display:flex;flex-direction:column;gap:18px}
+.mgroup{display:flex;flex-direction:column;gap:8px}
+.mhead{display:flex;justify-content:space-between;gap:10px;padding:0 4px;font-size:13px;font-weight:700;color:var(--c-muted)}
+.mhead span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
+.more-btn{align-self:center}
+@media (max-width:640px){.lsum{flex-basis:100%;margin:0}.lfind{max-width:none}}
+@media (max-width:640px){.lfind{flex:1 1 140px}}
+@media (max-width:899px){.tb-mode{display:none}}
+@media (max-width:420px){.kpis{grid-template-columns:1fr 1fr}}
+.fxpic{display:flex;flex-direction:column;gap:10px}
+.fxpic .panel{display:flex;flex-direction:column;gap:12px}
+.fxpic .panel h2{margin:0}
+.fxpic .split{height:14px;border-radius:7px}
+.minis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mini p.small{font-size:12.5px;margin:2px 0 0;line-height:1.4}
+@media (max-width:640px){.minis.two{grid-template-columns:1fr}}
+.fxpic .pm,.minis.two .pm{grid-template-columns:110px minmax(0,1fr) auto}

@@ -1,4 +1,6 @@
 'use strict';
+// Light or dark, as picked on this device (the top bar's sun/moon button).
+try { const m = localStorage.getItem('cabover-mode'); if (m === 'light' || m === 'dark') document.documentElement.dataset.mode = m; } catch {}
 // Cabover's sign-in screens (first-time setup, sign-in, password reset) and the account cards used in Settings.
 // Once signed in, the ledger app in /js/main.mjs takes over. Built with DOM calls only: no innerHTML.
 
