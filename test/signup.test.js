@@ -314,3 +314,45 @@ test('Caddy step: one route per workspace through the admin API, safe to repeat;
   assert.equal((await local.get('/api/tls-check?domain=nope.cabover.test')).status, 404);
   assert.equal((await local.get('/api/tls-check?domain=evil.com')).status, 404);
 });
+
+test('business card QR link: counts scans and credits the sign-ups that follow', async t => {
+  const stripe = await fakeStripe();
+  const s = await start({
+    CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', PUBLIC_URL: 'https://cabover.test',
+    STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_PRICE_ID: 'price_15', STRIPE_API_BASE: stripe.base,
+  });
+  t.after(async () => { await s.stop(); await stripe.close(); });
+  const c = s.app.control;
+  const phone = s.client('cabover.test');
+  let r = await phone.get('/card');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.location, '/');
+  assert.match(r.headers['set-cookie'][0], /^cabover_from=card;.*Max-Age=2592000.*HttpOnly.*SameSite=Lax.*Secure/);
+  await phone.get('/card'); // the same phone again
+  await s.client('cabover.test').get('/card', { 'User-Agent': 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)' }); // a link preview, not a person
+  let st = c.sourceStats('card');
+  assert.equal(st.scans, 2); assert.equal(st.people, 1); assert.equal(st.scansRecent, 2);
+
+  // The phone signs up: credited to the card. Someone who came another way isn't.
+  assert.equal((await phone.post('/api/signup', { businessName: 'Card Co', email: 'a@card.test', agree: 'yes' })).status, 200);
+  assert.equal((await s.client('cabover.test').post('/api/signup', { businessName: 'Web Co', email: 'b@web.test', agree: 'yes' })).status, 200);
+  const rows = c.recentSignups();
+  assert.equal(rows.find(x => x.email === 'a@card.test').source, 'card');
+  assert.equal(rows.find(x => x.email === 'b@web.test').source, null);
+  // A forged cookie value isn't stored.
+  const forged = s.client('cabover.test'); forged.cookie = 'cabover_from=<script>';
+  await forged.post('/api/signup', { businessName: 'X', email: 'x@x.test', agree: 'yes' });
+  assert.equal(c.recentSignups().find(x => x.email === 'x@x.test').source, null);
+
+  st = c.sourceStats('card');
+  assert.equal(st.started, 1); assert.equal(st.trials, 0, 'not a trial until checkout finishes');
+  const su = rows.find(x => x.email === 'a@card.test');
+  c.markPaid(su.id, { customer: 'cus_1', subscription: 'sub_1' }, 'h1', Date.now() + 1e6);
+  assert.equal(c.sourceStats('card').trials, 1);
+  const ws = c.create({ slug: 'cardco', name: 'Card Co' });
+  c.markClaimed(su.id, ws.id, 'cardco');
+  c.setBilling(ws.id, { email: 'a@card.test', customer: 'cus_1', subscription: 'sub_1', status: 'active' });
+  assert.equal(c.sourceStats('card').paying, 0, 'not paying until a real invoice is paid');
+  c.recordPayment(ws.id);
+  assert.equal(c.sourceStats('card').paying, 1);
+});

@@ -81,7 +81,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         routed: caddy && caddy.ok ? caddy.routes.includes(w.slug) : null,
       };
     });
-    const signups = control.recentSignups(100).map(s => ({ id: s.id, business: s.business_name, email: s.email, state: s.state, created: s.created, slug: s.slug || null, linkExpires: s.claim_until || null }));
+    const signups = control.recentSignups(100).map(s => ({ id: s.id, business: s.business_name, email: s.email, state: s.state, created: s.created, slug: s.slug || null, linkExpires: s.claim_until || null, source: s.source || null }));
+    const cards = control.sourceStats('card', 30);
     let disk = null;
     try { const st = fs.statfsSync(config.dataDir); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
     const ev = control.lastStripeEvent();
@@ -99,7 +100,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         destinations: backups.destinations, passphrase: !!config.backup.passphrase,
       } : null,
     };
-    return { health, workspaces, signups, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
+    return { health, workspaces, signups, cards, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
   }
 
   function problems({ health, workspaces, signups, errors24, now }) {

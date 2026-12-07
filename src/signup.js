@@ -2,7 +2,7 @@
 // The hosted service's front door (cabover.cc): landing page, sign-up, Stripe Checkout, the Stripe webhook
 // that creates the workspace, and the welcome page where the new owner picks a username and password.
 const path = require('node:path');
-const { send, readJSON, readBody, serveStatic } = require('./http');
+const { send, readJSON, readBody, serveStatic, parseCookies } = require('./http');
 const { Limiter, clientIp, checkPassword, userError } = require('./auth');
 const fs = require('node:fs');
 const { sha256, randomToken } = require('./crypto');
@@ -14,6 +14,10 @@ const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welco
 /** Bump when the terms or privacy policy change materially; each sign-up records the version agreed to. */
 const TERMS_VERSION = '2026-12-07';
 const CLAIM_DAYS = 7;
+/** Short links printed on things (the business card's QR code) and where they lead. The visit is counted, and a
+ *  30-day cookie remembers the source so a sign-up that follows is credited to it. */
+const TRACKED = { '/card': { source: 'card', to: '/' } };
+const SOURCE_COOKIE = 'cabover_from';
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 
 function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) {
@@ -127,6 +131,14 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       if (!ok) { send(res, 403, { error: 'Cross-site request blocked.' }); return true; }
     }
 
+    if ((method === 'GET' || method === 'HEAD') && TRACKED[route]) {
+      const { source, to } = TRACKED[route];
+      const had = parseCookies(req)[SOURCE_COOKIE] === source;
+      if (method === 'GET' && !/bot|crawl|spider|preview|facebookexternalhit|slurp/i.test(req.headers['user-agent'] || '')) control.recordVisit(source, !had);
+      const secure = pub.protocol === 'https:' ? '; Secure' : '';
+      res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Set-Cookie': `${SOURCE_COOKIE}=${source}; Path=/; Max-Age=${30 * 86400}; HttpOnly; SameSite=Lax${secure}` });
+      res.end(); return true;
+    }
     if (method === 'GET' && route === '/theme.css') { send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' }); return true; }
     // What self-hosted copies compare themselves with.
     if (method === 'GET' && route === '/api/version') {
@@ -153,7 +165,9 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       if (!EMAIL.test(email) || email.length > 200) { send(res, 400, { error: 'Enter a valid email address.' }); return true; }
       if (!String(b.businessName || '').trim()) { send(res, 400, { error: 'Enter your business name.' }); return true; }
       if (b.agree !== 'yes' && b.agree !== true) { send(res, 400, { error: 'Please read and agree to the Terms of Service and Privacy Policy.' }); return true; }
-      const su = control.startSignup({ businessName: b.businessName, email, agreed: `${TERMS_VERSION}@${new Date().toISOString()}` });
+      const from = parseCookies(req)[SOURCE_COOKIE];
+      const source = Object.values(TRACKED).some(t => t.source === from) ? from : null;
+      const su = control.startSignup({ businessName: b.businessName, email, agreed: `${TERMS_VERSION}@${new Date().toISOString()}`, source });
       const session = await stripe.checkoutSession({
         priceId: config.stripe.priceId, trialDays: config.trialDays, email, signupId: su.id, slug: '',
         successUrl: `${config.publicUrl}/welcome?session_id={CHECKOUT_SESSION_ID}`,

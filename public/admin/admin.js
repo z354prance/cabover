@@ -97,6 +97,13 @@ async function dashboard() {
           H.backup.last && !H.backup.last.ok ? 'bad' : H.backup.lastOk ? 'good' : '')
         : tile('Backups', 'Off', 'no offsite place set', 'bad')) : null,
       tile('Server', `up ${dur(H.uptime)}`, `v${H.version} · Node ${H.node} · ${bytes(H.memory)} RAM · load ${H.load.toFixed(2)}/${H.cpus}`)),
+    h('section', { class: 'panel' }, h('h2', {}, 'Business cards'),
+      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'People who scanned the QR code on the card (it opens /card). Counts only; nothing about who scanned is kept.'),
+      h('div', { class: 'tiles' },
+        tile('Scans', String(d.cards.scans), `${d.cards.scansRecent} in the last ${d.cards.days} days${d.cards.lastScan ? ` · last ${d.cards.lastScan}` : ''}`),
+        tile('People', String(d.cards.people), `${d.cards.peopleRecent} in the last ${d.cards.days} days · repeat scans not counted`),
+        tile('Trials started', String(d.cards.trials), `${d.cards.started - d.cards.trials} more began sign-up but didn’t finish checkout`, d.cards.trials ? 'good' : ''),
+        tile('Paying', String(d.cards.paying), d.cards.trials ? `${Math.round(d.cards.paying / d.cards.trials * 100)}% of card trials` : 'after the free trial', d.cards.paying ? 'good' : ''))),
     h('section', { class: 'panel' }, h('h2', {}, 'Workspaces'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, ['Address', 'Business', 'Status', 'Billing', 'Users', 'Data', 'Last change', 'Route', ''].map(x => h('th', {}, x)))),
@@ -115,7 +122,7 @@ async function dashboard() {
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
         h('thead', {}, h('tr', {}, ['Started', 'Business', 'Email', 'State', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, d.signups.length ? d.signups.slice(0, 40).map(s => h('tr', {},
-          h('td', {}, ago(s.created)), h('td', { class: 'wrap' }, s.business), h('td', {}, s.email),
+          h('td', {}, ago(s.created)), h('td', { class: 'wrap' }, s.business, s.source === 'card' ? [' ', chip('card')] : null), h('td', {}, s.email),
           h('td', {}, s.state === 'pending' ? chip('didn’t pay') : s.state === 'ready' ? chip('paid, not set up', 'warn') : chip(`done · ${s.slug}`, 'ok')),
           h('td', {}, s.state === 'ready' ? h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'New setup link') : null)))
           : h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'No sign-ups yet.')))))),

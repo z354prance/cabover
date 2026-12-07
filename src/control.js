@@ -35,11 +35,13 @@ CREATE TABLE IF NOT EXISTS operators(
   totp_last INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS op_sessions(token_hash TEXT PRIMARY KEY, operator_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ops_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans INTEGER NOT NULL DEFAULT 0, people INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, day));`);
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
     const billCols = this.db.prepare('PRAGMA table_info(billing)').all().map(c => c.name);
     if (!billCols.includes('first_paid')) this.db.exec('ALTER TABLE billing ADD COLUMN first_paid INTEGER; ALTER TABLE billing ADD COLUMN last_paid INTEGER;');
     if (!suCols.includes('agreed_terms')) this.db.exec('ALTER TABLE signups ADD COLUMN agreed_terms TEXT');
+    if (!suCols.includes('source')) this.db.exec('ALTER TABLE signups ADD COLUMN source TEXT');
     if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
     this.q = {
       add: this.db.prepare('INSERT INTO workspaces(id,slug,name,status,wrapped_key,created) VALUES(?,?,?,?,?,?)'),
@@ -88,10 +90,11 @@ CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     return null;
   }
   /** A sign-up waiting for payment. The workspace address is chosen after paying. */
-  startSignup({ businessName, email, agreed = null }) {
+  startSignup({ businessName, email, agreed = null, source = null }) {
     const id = crypto.randomBytes(12).toString('hex');
     this.q.suAdd.run(id, '', cleanName(businessName) || 'My business', String(email).trim(), 'pending', Date.now(), 0);
     if (agreed) this.db.prepare('UPDATE signups SET agreed_terms=? WHERE id=?').run(String(agreed), id);
+    if (source) this.db.prepare('UPDATE signups SET source=? WHERE id=?').run(String(source), id);
     return this.q.suGet.get(id);
   }
   signup(id) { return this.q.suGet.get(String(id || '')) || null; }
@@ -111,7 +114,24 @@ CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   logs(limit = 200, sinceMs = 0) { return this.db.prepare('SELECT ts, level, msg FROM ops_log WHERE ts >= ? ORDER BY id DESC LIMIT ?').all(sinceMs, limit); }
   getKV(k) { const r = this.db.prepare('SELECT value FROM kv WHERE key=?').get(k); return r ? JSON.parse(r.value) : null; }
   setKV(k, v) { if (v == null) this.db.prepare('DELETE FROM kv WHERE key=?').run(k); else this.db.prepare('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v)); }
-  recentSignups(limit = 100) { return this.db.prepare('SELECT id, slug, business_name, email, state, created, workspace_id, claim_until FROM signups ORDER BY created DESC LIMIT ?').all(limit); }
+  /* ---- where visitors came from (the business card's QR code): daily counts only, nothing about the person ---- */
+  /** A visit through a tracked link. `isNew` is false when the same browser came through it before. */
+  recordVisit(source, isNew, at = Date.now()) {
+    const day = new Date(at).toISOString().slice(0, 10);
+    this.db.prepare('INSERT INTO visits(source,day,scans,people) VALUES(?,?,1,?) ON CONFLICT(source,day) DO UPDATE SET scans=scans+1, people=people+excluded.people').run(String(source), day, isNew ? 1 : 0);
+  }
+  /** Scans, trials started and paying customers that came through a tracked link. */
+  sourceStats(source, days = 30) {
+    const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+    const sum = this.db.prepare('SELECT COALESCE(SUM(scans),0) AS scans, COALESCE(SUM(people),0) AS people FROM visits WHERE source=? AND day>=?');
+    const all = sum.get(source, ''), recent = sum.get(source, since);
+    const trials = this.db.prepare("SELECT COUNT(*) AS n FROM signups WHERE source=? AND state IN ('ready','claimed')").get(source).n;
+    const started = this.db.prepare('SELECT COUNT(*) AS n FROM signups WHERE source=?').get(source).n;
+    const paying = this.db.prepare("SELECT COUNT(*) AS n FROM signups s JOIN billing b ON b.workspace_id=s.workspace_id WHERE s.source=? AND b.first_paid IS NOT NULL AND b.sub_status='active'").get(source).n;
+    const lastScan = this.db.prepare('SELECT MAX(day) AS d FROM visits WHERE source=?').get(source).d;
+    return { scans: all.scans, people: all.people, scansRecent: recent.scans, peopleRecent: recent.people, days, started, trials, paying, lastScan };
+  }
+  recentSignups(limit = 100) { return this.db.prepare('SELECT id, slug, business_name, email, state, created, workspace_id, claim_until, source FROM signups ORDER BY created DESC LIMIT ?').all(limit); }
   setClaim(signupId, hash, until) { this.db.prepare("UPDATE signups SET claim_hash=?, claim_until=? WHERE id=? AND state='ready'").run(hash, until, signupId); }
   pruneSignups(olderThanMs) { return this.db.prepare("DELETE FROM signups WHERE state='pending' AND created < ?").run(Date.now() - olderThanMs).changes; }
   lastStripeEvent() { return this.db.prepare('SELECT MAX(received) AS t, COUNT(*) AS n FROM stripe_events').get(); }
