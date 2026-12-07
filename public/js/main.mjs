@@ -3,6 +3,7 @@ import { h, icon, sheet, toast, shrinkImage, today } from './ui.mjs';
 import { store, load, live, onChange, save } from './store.mjs';
 import { uploadFile } from './api.mjs';
 import * as screens from './screens.mjs';
+import * as P from './prefs.mjs';
 import * as forms from './forms.mjs';
 
 const NAV = [
@@ -23,7 +24,7 @@ export async function mount(session, cards) {
     openAdd, snapReceipt,
   };
   const { REPORTS } = await import('./reports.mjs');
-  ctx.reportList = REPORTS.filter(r => r.id !== 'students');
+  Object.defineProperty(ctx, 'reportList', { get: () => (P.on('students') ? REPORTS : REPORTS.filter(r => r.id !== 'students')) });
   document.body.classList.add('app-on');
   const shell = h('div', { class: 'app' });
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
@@ -34,7 +35,6 @@ export async function mount(session, cards) {
   onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash) || !mainEl.querySelector('form')) render(); });
   mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
   await load();
-  if (store.data.studentpay.length || store.data.students.length) ctx.reportList = REPORTS;
   live();
 }
 

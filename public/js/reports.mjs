@@ -69,7 +69,7 @@ function plSections(Dp) {
     ['Cost per mile (break-even)', T.breakEven != null ? M(T.breakEven) : '—'], ['Kept per mile', T.keptPerMile != null ? M(T.keptPerMile) : '—'],
     ['Diesel mpg (full fills)', T.mpg ? N(T.mpg, 2) : '—'], ['Average diesel price', T.ppg ? M(T.ppg) + ' / gal' : '—']];
   const cats = {};
-  for (const e of Dp.expenses) cats[e.cat || 'Other'] = (cats[e.cat || 'Other'] || 0) + C.n(e.cost);
+  for (const e of Dp.expenses) cats[LABEL(e.cat)] = (cats[LABEL(e.cat)] || 0) + C.n(e.cost);
   const groups = {};
   for (const d of Dp.fixed) for (const i of d.items || []) groups[i.group || 'Other fixed'] = (groups[i.group || 'Other fixed'] || 0) + C.n(i.amt);
   const m = C.monthly(Dp);
@@ -104,7 +104,7 @@ function taxSections(Dp, settings, p) {
 
 function expenseTable(Dp, byOwner) {
   return { h: 'Expense detail', cols: [{ label: 'Date' }, { label: 'Category' }, { label: 'Description' }, { label: 'Trip' }, { label: 'Receipt' }, { label: 'Amount', ...R }],
-    rows: [...Dp.expenses].sort((a, b) => a.date.localeCompare(b.date)).map(e => [short(e.date), e.cat || 'Other', e.desc || '', e.trip || '', (byOwner[e.id] || []).join(' '), M(e.cost)]),
+    rows: [...Dp.expenses].sort((a, b) => a.date.localeCompare(b.date)).map(e => [short(e.date), LABEL(e.cat), e.desc || '', e.trip || '', (byOwner[e.id] || []).join(' '), M(e.cost)]),
     totals: ['Total', '', '', '', '', M(sum(Dp.expenses, e => e.cost))] };
 }
 
@@ -125,7 +125,7 @@ function fuelSections(Dp, byOwner = {}) {
     { h: 'By month', cols: [{ label: 'Month' }, { label: 'Diesel gal', ...R }, { label: 'Diesel $/gal', ...R }, { label: 'All fuel cost', ...R }],
       rows: months.map((x, i) => [x, i]).filter(([x]) => x.cost).map(([x, i]) => [MON[i], N(x.dgal, 1), x.dgal ? M(x.dcost / x.dgal) : '—', M(x.cost)]),
       totals: ['Total', N(sum(months, x => x.dgal), 1), T.ppg ? M(T.ppg) : '—', M(T.fuelLog)] },
-    { h: 'Diesel by state', cols: [{ label: 'State' }, { label: 'Fill-ups', ...R }, { label: 'Gallons', ...R }, { label: 'Cost', ...R }],
+    BY_STATE && { h: 'Diesel by state', cols: [{ label: 'State' }, { label: 'Fill-ups', ...R }, { label: 'Gallons', ...R }, { label: 'Cost', ...R }],
       rows: Object.entries(states).sort((a, b) => b[1].gal - a[1].gal).map(([s, x]) => [s, N(x.n), N(x.gal, 1), M(x.cost)]),
       note: 'The state is read from the end of each fill-up’s location, like “Joplin, MO”. Gallons by state help with fuel-tax (IFTA) reporting; Cabover doesn’t file it for you.' },
     { h: 'Every fill-up', cols: [{ label: 'Date' }, { label: 'Type' }, { label: 'Location' }, { label: 'Trip' }, { label: 'Gallons', ...R }, { label: '$/gal', ...R }, { label: 'Cost', ...R }, { label: 'Rcpt' }],
@@ -135,7 +135,11 @@ function fuelSections(Dp, byOwner = {}) {
 }
 
 /** Builds a report spec. `ctx` = {data (one year), settings, company, period} */
-export function build(id, { data, settings = {}, company = {}, period: p, generated = '' }) {
+// Set per build: how this business names its categories, and whether it tracks fuel by state.
+let LABEL = k => k || 'Other', BY_STATE = true;
+
+export function build(id, { data, settings = {}, company = {}, period: p, generated = '', catLabel, byState = true }) {
+  LABEL = catLabel || (k => k || 'Other'); BY_STATE = byState;
   const Dp = slice(data, p);
   const business = { name: company.name || '', ids: [company.usdot ? 'USDOT ' + company.usdot : '', company.mc ? 'MC ' + company.mc : ''].filter(Boolean).join(' · '), address: [company.address, company.phone, company.email].filter(Boolean).join(' · ') };
   const meta = REPORTS.find(r => r.id === id);
@@ -147,7 +151,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
   if (id === 'pl') spec.sections = plSections(Dp);
   if (id === 'tax') spec.sections = taxSections(Dp, settings, p);
   if (id === 'expenses') spec.sections = [expenseTable(Dp, byOwner)];
-  if (id === 'fuel') spec.sections = fuelSections(Dp, byOwner);
+  if (id === 'fuel') spec.sections = fuelSections(Dp, byOwner).filter(Boolean);
   if (id === 'trips') {
     const rows = [...Dp.trips].sort((a, b) => a.date.localeCompare(b.date)).map(t => ({ t, c: C.tripCalc(t, idx) }));
     spec.sections = [{ h: 'Trips', cols: [{ label: 'Date' }, { label: 'Trip' }, { label: 'Route' }, { label: 'Customer' }, { label: 'Miles', ...R }, { label: 'Pay', ...R }, { label: 'Fuel', ...R }, { label: 'Other', ...R }, { label: 'Kept', ...R }, { label: '$/mi', ...R }],
@@ -196,7 +200,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
 function attachedTo(r, Dp) {
   if (!r.expense) return 'Not attached';
   const e = Dp.expenses.find(x => x.id === r.expense);
-  if (e) return `${e.cat || 'Expense'} ${M(e.cost)}, ${short(e.date)}`;
+  if (e) return `${e.cat ? LABEL(e.cat) : 'Expense'} ${M(e.cost)}, ${short(e.date)}`;
   const f = Dp.fuel.find(x => x.id === r.expense);
   if (f) return `Fuel ${M(f.cost)}, ${short(f.date)}`;
   return 'An entry outside this period';

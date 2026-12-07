@@ -14,7 +14,7 @@ const exporter = require('./export');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
-const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes))$/;
+const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes|features|categories|home|carriers))$/;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
@@ -419,8 +419,10 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (route === '/api/doc') {
       if (!splitPath(p, true)) return send(res, 400, { error: 'bad path' });
       if (method === 'GET') { const d = ws.getDoc(p); return send(res, 200, d === undefined ? { exists: false } : { exists: true, data: d }); }
-      if (method === 'PUT') { need('member'); writable(); ws.putDoc(p, await readJSON(req)); return send(res, 200, { ok: true }); }
-      if (method === 'DELETE') { need('member'); writable(); ws.deleteDoc(p); return send(res, 200, { ok: true }); }
+      // How the business runs Cabover (features, categories, Home, statement rules) is for owners and admins.
+      const adminOnly = /^meta\/(features|categories|home|carriers)$/.test(p);
+      if (method === 'PUT') { need(adminOnly ? 'admin' : 'member'); writable(); ws.putDoc(p, await readJSON(req)); return send(res, 200, { ok: true }); }
+      if (method === 'DELETE') { need(adminOnly ? 'admin' : 'member'); writable(); ws.deleteDoc(p); return send(res, 200, { ok: true }); }
     }
     if (route === '/api/events' && method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

@@ -3,6 +3,7 @@ import { h, icon, money, num, fmtDate, today, toast, field } from './ui.mjs';
 import { store, save, remove, saveMeta } from './store.mjs';
 import { api } from './api.mjs';
 import * as C from './calc.mjs';
+import * as P from './prefs.mjs';
 
 const TITLES = { fuel: 'fuel', expenses: 'expense', trips: 'trip', fixed: 'settlement week', receipts: 'receipt' };
 
@@ -62,7 +63,8 @@ function receiptsFor(ctx, rec, kind) {
 function fuelForm(ctx, rec) {
   const r = rec || { date: today(), type: 'diesel', trip: lastTrip(), partial: false };
   let type = r.type || 'diesel';
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(C.FUEL_TYPES).map(([k, label]) =>
+  const types = { ...P.fuelTypes(), ...(type === 'reefer' ? { reefer: C.FUEL_TYPES.reefer } : {}) };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
     h('button', { type: 'button', 'aria-pressed': String(k === type), onclick: e => { type = k; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); update(); } }, label)));
   const gal = money_('gal', r.gal, { class: 'huge', step: '0.001', placeholder: '0.0' });
   const ppg = money_('ppg', r.ppg ?? (r.cost && r.gal ? (r.cost / r.gal).toFixed(3) : ''), { class: 'huge', step: '0.001', placeholder: '$0.000' });
@@ -88,7 +90,7 @@ function fuelForm(ctx, rec) {
     h('div', { class: 'total' }, h('span', { style: 'font-weight:600' }, 'Total'), totalOut),
     field('Total paid (if different)', cost),
     h('div', { class: 'two' }, field('Date', inp('date', r.date, { type: 'date', required: true })), field('Where', inp('loc', r.loc, { placeholder: 'Pilot, Joplin, MO', autocomplete: 'off' }))),
-    h('p', { class: 'hint' }, 'End “Where” with the state, like “, MO”, to get fuel-by-state totals.'),
+    P.on('byState') ? h('p', { class: 'hint' }, 'End “Where” with the state, like “, MO”, to get fuel-by-state totals.') : null,
     h('div', { class: 'two' }, field('Odometer', odo), field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' }))), tripList(),
     h('label', { class: 'check' }, 'Filled the tank', full), hint,
     receiptsFor(ctx, rec, 'fuel'),
@@ -109,7 +111,7 @@ function expenseForm(ctx, rec, q) {
   const r = rec || { date: receipt?.date || today(), trip: lastTrip(), cat: from?.cat || 'Lumper', cost: from?.cost, desc: from?.desc };
   return frame(ctx, 'expenses', rec, [
     field('Amount', money_('cost', r.cost, { class: 'huge', placeholder: '$0.00', required: true })),
-    h('div', { class: 'two' }, field('Category', h('select', { name: 'cat' }, C.CATS.map(c => h('option', { selected: c === r.cat }, c)))), field('Date', inp('date', r.date, { type: 'date', required: true }))),
+    h('div', { class: 'two' }, field('Category', h('select', { name: 'cat' }, P.catList(r.cat).map(c => h('option', { value: c, selected: c === r.cat }, P.catLabel(c))))), field('Date', inp('date', r.date, { type: 'date', required: true }))),
     field('What was it for?', inp('desc', r.desc, { maxlength: 120, placeholder: 'Optional' })),
     field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' })), tripList(),
     receipt ? h('p', { class: 'hint', style: 'margin:0' }, `The receipt “${receipt.name || 'Receipt'}” will be attached.`) : receiptsFor(ctx, rec, 'expenses'),
@@ -191,7 +193,7 @@ function templateForm(ctx) {
   const draw = () => rows.replaceChildren(...items.map((it, i) => h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:8px;align-items:center' },
     h('div', { style: 'display:flex;flex-direction:column;gap:4px' },
       h('input', { value: it.name || '', 'aria-label': 'Item', placeholder: 'Truck payment', oninput: e => { it.name = e.target.value; } }),
-      h('select', { 'aria-label': 'Group', style: 'min-height:40px;font-size:13px', onchange: e => { it.group = e.target.value; } }, C.GROUPS.map(g => h('option', { selected: g === (it.group || 'Other fixed') }, g)))),
+      h('select', { 'aria-label': 'Group', style: 'min-height:40px;font-size:13px', onchange: e => { it.group = e.target.value; } }, [...new Set([...P.groups(), it.group || 'Other fixed'])].map(g => h('option', { selected: g === (it.group || 'Other fixed') }, g)))),
     h('input', { type: 'number', inputmode: 'decimal', step: '0.01', value: it.amt ?? '', 'aria-label': 'Amount', oninput: e => { it.amt = e.target.value === '' ? null : +e.target.value; } }),
     h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Remove', onclick: () => { items.splice(i, 1); draw(); } }, icon('close', 18)))));
   draw();

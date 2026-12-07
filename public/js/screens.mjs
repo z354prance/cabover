@@ -3,6 +3,7 @@ import { h, icon, money, moneyK, signed, num, fmtDate, fmtLong, today, daysUntil
 import { store, load, saveMeta } from './store.mjs';
 import { post, api } from './api.mjs';
 import * as C from './calc.mjs';
+import * as P from './prefs.mjs';
 
 const D = () => store.data;
 
@@ -20,7 +21,7 @@ function entryRow(ctx, kind, r) {
   const T = {
     fuel: () => ({ ic: 'fuel', tone: '', title: `${C.FUEL_TYPES[r.type] || 'Fuel'}${r.loc ? ' · ' + r.loc : ''}`, sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
     trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
-    expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${r.cat || 'Expense'} · ${r.desc}` : r.cat || 'Expense', sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
+    expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
     fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
   }[kind]();
   return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
@@ -32,12 +33,12 @@ const hasReceipt = id => D().receipts.some(r => r.expense === id);
 
 /* ---------------- Home ---------------- */
 export function home(ctx) {
-  const d = D(), T = C.totals(d), tax = C.taxes(d, store.year, store.settings);
+  const d = D(), T = C.totals(d), tax = C.taxes(d, store.year, P.taxSettings());
   const isThisYear = store.year === today().slice(0, 4);
   const next = isThisYear ? C.nextPayment(tax, today()) : null;
   const idx = C.byTrip(d);
   const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return T.breakEven && c.rpm != null && c.rpm < T.breakEven; });
-  const loose = d.receipts.filter(r => !r.expense);
+  const loose = P.homeShows('receipts') ? d.receipts.filter(r => !r.expense) : [];
   const recent = [...d.fuel.map(r => ['fuel', r]), ...d.trips.map(r => ['trips', r]), ...d.expenses.map(r => ['expenses', r]), ...d.fixed.map(r => ['fixed', r])]
     .sort((a, b) => String(b[1].date || '').localeCompare(String(a[1].date || ''))).slice(0, 8);
   const m = C.monthly(d), max = Math.max(1, ...m.map(x => Math.abs(x.net)));
@@ -56,13 +57,13 @@ export function home(ctx) {
         T.miles ? h('span', {}, h('b', {}, num(T.miles)), ' miles') : null,
         T.mpg ? h('span', {}, h('b', {}, num(T.mpg, 1)), ' mpg') : null),
       h('span', { class: 'bar', 'aria-hidden': 'true' })),
-    h('section', { class: 'kpis' },
+    !P.homeShows('kpis') ? null : h('section', { class: 'kpis' },
       kpi('Revenue', moneyK(T.rev), T.revPerMile ? money(T.revPerMile, true) + '/mi' : ''),
       kpi('Fuel', moneyK(T.fuel), T.ppg ? money(T.ppg, true) + '/gal' : ''),
       kpi('Costs', moneyK(T.exp + T.fixed + T.stud), T.breakEven ? 'break-even ' + money(T.breakEven, true) + '/mi' : '')),
     h('div', { class: 'cols' },
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        h('section', { class: 'panel' },
+        !P.homeShows('chart') ? null : h('section', { class: 'panel' },
           h('h2', {}, 'What you kept, by month'),
           h('div', { class: 'chart', role: 'img', 'aria-label': 'Amount kept each month' }, m.map((x, i) => {
             const hgt = Math.round(Math.abs(x.net) / max * 120);
@@ -71,11 +72,11 @@ export function home(ctx) {
               h('i', { class: x.net < 0 ? 'neg' : '', style: `height:${hgt}px;opacity:${i > lastMonth ? .3 : 1}` }),
               h('small', {}, MONTHS[i]));
           }))),
-        h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
+        !P.homeShows('latest') ? null : h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
           h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
           h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        next ? h('section', { class: 'panel note' },
+        next && P.homeShows('tax') ? h('section', { class: 'panel note' },
           h('span', { class: 'kicker' }, `Q${next.q} estimated tax`),
           h('b', { style: 'font-size:24px' }, next.aside > 0 ? money(next.aside) : 'Nothing to set aside'),
           h('span', { class: 'muted', style: 'font-size:14px' }, next.aside > 0 ? `Set aside by ${fmtLong(next.due)} · ${daysUntil(next.due)} days` : `No profit this quarter so far. Due date: ${fmtLong(next.due)}.`),
@@ -130,9 +131,9 @@ export function fuel(ctx, q) {
     head('Fuel', store.year, yearPicker(), addBtn(ctx, 'fuel', 'Fuel')),
     h('section', { class: 'kpis' }, kpi('Spent', money(cost), `${num(gal)} gal`), kpi('Diesel price', T.ppg ? money(T.ppg, true) : '—', 'per gallon'), kpi('Mileage', T.mpg ? num(T.mpg, 2) + ' mpg' : '—', 'full fills'),
       T.disc ? kpi('Prime discounts', money(T.disc), 'from settlements') : null),
-    h('div', { class: 'pills' }, pill('all', 'All'), pill('diesel', 'Diesel'), pill('reefer', 'Reefer'), pill('def', 'DEF')),
+    h('div', { class: 'pills' }, pill('all', 'All'), pill('diesel', 'Diesel'), P.on('reefer') || d.fuel.some(f => f.type === 'reefer') ? pill('reefer', 'Reefer') : null, pill('def', 'DEF')),
     h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'fuel', r)) : empty('No fuel logged.')),
-    Object.keys(byState).length > 1 ? h('section', { class: 'panel' }, h('h2', {}, 'Diesel gallons by state'),
+    P.on('byState') && Object.keys(byState).length > 1 ? h('section', { class: 'panel' }, h('h2', {}, 'Diesel gallons by state'),
       h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, Object.entries(byState).sort((a, b) => b[1] - a[1]).map(([s, g]) => h('tr', {}, h('td', {}, s), h('td', {}, num(g, 1)))))))) : null);
 }
 
@@ -146,7 +147,7 @@ export function expenses(ctx, q) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('Expenses', `${money(total)} in ${store.year}`, yearPicker(), addBtn(ctx, 'expenses', 'Expense')),
     h('select', { class: 'pill', 'aria-label': 'Category', style: 'align-self:flex-start', onchange: e => ctx.go(`expenses?cat=${encodeURIComponent(e.target.value)}`, { replace: true }) },
-      h('option', { value: '' }, 'All categories'), C.CATS.map(c => h('option', { value: c, selected: c === cat }, `${c}${by[c] ? ' · ' + money(by[c]) : ''}`))),
+      h('option', { value: '' }, 'All categories'), [...new Set([...P.catList(), ...Object.keys(by)])].map(c => h('option', { value: c, selected: c === cat }, `${P.catLabel(c)}${by[c] ? ' · ' + money(by[c]) : ''}`))),
     h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'expenses', r)) : empty('No expenses here.')));
 }
 
@@ -182,7 +183,7 @@ export function receipts(ctx, q) {
 /* ---------------- Money & taxes ---------------- */
 export { moneyScreen as money };
 function moneyScreen(ctx) {
-  const d = D(), tx = C.taxes(d, store.year, store.settings), T = tx.T, s = tx.settings;
+  const d = D(), tx = C.taxes(d, store.year, P.taxSettings()), T = tx.T, s = tx.settings;
   const parts = [['Fuel', T.fuel, 'var(--c-chart1)'], ['Truck & fixed', T.fixed, 'var(--c-chart3)'], ['Expenses', T.exp, 'var(--c-chart4)'], ['Students', T.stud, 'var(--c-chart2)'], ['You keep', Math.max(0, T.net), 'var(--c-positive)']].filter(p => p[1] > 0);
   const rev = Math.max(T.rev, 1);
   const set = async (k, v) => {
@@ -247,7 +248,7 @@ export function settings(ctx) {
     h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of your reports.'), co),
   ];
   const bill = cards.billingCard(); if (bill) sections.push(bill);
-  if (ctx.isAdmin) sections.push(peopleCard(ctx));
+  if (ctx.isAdmin) sections.push(howYouRunCard(ctx), peopleCard(ctx));
   if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
   sections.push(cards.emailCard(), cards.passwordCard());
   sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
@@ -255,6 +256,58 @@ export function settings(ctx) {
   const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
   if (ctx.isAdmin) cards.brandingCard().then(b => root.insertBefore(b, root.children[2] || null));
   return root;
+}
+
+/** Features on or off, expense categories (rename, hide, add), and what Home shows. */
+function howYouRunCard(ctx) {
+  const card = h('section', { class: 'card' });
+  const ro = !ctx.canWrite;
+  const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
+  function paint() {
+    const feats = store.prefs.features || {};
+    const cfg = P.catsConfig();
+    const home = store.prefs.home || {};
+    const toggle = (label, note, checked, onflip) => h('label', { class: 'switch-row' },
+      h('span', {}, h('b', {}, label), note ? h('small', {}, note) : null),
+      h('input', { type: 'checkbox', checked, disabled: ro, onchange: e => onflip(e.target.checked) }));
+    const used = new Set(D().expenses.map(e => e.cat));
+    const catRow = key => {
+      const hidden = cfg.hidden.includes(key), mine = cfg.custom.includes(key);
+      const nameIn = h('input', { value: P.catLabel(key), 'aria-label': `Name for ${key}`, maxlength: 40, disabled: ro || key === 'Other', onchange: e => {
+        const v = e.target.value.trim(); const renamed = { ...cfg.renamed };
+        if (!v || v === key) delete renamed[key]; else renamed[key] = v;
+        save('meta/categories', { ...cfg, renamed });
+      } });
+      return h('div', { class: `cat-row${hidden ? ' off' : ''}` }, nameIn,
+        mine ? h('span', { class: 'muted', style: 'font-size:12px' }, 'yours') : null,
+        key === 'Other' || ro ? null : h('button', { type: 'button', class: 'quiet small-btn', onclick: () => {
+          if (mine && !used.has(key) && !hidden) return save('meta/categories', { ...cfg, custom: cfg.custom.filter(k => k !== key) }, 'Removed.');
+          save('meta/categories', { ...cfg, hidden: hidden ? cfg.hidden.filter(k => k !== key) : [...cfg.hidden, key] });
+        } }, hidden ? 'Show' : mine && !used.has(key) ? 'Remove' : 'Hide'));
+    };
+    const newCat = h('input', { placeholder: 'New category', maxlength: 40, 'aria-label': 'New category', disabled: ro });
+    card.replaceChildren(h('h2', {}, 'How you run'),
+      h('h3', {}, 'Features'),
+      h('div', { class: 'switches' }, P.FEATURES.map(f => toggle(f.name, f.note, P.on(f.id), v => save('meta/features', { ...feats, [f.id]: v })))),
+      h('h3', {}, 'Expense categories'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Rename one to fit how you talk about it, hide what you never use, or add your own. Past entries keep their category.'),
+      h('div', { class: 'cats' }, [...P.allCats().filter((k, i, a) => a.indexOf(k) === i && k !== 'Other' && (k !== 'Students' || P.on('students'))), 'Other'].map(catRow)),
+      ro ? null : h('form', { class: 'row', onsubmit: e => {
+        e.preventDefault();
+        const v = newCat.value.trim();
+        if (!v) return;
+        if (P.allCats().some(k => k.toLowerCase() === v.toLowerCase())) { toast('That category is already there.'); return; }
+        save('meta/categories', { ...cfg, custom: [...cfg.custom, v] }, 'Added.');
+      } }, newCat, h('button', { type: 'submit', class: 'quiet' }, 'Add')),
+      h('h3', {}, 'Home shows'),
+      h('div', { class: 'switches' }, P.HOME_CARDS.map(c => toggle(c.name, '', P.homeShows(c.id), v => {
+        const hidden = new Set(home.hidden || []); if (v) hidden.delete(c.id); else hidden.add(c.id);
+        save('meta/home', { ...home, hidden: [...hidden] });
+      }))),
+      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, '“You keep, after every cost” always stays at the top.'));
+  }
+  paint();
+  return card;
 }
 
 const ROLE_INFO = {
@@ -394,7 +447,7 @@ export function reports(ctx, q) {
   async function make(id, format) {
     const [R, P] = await Promise.all([import('./reports.mjs'), import('./pdf.mjs')]);
     const p = R.period(store.year, kind, cust.from, cust.to);
-    const spec = R.build(id, { data: store.data, settings: store.settings, company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
+    const spec = R.build(id, { data: store.data, settings: P.taxSettings(), catLabel: P.catLabel, byState: P.on('byState'), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
     const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
     if (format === 'csv') return download(new Blob([R.toCSV(spec)], { type: 'text/csv' }), base + '.csv');
     if (spec.receipts) spec.images = await receiptImages(spec.receipts, status);
