@@ -14,8 +14,8 @@ export function loadcheck(ctx) {
   const costs = [
     ['mpg', 'Miles per gallon', r.mpg ?? 6.5, '0.1', 'your full fills'],
     ['price', 'Diesel per gallon', r.price ?? '', '0.001', 'after fuel discounts'],
-    ['running', 'Running costs a mile', r.running ?? 0, '0.001', 'road expenses, reefer fuel, DEF'],
-    ['fixed', 'Fixed costs a mile', r.fixed ?? '', '0.001', 'truck, insurance and weekly costs over your miles'],
+    ['running', 'Running costs a mile', r.running ?? 0, '0.001', 'road costs, reefer fuel, DEF'],
+    ['fixed', 'Fixed costs a mile', r.fixed ?? '', '0.001', 'truck, insurance, weekly costs'],
   ];
   const side = h('aside', { class: 'entry-side lc-side', 'aria-live': 'polite' });
   // One form whose parts sit in a grid: the load, then the answer (beside it on a computer, under it on a phone),

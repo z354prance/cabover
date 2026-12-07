@@ -551,7 +551,8 @@ input[type=file]::file-selector-button{font:inherit;font-weight:600;font-size:14
 .entry-form input[type=number]::-webkit-inner-spin-button,.entry-form input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 body:has(.entry) .toast{bottom:100px}
 .entry-form input[type=date]{min-width:0;max-width:100%;-webkit-appearance:none;appearance:none}
-.entry-form .three,.entry-form .two{align-items:end}
+.entry-form .three,.entry-form .two{align-items:start}
+@media (max-width:640px){.entry-form .three{align-items:end}}
 /* month-grouped lists */
 .ltools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .lfind{flex:1 1 200px;max-width:340px;min-height:40px;border-radius:999px;padding:0 16px;border:1px solid var(--c-line);background:var(--c-panel);font:inherit;font-size:15px;color:var(--c-ink)}
@@ -751,3 +752,5 @@ a{color:var(--c-accent)}
   .fh-stat b{font-size:21px}
 }
 @media (max-width:640px){.fh-stats{scroll-padding-inline:16px}}
+
+.fgroup > .hint{margin:-2px 0 0}
