@@ -151,6 +151,72 @@ export function expenses(ctx, q) {
     h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'expenses', r)) : empty('No expenses here.')));
 }
 
+/* ---------------- Search ---------------- */
+let lastQuery = '';
+export function search(ctx, q) {
+  const d = D();
+  const amt = v => { const x = C.n(v); return x ? [x.toFixed(2), String(Math.round(x)), money(x, true)] : []; };
+  const stu = id => d.students.find(s => s.id === id)?.name || '';
+  const kinds = [
+    ['Trips', 'trips', r => [r.trip, r.customer, r.pickup, r.delivery, r.trailer, r.note, r.date, ...amt(C.tripRevenue(r))]],
+    ['Fuel', 'fuel', r => [r.loc, r.trip, r.type, C.FUEL_TYPES[r.type], r.date, ...amt(r.cost), ...amt(r.gal)]],
+    ['Expenses', 'expenses', r => [r.desc, r.cat, P.catLabel(r.cat), r.trip, r.date, stu(r.student), ...amt(r.cost)]],
+    ['Settlement weeks', 'fixed', r => [r.note, r.source === 'prime' ? 'prime settlement' : 'settlement', r.date, ...(r.items || []).flatMap(i => [i.name, i.group, ...amt(i.amt)]), ...(r.credits || []).flatMap(c => [c.name, ...amt(c.amt)]), ...amt(C.fxSum(r))]],
+    ['Receipts', 'receipts', r => [r.name, r.note, r.date]],
+    ['Students', 'students', r => [r.name, r.notes]],
+    ['Student pay', 'studentpay', r => [stu(r.student), r.note, r.date, ...amt(r.wages), ...amt(r.trainingPay)]],
+  ];
+  const results = h('div', { style: 'display:flex;flex-direction:column;gap:14px' });
+  const draw = text => {
+    lastQuery = text;
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) { results.replaceChildren(h('p', { class: 'muted', style: 'margin:0' }, `Searches everything in ${store.year}: trips, fuel, expenses, settlement weeks, receipts and students. For another year, pick it first.`)); return; }
+    const groups = kinds.map(([title, kind, hay]) => {
+      const hits = d[kind].filter(r => { const s = hay(r).filter(Boolean).join(' ').toLowerCase(); return words.every(w => s.includes(w)); }).slice(0, 30);
+      if (!hits.length) return null;
+      const rows = hits.map(r => ['fuel', 'trips', 'expenses', 'fixed'].includes(kind) ? entryRow(ctx, kind, r)
+        : h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
+          h('span', { class: 'ic' }, icon(kind === 'receipts' ? 'camera' : 'user', 18)),
+          h('span', { class: 't' }, h('b', {}, r.name || stu(r.student) || 'Receipt'), h('small', {}, [fmtDate(r.date || r.start), r.note || r.notes || ''].filter(Boolean).join(' · '))),
+          h('span', { class: 'amt' }, kind === 'studentpay' ? signed(C.n(r.trainingPay) - C.spCost(r)) : '')));
+      return h('section', { style: 'display:flex;flex-direction:column;gap:6px' }, h('h2', { style: 'font-size:16px;margin:0' }, `${title} · ${hits.length}`), h('div', { class: 'list' }, rows));
+    }).filter(Boolean);
+    results.replaceChildren(...(groups.length ? groups : [empty(`Nothing in ${store.year} matches “${text}”.`)]));
+  };
+  const input = h('input', { type: 'search', value: q.q ?? lastQuery, placeholder: 'Trip #, place, customer, amount, note…', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Search', style: 'font-size:18px;min-height:52px', oninput: e => draw(e.target.value) });
+  draw(input.value);
+  setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, head('Search', store.year, yearPicker()), input, results);
+}
+
+/* ---------------- Students (trainer) ---------------- */
+export function students(ctx) {
+  const d = D();
+  const pay = d.studentpay, tagged = d.expenses.filter(e => e.student);
+  const rows = d.students.map(s => {
+    const p = pay.filter(x => x.student === s.id), e = tagged.filter(x => x.student === s.id);
+    const cost = p.reduce((a, x) => a + C.spCost(x), 0) + e.reduce((a, x) => a + C.n(x.cost), 0);
+    const income = p.reduce((a, x) => a + C.n(x.trainingPay), 0);
+    return { s, weeks: p.length, cost, income, net: income - cost };
+  });
+  const T = rows.reduce((a, r) => ({ cost: a.cost + r.cost, income: a.income + r.income }), { cost: 0, income: 0 });
+  const recent = [...pay].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
+  const name = id => d.students.find(s => s.id === id)?.name || 'Student';
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Students', store.year, yearPicker(), addBtn(ctx, 'students', 'Student'), ctx.canWrite && d.students.length ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/studentpay') }, '+ Student pay') : null),
+    h('section', { class: 'kpis' }, kpi('Cost of students', money(T.cost), 'wages, payroll, expenses'), kpi('Training pay', money(T.income), 'paid to you'),
+      kpi('Net', money(T.income - T.cost), T.income >= T.cost ? 'training paid for itself' : 'training cost you')),
+    h('div', { class: 'list' }, rows.length ? rows.map(r => h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/students/${r.s.id}`) },
+      h('span', { class: 'ic g' }, icon('user', 18)),
+      h('span', { class: 't' }, h('b', {}, r.s.name), h('small', {}, [r.s.start ? 'since ' + fmtDate(r.s.start) : '', r.s.end ? 'finished ' + fmtDate(r.s.end) : '', `${r.weeks} week${r.weeks === 1 ? '' : 's'} of pay`].filter(Boolean).join(' · '))),
+      h('span', { class: 'amt ' + (r.net >= 0 ? 'in' : 'out') }, signed(r.net)))) : empty('No students this year. Add one, or read a Prime statement with student pay.')),
+    recent.length ? h('section', { style: 'display:flex;flex-direction:column;gap:6px' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Student pay'),
+      h('div', { class: 'list' }, recent.map(p => h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/studentpay/${p.id}`) },
+        h('span', { class: 'ic m' }, icon('week', 18)),
+        h('span', { class: 't' }, h('b', {}, name(p.student)), h('small', {}, [fmtDate(p.date), p.trainingPay ? 'training pay ' + money(p.trainingPay) : '', p.note || ''].filter(Boolean).join(' · '))),
+        h('span', { class: 'amt ' + (C.n(p.trainingPay) - C.spCost(p) >= 0 ? 'in' : 'out') }, signed(C.n(p.trainingPay) - C.spCost(p))))))) : null);
+}
+
 /* ---------------- Settlement statements (loaded when opened) ---------------- */
 export function statements(ctx) {
   const root = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
@@ -233,6 +299,7 @@ export function more(ctx) {
     head('More', ctx.session.workspace.name),
     h('nav', { class: 'list morelist', 'aria-label': 'More' },
       link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'),
+      P.on('students') ? link('students', 'user', 'Students') : null, link('search', 'search', 'Search'),
       link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')));
 }
 

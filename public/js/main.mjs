@@ -31,6 +31,11 @@ export async function mount(session, cards) {
   shell.append(sideNav(), mainEl, tabBar());
   document.getElementById('main').replaceWith(shell);
   addEventListener('hashchange', () => render());
+  // "/" opens search from anywhere, unless you're typing in a field.
+  addEventListener('keydown', e => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+    e.preventDefault(); ctx.go('search');
+  });
   // Re-draw on changes, except over a form someone may be typing in.
   onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash) || !mainEl.querySelector('form')) render(); });
   mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
@@ -44,6 +49,8 @@ function sideNav() {
       ? h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
       : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
     NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
+    P.on('students') ? h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students') : null,
+    h('a', { href: '#/search', 'data-route': 'search' }, icon('search', 20), 'Search'),
     h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
   return nav;
 }
@@ -56,7 +63,7 @@ function tabBar() {
 
 function markNav(route) {
   const top = route.split('/')[0];
-  const moreRoutes = ['fuel', 'expenses', 'fixed', 'statements', 'receipts', 'reports', 'settings', 'more'];
+  const moreRoutes = ['fuel', 'expenses', 'fixed', 'statements', 'students', 'search', 'receipts', 'reports', 'settings', 'more'];
   for (const a of document.querySelectorAll('[data-route]')) {
     const r = a.dataset.route;
     const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;
@@ -86,7 +93,7 @@ export function render() {
   if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${ctx.session.workspace.name}`;
 }
-const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements' })[r] || 'Cabover';
+const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
 function recentRepeats() {
@@ -117,7 +124,8 @@ function openAdd() {
         card('new/expenses', 'receipt', '', 'Expense', 'Lumper, tolls, repairs…'),
         card('new/trips', 'truck', '', 'Trip', 'Load, customer, pay'),
         card('new/fixed', 'week', '', 'Settlement week', 'Fixed costs from your template'),
-        card('statements', 'doc', '', 'Read statements', P.on('prime') ? 'Prime or any carrier’s PDF' : 'Your carrier’s PDF')),
+        card('statements', 'doc', '', 'Read statements', P.on('prime') ? 'Prime or any carrier’s PDF' : 'Your carrier’s PDF'),
+        P.on('students') ? card('new/studentpay', 'user', '', 'Student pay', 'Wages, taxes, training pay') : null),
       repeats.length ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
         h('span', { class: 'kicker' }, 'Repeat a recent one'),
         h('div', { class: 'pills' }, repeats.map(e => h('button', { type: 'button', class: 'pill', onclick: () => go(`new/expenses?from=${e.id}`) }, `${e.cat} $${+e.cost}`)))) : null);

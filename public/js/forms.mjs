@@ -5,13 +5,13 @@ import { api } from './api.mjs';
 import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
 
-const TITLES = { fuel: 'fuel', expenses: 'expense', trips: 'trip', fixed: 'settlement week', receipts: 'receipt' };
+const TITLES = { fuel: 'fuel', expenses: 'expense', trips: 'trip', fixed: 'settlement week', receipts: 'receipt', students: 'student', studentpay: 'student pay' };
 
 export function open(ctx, kind, id, q = {}) {
   if (kind === 'template') return templateForm(ctx);
   const rec = id ? store.data[kind]?.find(r => r.id === id) : null;
   if (id && !rec) return h('section', { class: 'panel' }, h('h1', {}, 'Not found'), h('p', {}, 'That entry isn’t in ' + store.year + '. It may have been deleted, or it belongs to another year.'), h('a', { href: '#/' }, 'Back home'));
-  const build = { fuel: fuelForm, expenses: expenseForm, trips: tripForm, fixed: fixedForm, receipts: receiptView }[kind];
+  const build = { fuel: fuelForm, expenses: expenseForm, trips: tripForm, fixed: fixedForm, receipts: receiptView, students: studentForm, studentpay: studentPayForm }[kind];
   if (!build) return h('p', {}, 'Unknown form.');
   return build(ctx, rec, q);
 }
@@ -25,7 +25,7 @@ const lastTrip = () => store.data.trips[0]?.trip || '';
 function frame(ctx, kind, rec, body, onSave, extra) {
   const err = h('p', { class: 'error', role: 'alert' });
   const ro = !ctx.canWrite;
-  const back = () => history.length > 1 ? history.back() : ctx.go(kind === 'fixed' ? 'fixed' : kind);
+  const back = () => history.length > 1 ? history.back() : ctx.go(kind === 'studentpay' ? 'students' : kind);
   const form = h('form', { class: 'form', novalidate: true }, body, err,
     ro ? h('p', { class: 'muted' }, 'You can view this but not change it.') :
       h('div', { class: 'actions' },
@@ -114,12 +114,58 @@ function expenseForm(ctx, rec, q) {
     h('div', { class: 'two' }, field('Category', h('select', { name: 'cat' }, P.catList(r.cat).map(c => h('option', { value: c, selected: c === r.cat }, P.catLabel(c))))), field('Date', inp('date', r.date, { type: 'date', required: true }))),
     field('What was it for?', inp('desc', r.desc, { maxlength: 120, placeholder: 'Optional' })),
     field('Trip', inp('trip', r.trip, { list: 'tripnums', autocomplete: 'off' })), tripList(),
+    P.on('students') && store.data.students.length ? field('Student (if it was for one)', h('select', { name: 'student' }, h('option', { value: '' }, 'None'), store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name)))) : null,
     receipt ? h('p', { class: 'hint', style: 'margin:0' }, `The receipt “${receipt.name || 'Receipt'}” will be attached.`) : receiptsFor(ctx, rec, 'expenses'),
   ], async d => {
     need(+d.cost > 0, 'Enter the amount.'); need(d.date, 'Pick a date.');
-    const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim() }, oldYear(rec));
+    const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim(), ...(d.student !== undefined ? { student: d.student } : {}) }, oldYear(rec));
     if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'expenses' });
   });
+}
+
+/* ---------- students (trainer) ---------- */
+function studentForm(ctx, rec) {
+  const r = rec || { start: today() };
+  return frame(ctx, 'students', rec, [
+    field('Name', inp('name', r.name, { required: true, maxlength: 60, autocomplete: 'off' })),
+    h('div', { class: 'two' }, field('Started', inp('start', r.start, { type: 'date', required: true })), field('Finished', inp('end', r.end, { type: 'date' }))),
+    field('Notes', inp('notes', r.notes, { maxlength: 200, placeholder: 'Optional' })),
+  ], async d => {
+    need(d.name.trim(), 'Enter the student’s name.'); need(d.start, 'Pick the start date.');
+    if (!rec) need(!store.data.students.some(s => (s.name || '').toLowerCase() === d.name.trim().toLowerCase()), 'There’s already a student with that name.');
+    await save('students', { ...(rec || {}), name: d.name.trim(), start: d.start, end: d.end, notes: d.notes.trim(), date: d.start }, oldYear(rec));
+  });
+}
+
+function studentPayForm(ctx, rec, q) {
+  const r = rec || { date: today(), student: q.student || store.data.students[0]?.id || '' };
+  if (!store.data.students.length) return h('section', { class: 'panel' }, h('h1', {}, 'Add a student first'),
+    h('p', {}, 'Student pay belongs to a student.'), h('a', { href: '#/new/students' }, 'Add a student'));
+  const out = h('div', { class: 'total' });
+  const calc = form => {
+    const v = k => +form.elements[k]?.value || 0;
+    const cost = v('wages') + v('taxes') + v('workComp') + v('other');
+    const net = v('trainingPay') - cost;
+    out.replaceChildren(h('span', {}, net >= 0 ? 'Training pay covers it, with this left over' : 'This week’s student costs you'), h('b', {}, money(Math.abs(net), true)));
+  };
+  const body = [
+    h('div', { class: 'two' }, field('Week ending (settlement date)', inp('date', r.date, { type: 'date', required: true })),
+      field('Student', h('select', { name: 'student', required: true }, store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name))))),
+    h('div', { class: 'two' }, field('Wages paid', money_('wages', r.wages)), field('Payroll taxes (FICA, FUTA, SUTA)', money_('taxes', r.taxes))),
+    h('div', { class: 'two' }, field('Workers’ comp', money_('workComp', r.workComp)), field('Other (payroll fee…)', money_('other', r.other))),
+    field('Training pay you received', money_('trainingPay', r.trainingPay)),
+    out,
+    field('Note', inp('note', r.note, { maxlength: 120, placeholder: 'Optional' })),
+  ];
+  const view = frame(ctx, 'studentpay', rec, body, async d => {
+    need(d.date, 'Pick the week.'); need(d.student, 'Pick the student.');
+    const n = k => (d[k] === '' ? 0 : +d[k]);
+    need(['wages', 'taxes', 'workComp', 'other', 'trainingPay'].some(k => n(k)), 'Enter at least one amount.');
+    await save('studentpay', { ...(rec || {}), date: d.date, student: d.student, wages: n('wages'), taxes: n('taxes'), workComp: n('workComp'), other: n('other'), trainingPay: n('trainingPay'), note: d.note.trim() }, oldYear(rec));
+  });
+  const form = view.querySelector('form');
+  form.addEventListener('input', () => calc(form)); calc(form);
+  return view;
 }
 
 /* ---------- trip ---------- */
