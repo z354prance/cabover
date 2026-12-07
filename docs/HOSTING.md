@@ -2,6 +2,27 @@
 
 This is how cabover.cc itself runs: one server, many customer workspaces, paid sign-ups through Stripe.
 
+## 0. The quick way: one command on a fresh Ubuntu 24.04 server
+
+```
+curl -fsSLO https://raw.githubusercontent.com/z354prance/cabover/main/deploy/setup-server.sh
+sudo bash setup-server.sh
+```
+
+It turns on the firewall (SSH, HTTP, HTTPS only) and automatic security updates, checks that email can get out
+(port 465 to Spacemail), installs Caddy with Cabover's config, creates a `cabover` user that runs Cabover as a
+rootless Podman container, makes the master key (shown once: save it in your password manager), asks for the
+mailbox password (typed on the server, never shown) and starts Cabover. It ends with the DNS records to add and
+the next two commands (admin login, Stripe). Running it again skips what's done.
+
+Updating later: `sudo bash /home/cabover/cabover/deploy/update.sh` (pull, rebuild, restart; about 10 seconds).
+After editing the settings file (`sudo -u cabover nano /home/cabover/.config/cabover/cabover.env`):
+`sudo bash /home/cabover/cabover/deploy/update.sh --restart`. Cabover's data is in `/home/cabover/cabover-data`.
+
+Commands inside Cabover: `sudo -u cabover podman exec cabover node src/cli.js <command>`.
+
+The sections below explain each piece, for other setups.
+
 ## 1. DNS and Caddy
 
 Point the domain at the VPS:
@@ -235,7 +256,7 @@ boot, restarts on crash or from the dashboard. The steps are at the top of that 
 ```
 podman build -t localhost/cabover:latest .
 head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -   # and save it in your password manager
-mkdir -p ~/.config/cabover ~/.config/containers/systemd
+mkdir -p ~/.config/cabover ~/.config/containers/systemd ~/cabover-data
 cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env && chmod 600 ~/.config/cabover/cabover.env
 cp deploy/podman/cabover.container ~/.config/containers/systemd/
 systemctl --user daemon-reload && systemctl --user start cabover

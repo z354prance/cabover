@@ -1,13 +1,15 @@
 # Cabover as a rootless Podman container, run by systemd (Quadlet). Needs Podman 4.4 or newer.
+# On a fresh Ubuntu 24.04 server, deploy/setup-server.sh does all of this for you.
 #
 #   1. Build the image:          podman build -t localhost/cabover:latest .
 #   2. Store the master key:     head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -
 #                                (also save a copy in your password manager: backups can't be read without it)
 #   3. Settings:                 mkdir -p ~/.config/cabover && cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env
 #                                chmod 600 ~/.config/cabover/cabover.env   # then fill it in
-#   4. Install this unit:        mkdir -p ~/.config/containers/systemd && cp deploy/podman/cabover.container ~/.config/containers/systemd/
-#   5. Start it:                 systemctl --user daemon-reload && systemctl --user start cabover
-#   6. Keep it running after you log out:   sudo loginctl enable-linger $USER
+#   4. Data folder:              mkdir -p ~/cabover-data
+#   5. Install this unit:        mkdir -p ~/.config/containers/systemd && cp deploy/podman/cabover.container ~/.config/containers/systemd/
+#   6. Start it:                 systemctl --user daemon-reload && systemctl --user start cabover
+#   7. Keep it running after you log out:   sudo loginctl enable-linger $USER
 #
 # Logs: journalctl --user -u cabover -f      Commands: podman exec cabover node src/cli.js list
 [Unit]
@@ -24,7 +26,9 @@ UserNS=keep-id
 # only listens there). HOST keeps Cabover itself off the public internet: only Caddy talks to it.
 Network=host
 Environment=HOST=127.0.0.1
-Volume=cabover-data:/data:Z
+# Data lives in ~/cabover-data on the server (a plain folder you own; a named volume would belong to the
+# container's root and Cabover couldn't write to it).
+Volume=%h/cabover-data:/data:Z
 Secret=cabover-master-key,type=mount,target=/run/secrets/cabover-master.key,mode=0400,uid=%U
 Environment=MASTER_KEY_FILE=/run/secrets/cabover-master.key
 EnvironmentFile=%h/.config/cabover/cabover.env

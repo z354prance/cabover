@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Updates the hosted Cabover server to the newest code and restarts it (about 10 seconds of downtime).
+#   sudo bash /home/cabover/cabover/deploy/update.sh            # pull, rebuild, restart
+#   sudo bash /home/cabover/cabover/deploy/update.sh --restart  # just restart (after editing the settings file)
+set -euo pipefail
+APP_USER="${APP_USER:-cabover}"
+[ "$(id -u)" -eq 0 ] || { echo "Run it with sudo."; exit 1; }
+UID_N=$(id -u "$APP_USER"); HOME_DIR=$(getent passwd "$APP_USER" | cut -d: -f6); SRC="$HOME_DIR/cabover"
+as_app() { sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$UID_N" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_N/bus" "$@"; }
+
+if [ "${1:-}" != "--restart" ]; then
+  before=$(as_app git -C "$SRC" rev-parse --short HEAD)
+  as_app git -C "$SRC" pull -q --ff-only
+  after=$(as_app git -C "$SRC" rev-parse --short HEAD)
+  echo "Code: $before → $after"
+  as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
+  install -o "$APP_USER" -g "$APP_USER" -m 644 "$SRC/deploy/podman/cabover.container" "$HOME_DIR/.config/containers/systemd/cabover.container"
+  as_app systemctl --user daemon-reload
+fi
+as_app systemctl --user restart cabover
+for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1 && { echo "Cabover is running."; as_app podman image prune -f >/dev/null 2>&1 || true; exit 0; }; sleep 1; done
+echo "Cabover didn't come back. Logs: sudo -u $APP_USER XDG_RUNTIME_DIR=/run/user/$UID_N journalctl --user -u cabover -n 50"; exit 1
