@@ -56,7 +56,7 @@ function tabBar() {
 
 function markNav(route) {
   const top = route.split('/')[0];
-  const moreRoutes = ['fuel', 'expenses', 'fixed', 'receipts', 'reports', 'settings', 'more'];
+  const moreRoutes = ['fuel', 'expenses', 'fixed', 'statements', 'receipts', 'reports', 'settings', 'more'];
   for (const a of document.querySelectorAll('[data-route]')) {
     const r = a.dataset.route;
     const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;
@@ -86,7 +86,7 @@ export function render() {
   if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${ctx.session.workspace.name}`;
 }
-const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit' })[r] || 'Cabover';
+const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
 function recentRepeats() {
@@ -116,7 +116,8 @@ function openAdd() {
         card('new/fuel', 'fuel', '', 'Fuel', 'Diesel, reefer or DEF'),
         card('new/expenses', 'receipt', '', 'Expense', 'Lumper, tolls, repairs…'),
         card('new/trips', 'truck', '', 'Trip', 'Load, customer, pay'),
-        card('new/fixed', 'week', '', 'Settlement week', 'Fixed costs from your template')),
+        card('new/fixed', 'week', '', 'Settlement week', 'Fixed costs from your template'),
+        card('statements', 'doc', '', 'Read statements', P.on('prime') ? 'Prime or any carrier’s PDF' : 'Your carrier’s PDF')),
       repeats.length ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
         h('span', { class: 'kicker' }, 'Repeat a recent one'),
         h('div', { class: 'pills' }, repeats.map(e => h('button', { type: 'button', class: 'pill', onclick: () => go(`new/expenses?from=${e.id}`) }, `${e.cat} $${+e.cost}`)))) : null);

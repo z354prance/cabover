@@ -419,8 +419,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (route === '/api/doc') {
       if (!splitPath(p, true)) return send(res, 400, { error: 'bad path' });
       if (method === 'GET') { const d = ws.getDoc(p); return send(res, 200, d === undefined ? { exists: false } : { exists: true, data: d }); }
-      // How the business runs Cabover (features, categories, Home, statement rules) is for owners and admins.
-      const adminOnly = /^meta\/(features|categories|home|carriers)$/.test(p);
+      // How the business runs Cabover (features, categories, Home) is for owners and admins.
+      const adminOnly = /^meta\/(features|categories|home)$/.test(p);
       if (method === 'PUT') { need(adminOnly ? 'admin' : 'member'); writable(); ws.putDoc(p, await readJSON(req)); return send(res, 200, { ok: true }); }
       if (method === 'DELETE') { need(adminOnly ? 'admin' : 'member'); writable(); ws.deleteDoc(p); return send(res, 200, { ok: true }); }
     }

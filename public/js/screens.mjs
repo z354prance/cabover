@@ -22,7 +22,7 @@ function entryRow(ctx, kind, r) {
     fuel: () => ({ ic: 'fuel', tone: '', title: `${C.FUEL_TYPES[r.type] || 'Fuel'}${r.loc ? ' · ' + r.loc : ''}`, sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
     trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
     expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
-    fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
+    fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : r.source === 'statement' ? (r.note || 'Settlement').replace(/ \(from PDF\)$/, '') : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
   }[kind]();
   return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
     h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
@@ -151,12 +151,20 @@ export function expenses(ctx, q) {
     h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'expenses', r)) : empty('No expenses here.')));
 }
 
+/* ---------------- Settlement statements (loaded when opened) ---------------- */
+export function statements(ctx) {
+  const root = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  import('./stmtview.mjs').then(m => root.replaceChildren(m.view(ctx, () => ctx.go('statements', { replace: true }))))
+    .catch(e => root.replaceChildren(h('p', { class: 'error' }, `The statement reader didn’t load: ${e.message}`)));
+  return root;
+}
+
 /* ---------------- Truck & fixed costs ---------------- */
 export function fixed(ctx) {
   const d = D(), T = C.totals(d), tpl = store.template.items || [];
   const weekly = tpl.reduce((a, i) => a + C.n(i.amt), 0);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Truck & fixed costs', store.year, yearPicker(), addBtn(ctx, 'fixed', 'Week')),
+    head('Truck & fixed costs', store.year, yearPicker(), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('statements') }, 'Read statements') : null, addBtn(ctx, 'fixed', 'Week')),
     h('section', { class: 'kpis' }, kpi('This year', money(T.fixed), `${T.weeks} weeks`), kpi('Average week', T.weeks ? money(T.fixed / T.weeks) : '—', ''), kpi('Your usual week', money(weekly), `${tpl.length} items`)),
     h('section', { class: 'panel' },
       h('div', { class: 'pagehead' }, h('h2', {}, 'Your usual week'), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('edit/template/usual') }, 'Edit') : null),

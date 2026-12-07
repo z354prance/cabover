@@ -85,9 +85,10 @@ node src/cli.js status acme readonly         # active | readonly | closed
 ## How it's built
 
 - Node 22, no npm dependencies: `node:sqlite`, `node:crypto`, `node:http`.
+- Settlement statement PDFs are read in the browser with pdf.js (Mozilla, Apache 2.0, in `public/vendor/pdfjs`): nothing is uploaded to read them.
 - One encrypted SQLite file per workspace, with a small control database listing the workspaces.
 - AES-256-GCM envelope encryption, scrypt passwords, hashed session tokens, per-account guessing limits.
-- Every colour comes from the workspace's theme (`/theme.css`), editable under **Branding**.
+- Every colour comes from the workspace's theme (`/theme.css`): six ready-made looks, an accent colour kept readable in light and dark mode, and the business's logo, under **Branding**.
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

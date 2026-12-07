@@ -205,3 +205,16 @@ details.advanced summary{cursor:pointer;font-weight:700;min-height:44px;display:
 .cat-row input{flex:1;min-width:0;min-height:44px}
 .cat-row.off input{text-decoration:line-through;opacity:.6}
 .small-btn{padding:8px 12px}
+
+/* Statement review */
+.stmt-lines{display:flex;flex-direction:column}
+.stmt-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 0;border-top:1px solid var(--c-line);align-items:center}
+.stmt-line .txt{font-size:14px;overflow-wrap:anywhere}
+.stmt-line .amt{font-variant-numeric:tabular-nums}
+.stmt-line .row{grid-column:1/-1}
+.stmt-line select{min-height:44px}
+.stmt-line select.needs{border-color:var(--c-accent);border-width:2px}
+.stmt-line.off .txt,.stmt-line.off .amt{opacity:.55}
+label.unk{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--c-line)}
+.card select{max-width:100%}
+.stmt-line .row select{flex:1 1 140px}

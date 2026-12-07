@@ -22,7 +22,10 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Import records from a JSON backup (`years/<year>/<kind>/<id>` layout)
 - [x] Reports as PDF (and CSV): P&L, trips, customers, fuel by month and state, expenses, fixed costs, students,
       tax worksheet, and a tax package with every receipt printed inside
-- [ ] Modules switch: Prime statements and students/training as optional modules
+- [x] Feature switches (Prime, trainer & students, reefer, fuel by state, per diem), own expense categories, Home cards
+- [x] Settlement statements: Prime read automatically and checked against its totals; any other carrier learned after the first week
+- [x] Branding: six ready-made looks, readable accent colours, corners, logo on the app, sign-in, home-screen icon and reports
+- [ ] Scanned (photographed) statements
 - [ ] Search
 - [ ] Read receipt photos to fill in entries; fill the fuel stop from location
 

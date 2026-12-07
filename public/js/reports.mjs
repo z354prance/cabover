@@ -174,7 +174,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
     spec.sections = [
       { h: 'By group', cols: [{ label: 'Group' }, { label: 'Amount', ...R }], rows: Object.entries(groups).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, M(v)]), totals: ['Total', M(sum(weeks, C.fxSum))] },
       { h: 'Settlement weeks', cols: [{ label: 'Week of' }, { label: 'Source' }, { label: 'Items', ...R }, { label: 'Fixed costs', ...R }, { label: 'Fuel discount', ...R }, { label: 'Other pay', ...R }],
-        rows: weeks.map(d => [short(d.date), d.source === 'prime' ? 'Prime statement' : d.est ? 'From YTD totals' : 'Entered', N((d.items || []).length), M(C.fxSum(d)), M(C.fxDisc(d)), M(C.fxCred(d))]),
+        rows: weeks.map(d => [short(d.date), d.source === 'prime' ? 'Prime statement' : d.source === 'statement' ? 'Statement' : d.est ? 'From YTD totals' : 'Entered', N((d.items || []).length), M(C.fxSum(d)), M(C.fxDisc(d)), M(C.fxCred(d))]),
         totals: ['Total', '', '', M(sum(weeks, C.fxSum)), M(sum(weeks, C.fxDisc)), M(sum(weeks, C.fxCred))] },
     ];
   }

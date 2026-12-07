@@ -95,7 +95,7 @@ test('self-host package: just this business, re-keyed, runs on its own with the 
     assert.ok(!names.includes(gone), `${gone} isn't in the package`);
   for (const need of ['README.md', 'docker-compose.yml', 'Dockerfile', 'start.sh', 'start.cmd', 'LICENSE', 'src/index.js', 'public/index.html', 'data/master.key', 'data/control.db'])
     assert.ok(names.includes(need), `${need} is in the package`);
-  for (const e of entries) assert.ok(!/github\.com/.test(e.data().toString('latin1')), `${e.name} doesn't point at the repo`);
+  for (const e of entries) assert.ok(!/github\.com\/[\w.-]+\/cabover/i.test(e.data().toString('latin1')), `${e.name} doesn't point at the repo`);
   assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /Cabover for Acme Freight/);
   const pkgKey = fs.readFileSync(path.join(root, 'data/master.key'), 'utf8').trim();
   assert.notEqual(pkgKey, s.app.control.masterKey.toString('base64'), 'a new master key, not the server’s');
@@ -151,7 +151,7 @@ test('public self-host download lives on the site: blank, no repo links, sets it
   assert.ok(!names.some(n => /DESKTOP|\.exe$/i.test(n)), 'no desktop app in the free download');
   const readme = entries.find(e => e.name === 'cabover/README.md').data().toString();
   assert.match(readme, /setup code/); assert.doesNotMatch(readme, /\{\{|same username and password/);
-  for (const e of entries) assert.ok(!/github\.com/.test(e.data().toString('latin1')), e.name);
+  for (const e of entries) assert.ok(!/github\.com\/[\w.-]+\/cabover/i.test(e.data().toString('latin1')), e.name);
 
   // It starts empty and asks for a setup code.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-blank-'));
