@@ -167,8 +167,10 @@ function openAdd() {
 }
 
 /** Opens the camera (phones) or a file picker, and saves the receipt to the vault. */
+/** Adds a receipt: from the camera (the default) or, with link.from === 'file', a photo or PDF already on the device. */
 export function snapReceipt(link) {
-  const input = h('input', { type: 'file', accept: 'image/*,application/pdf', capture: 'environment', style: 'display:none' });
+  const input = h('input', { type: 'file', accept: 'image/*,application/pdf', style: 'display:none' });
+  if (link?.from !== 'file') input.setAttribute('capture', 'environment');
   document.body.append(input);
   input.addEventListener('change', async () => {
     const file = input.files[0]; input.remove();

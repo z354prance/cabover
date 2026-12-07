@@ -350,3 +350,12 @@ main:has(> .card.signin){padding-top:clamp(24px,6vh,72px)}
 .ftag.reefer{background:color-mix(in srgb,var(--c-chart4) 18%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart4) 60%,var(--c-panel))}
 .ftag.def{background:color-mix(in srgb,var(--c-chart2) 22%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart2) 65%,var(--c-panel))}
 .ftag.other{background:var(--c-panel);border-color:var(--c-line)}
+/* Expenses: receipt buttons on every row */
+.erow{display:flex;align-items:center;border-bottom:1px solid var(--c-line);min-width:0}
+.erow:last-child{border-bottom:0}
+.erow > .item{border-bottom:0;flex:1;min-width:0}
+.racts{display:flex;align-items:center;gap:4px;padding-right:8px;flex:none}
+.rbtn{min-height:44px;min-width:44px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:10px;border:1px solid var(--c-line);background:var(--c-panel);color:var(--c-ink);font-size:13px;font-weight:600}
+.rbtn:hover{border-color:var(--c-muted)}
+.rbtn.seen{color:var(--c-positive);border-color:color-mix(in srgb,var(--c-positive) 45%,var(--c-line))}
+@media (max-width:560px){.rbtn .rlab{display:none}.racts{gap:2px;padding-right:6px}.rbtn{min-width:40px;padding:0 8px}.erow .item .ic{display:none}}

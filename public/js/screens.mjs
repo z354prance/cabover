@@ -165,7 +165,20 @@ export function expenses(ctx, q) {
     head('Expenses', `${money(total)} in ${store.year}`, yearPicker(), addBtn(ctx, 'expenses', 'Expense')),
     h('select', { class: 'pill', 'aria-label': 'Category', style: 'align-self:flex-start', onchange: e => ctx.go(`expenses?cat=${encodeURIComponent(e.target.value)}`, { replace: true }) },
       h('option', { value: '' }, 'All categories'), [...new Set([...P.catList(), ...Object.keys(by)])].map(c => h('option', { value: c, selected: c === cat }, `${P.catLabel(c)}${by[c] ? ' · ' + money(by[c]) : ''}`))),
-    h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'expenses', r)) : empty('No expenses here.')));
+    h('div', { class: 'list' }, list.length ? list.map(r => expenseRow(ctx, r, q)) : empty('No expenses here.')));
+}
+
+/** An expense, with its receipt: take a photo or upload one right from the list, or open the one attached. */
+function expenseRow(ctx, r, q) {
+  const attached = D().receipts.filter(x => x.expense === r.id);
+  const what = r.desc || P.catLabel(r.cat);
+  const add = from => () => ctx.snapReceipt({ id: r.id, kind: 'expenses', date: r.date, from,
+    onSaved: () => ctx.go(`expenses${q.cat ? `?cat=${encodeURIComponent(q.cat)}` : ''}`, { replace: true }) });
+  return h('div', { class: 'erow' }, entryRow(ctx, 'expenses', r),
+    h('span', { class: 'racts' },
+      attached.length ? h('button', { type: 'button', class: 'rbtn seen', title: 'See the receipt', 'aria-label': `See the receipt for ${what}`, onclick: () => ctx.go(`edit/receipts/${attached[0].id}`) }, icon('receipt', 18), h('span', { class: 'rlab' }, 'Receipt')) : null,
+      ctx.canWrite ? h('button', { type: 'button', class: 'rbtn', title: 'Take a receipt photo', 'aria-label': `Take a receipt photo for ${what}`, onclick: add('camera') }, icon('camera', 18)) : null,
+      ctx.canWrite ? h('button', { type: 'button', class: 'rbtn', title: 'Upload a receipt', 'aria-label': `Upload a receipt for ${what}`, onclick: add('file') }, icon('upload', 18)) : null));
 }
 
 /* ---------------- Search ---------------- */
