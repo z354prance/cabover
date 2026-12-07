@@ -146,6 +146,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         setupNeeded: acc.count() === 0, user: user && { ...user, email: acc.emailOf(user.id) },
         resetByEmail: mailer.enabled && !!trustedBase(record),
         logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '',
+        legal: config.mode === 'hosted' && config.publicUrl ? config.publicUrl : null,
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
         // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
         desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],

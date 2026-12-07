@@ -19,11 +19,13 @@
     <form id="signup" novalidate>
       <label>Business name<input name="businessName" required maxlength="60" autocomplete="organization"></label>
       <label>Email<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
+      <label class="check"><input type="checkbox" name="agree" value="yes" required> I agree to the <a href="/terms" target="_blank">Terms of Service</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</label>
       <p class="error" role="alert"></p>
       <button type="submit">Continue to payment</button>
       <p class="muted small">Payment is handled by Stripe. Right after, you’ll choose your workspace address, username and password.</p>
     </form>
   </section>
 </main>
+<footer class="site-foot"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/selfhost">Self-hosting</a> · <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></footer>
 </body>
 </html>

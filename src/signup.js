@@ -10,7 +10,9 @@ const { DEFAULT_THEME, themeCss } = require('./theme');
 const { verifyWebhook, workspaceStatusFor } = require('./stripe');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html', '/selfhost': '/site/selfhost.html' };
+const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html', '/selfhost': '/site/selfhost.html', '/terms': '/site/terms.html', '/privacy': '/site/privacy.html' };
+/** Bump when the terms or privacy policy change materially; each sign-up records the version agreed to. */
+const TERMS_VERSION = '2026-12-07';
 const CLAIM_DAYS = 7;
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 
@@ -145,7 +147,8 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       const email = String(b.email || '').trim();
       if (!EMAIL.test(email) || email.length > 200) { send(res, 400, { error: 'Enter a valid email address.' }); return true; }
       if (!String(b.businessName || '').trim()) { send(res, 400, { error: 'Enter your business name.' }); return true; }
-      const su = control.startSignup({ businessName: b.businessName, email });
+      if (b.agree !== 'yes' && b.agree !== true) { send(res, 400, { error: 'Please read and agree to the Terms of Service and Privacy Policy.' }); return true; }
+      const su = control.startSignup({ businessName: b.businessName, email, agreed: `${TERMS_VERSION}@${new Date().toISOString()}` });
       const session = await stripe.checkoutSession({
         priceId: config.stripe.priceId, trialDays: config.trialDays, email, signupId: su.id, slug: '',
         successUrl: `${config.publicUrl}/welcome?session_id={CHECKOUT_SESSION_ID}`,

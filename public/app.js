@@ -79,7 +79,8 @@ function showLogin(s) {
     h('button', { type: 'submit' }, 'Sign in'));
   onSubmit(form, async d => { await post('/api/login', d); start(); });
   const forgot = h('button', { type: 'button', class: 'link', onclick: () => showForgot(s) }, 'Forgot your password?');
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form, forgot));
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form, forgot),
+    s.legal ? h('p', { class: 'muted', style: 'text-align:center;font-size:13px' }, h('a', { href: `${s.legal}/terms` }, 'Terms'), ' · ', h('a', { href: `${s.legal}/privacy` }, 'Privacy')) : null);
 }
 
 function showForgot(s) {

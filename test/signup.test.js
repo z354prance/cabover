@@ -86,6 +86,12 @@ test('pay first, then choose address and login; the proxy step runs; billing fol
   // Sign up with just a business name and email; Stripe gets a subscription checkout with the trial.
   assert.equal((await site.post('/api/signup', { businessName: 'Acme Freight', email: 'not-an-email' })).status, 400);
   let r = await site.post('/api/signup', { businessName: 'Acme Freight', email: 'jo@acme.test' });
+  assert.equal(r.status, 400, 'must agree to the terms');
+  assert.match(r.json.error, /Terms of Service/);
+  r = await site.post('/api/signup', { businessName: 'Acme Freight', email: 'jo@acme.test', agree: 'yes' });
+  assert.match(s.app.control.db.prepare('SELECT agreed_terms FROM signups ORDER BY created DESC LIMIT 1').get().agreed_terms, /^2026-12-07@20\d\d-/);
+  assert.equal((await site.get('/terms')).status, 200);
+  assert.match((await site.get('/privacy')).text, /Privacy Policy/);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.url, 'https://checkout.stripe.test/pay/1');
   const call = stripe.calls[0];

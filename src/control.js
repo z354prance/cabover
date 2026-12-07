@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
     const billCols = this.db.prepare('PRAGMA table_info(billing)').all().map(c => c.name);
     if (!billCols.includes('first_paid')) this.db.exec('ALTER TABLE billing ADD COLUMN first_paid INTEGER; ALTER TABLE billing ADD COLUMN last_paid INTEGER;');
+    if (!suCols.includes('agreed_terms')) this.db.exec('ALTER TABLE signups ADD COLUMN agreed_terms TEXT');
     if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
     this.q = {
       add: this.db.prepare('INSERT INTO workspaces(id,slug,name,status,wrapped_key,created) VALUES(?,?,?,?,?,?)'),
@@ -87,9 +88,10 @@ CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     return null;
   }
   /** A sign-up waiting for payment. The workspace address is chosen after paying. */
-  startSignup({ businessName, email }) {
+  startSignup({ businessName, email, agreed = null }) {
     const id = crypto.randomBytes(12).toString('hex');
     this.q.suAdd.run(id, '', cleanName(businessName) || 'My business', String(email).trim(), 'pending', Date.now(), 0);
+    if (agreed) this.db.prepare('UPDATE signups SET agreed_terms=? WHERE id=?').run(String(agreed), id);
     return this.q.suGet.get(id);
   }
   signup(id) { return this.q.suGet.get(String(id || '')) || null; }
