@@ -57,7 +57,7 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Encrypted, incremental offsite backups (S3-compatible bucket or a mounted folder), shown in the admin dashboard
 - [x] Owners download a data backup (and restore it) or a single-business self-host package
 - [x] Rootless Podman unit for the hosted server
-- [x] Terms of service and privacy policy (drafted; business name and address still to fill in, then a lawyer’s review)
+- [x] Terms of service and privacy policy (filled in; a lawyer’s review is still worth doing)
 - [x] Live demo, business card QR tracking
 - [x] One-command server setup (`deploy/setup-server.sh`) and updates (`deploy/update.sh`)
 
