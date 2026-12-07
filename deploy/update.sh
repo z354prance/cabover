@@ -19,6 +19,8 @@ if [ "${1:-}" != "--restart" ]; then
   install -m 755 "$SRC/deploy/cabover-cli.sh" /usr/local/bin/cabover
   as_app systemctl --user daemon-reload
 fi
+# The admin dashboard's "Update Cabover" button, and which code is running (shown on the dashboard).
+bash "$SRC/deploy/install-update-helper.sh" || echo "Couldn't set up the dashboard's update button (the update itself is fine)."
 as_app systemctl --user restart cabover
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1 && { echo "Cabover is running."; as_app podman image prune -f >/dev/null 2>&1 || true; exit 0; }; sleep 1; done
 echo "Cabover didn't come back. See its log: sudo cabover logs"; exit 1

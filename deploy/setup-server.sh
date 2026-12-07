@@ -170,6 +170,7 @@ fi
 say "8/8  Starting Cabover"
 install -o "$APP_USER" -g "$APP_USER" -m 644 "$SRC/deploy/podman/cabover.container" "$HOME_DIR/.config/containers/systemd/cabover.container"
 as_app systemctl --user daemon-reload
+bash "$SRC/deploy/install-update-helper.sh" || warn "Couldn't set up the dashboard's update button; sudo cabover update sets it up later."
 as_app systemctl --user restart cabover
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1 && break; sleep 1; done
 if curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1; then ok "Cabover is running"; else

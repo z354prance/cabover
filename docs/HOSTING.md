@@ -27,6 +27,13 @@ sudo cabover admin-setup     # any Cabover command: list, backup-now, reset-link
 
 Cabover's data is in `/home/cabover/cabover-data`.
 
+The admin dashboard can run the update too: **Updates → Update Cabover**. It shows the commit that's running and
+what's newer on GitHub. The button only leaves a request file in `cabover-data/update/`; a systemd path unit
+(`cabover-update.path`, installed by setup and by `sudo cabover update`) notices it and runs the same
+`deploy/update.sh` as root, writing how it went to `cabover-data/update/status.json` and `last.log`. Nothing in
+the request is used, so the container can only ask for the normal update. To switch the button off:
+`sudo systemctl disable --now cabover-update.path`.
+
 The sections below explain each piece, for other setups.
 
 ## 1. DNS and Caddy

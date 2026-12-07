@@ -202,7 +202,7 @@ async function dashboard() {
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
   const settings = settingsSection(H);
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
@@ -374,4 +374,57 @@ function costsEditor(m) {
   if (!list.length) list.push({ name: '', amount: '', every: 'month' });
   paint();
   return box;
+}
+
+/* ---------- updates: what's running, what's newer on GitHub, and a button that asks the server to update ---------- */
+let updating = null; // while an update runs: { since, startedBefore }
+function updatesSection(fresh = false) {
+  const sec = h('section', { class: 'sec updates' }, h('h2', {}, 'Updates'), h('div', { class: 'box upd' }, h('span', { class: 'muted small' }, 'Checking…')));
+  api('/api/update' + (fresh ? '?fresh=1' : '')).then(u => { sec.replaceWith(updatesView(u)); if (updating) watchUpdate(); }).catch(() => sec.querySelector('.upd').replaceChildren(h('span', { class: 'muted small' }, 'Couldn’t check for updates.')));
+  return sec;
+}
+function updatesView(u) {
+  const box = h('div', { class: 'box upd' });
+  const when = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  const st = u.status, last = st && st.state !== 'running' ? st : null;
+  const busy = updating || u.pending || (st?.state === 'running' && Date.now() / 1000 - st.started < 900);
+  const parts = [];
+  parts.push(h('div', { class: 'upd-now' }, h('span', { class: 'muted' }, 'Running'),
+    h('b', {}, u.running ? `${u.running.commit}` : `Cabover ${u.version}`), u.running ? h('small', {}, `${when(u.running.date)} · ${u.running.title}`) : null));
+  if (!u.helper) parts.push(h('p', { class: 'small' }, 'To update from here, run ', h('code', {}, 'sudo cabover update'), ' once on the server. After that, this button does it for you.'));
+  else if (busy) parts.push(h('p', { class: 'upd-busy' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Updating. Cabover restarts on its own; this page reconnects by itself.'));
+  else {
+    const n = u.newer;
+    if (n && n.behind) parts.push(h('p', { class: 'small', style: 'margin:0' }, h('b', {}, `${n.behind} newer change${n.behind === 1 ? '' : 's'} on GitHub`)),
+      h('ul', { class: 'upd-list' }, n.changes.slice(0, 5).map(c => h('li', {}, c.title))), n.behind > 5 ? h('small', { class: 'muted' }, `and ${n.behind - 5} more`) : null);
+    else if (n) parts.push(h('p', { class: 'small', style: 'margin:0' }, h('span', { class: 'lamp ok' }), ' Up to date with GitHub.'));
+    else if (u.checkError) parts.push(h('p', { class: 'small muted', style: 'margin:0' }, `Couldn’t ask GitHub what’s new (${u.checkError}).`));
+    parts.push(h('div', { class: 'row' },
+      h('button', { type: 'button', class: n && !n.behind ? 'quietbtn' : '', onclick: e => {
+        if (!confirm('Update Cabover now? It pulls the newest code, rebuilds and restarts: about a minute, with roughly 10 seconds when customers can’t reach it.')) return;
+        const btn = e.currentTarget; btn.disabled = true;
+        post('/api/action', { action: 'update-now' }).then(r => { toast(r.message); updating = { since: Date.now(), startedBefore: u.started }; btn.closest('.updates').replaceWith(updatesSection()); })
+          .catch(x => { toast(x.message); btn.disabled = false; });
+      } }, n && !n.behind ? 'Update anyway' : 'Update Cabover'),
+      h('button', { type: 'button', class: 'textbtn', onclick: e => e.currentTarget.closest('.updates').replaceWith(updatesSection(true)) }, 'Check again')));
+  }
+  if (last && !busy) parts.push(h('details', { class: 'upd-last' }, h('summary', {}, h('span', { class: `lamp ${last.state === 'done' ? 'ok' : 'bad'}` }), ` Last update ${last.state === 'done' ? 'worked' : 'failed'}, ${ago(last.finished * 1000)}`),
+    u.log ? h('pre', {}, u.log) : h('p', { class: 'small muted' }, 'No log.')));
+  box.replaceChildren(...parts);
+  return h('section', { class: 'sec updates' }, h('h2', {}, 'Updates'), box);
+}
+/** After the button: wait out the restart, then show how it went. */
+function watchUpdate() {
+  if (watchUpdate.t) return;
+  const tick = async () => {
+    let u = null;
+    try { u = await api('/api/update'); } catch {}
+    const back = u && u.started !== updating.startedBefore, over = u && u.status && u.status.state !== 'running' && u.status.finished * 1000 >= updating.since - 5000;
+    if (u && (over || (back && !u.pending && u.status?.state !== 'running'))) {
+      clearInterval(watchUpdate.t); watchUpdate.t = null; updating = null;
+      toast(u.status?.state === 'failed' ? 'The update failed. Its log is under Updates.' : `Updated. Now running ${u.running?.commit || 'the newest code'}.`);
+      dashboard();
+    } else if (Date.now() - updating.since > 15 * 60e3) { clearInterval(watchUpdate.t); watchUpdate.t = null; updating = null; toast('The update is taking a long time. Check the server: sudo cabover logs'); dashboard(); }
+  };
+  watchUpdate.t = setInterval(tick, 3000);
 }

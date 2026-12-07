@@ -235,3 +235,20 @@ table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
 .sec p.small { font-size: 13px; }
 .sec p.error { color: var(--bad); }
 @container (max-width: 560px) { .cost-row + .cost-row { border-top: 1px solid var(--c-line); padding-top: 8px; } }
+/* ---- updates ---- */
+.upd { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.upd-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.upd-now b { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; }
+.upd-now small { flex-basis: 100%; color: var(--c-muted); font-size: 13px; }
+.upd p { margin: 0; }
+.upd code { font-size: 13px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--c-line) 60%, var(--c-panel)); }
+.upd-list { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
+.upd .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.upd .row button { min-height: 38px; padding: 6px 14px; font-size: 14px; }
+.upd .quietbtn { background: transparent; color: var(--c-ink); border: 1px solid var(--c-line); }
+.upd-busy { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; }
+.spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--c-line); border-top-color: var(--c-accent); animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.upd-last summary { cursor: pointer; font-size: 13px; color: var(--c-muted); }
+.upd-last pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 12px; background: color-mix(in srgb, var(--c-line) 35%, var(--c-panel)); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; }

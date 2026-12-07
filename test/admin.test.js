@@ -114,6 +114,20 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   assert.equal(r.json.months.length, 13); assert.equal(r.json.thisMonth.profit, -7.54); assert.equal(r.json.tz, 'America/Chicago');
   assert.equal((await adm.get('/api/money?tz=Not/AZone')).json.tz, 'UTC');
 
+  // Updates: the button only leaves a request for the server's own update script, once it's set up.
+  const updDir = require('node:path').join(s.dataDir, 'update');
+  r = await adm.post('/api/action', { action: 'update-now' });
+  assert.equal(r.status, 409); assert.match(r.json.error, /sudo cabover update once/);
+  assert.equal((await adm.get('/api/update')).json.helper, false);
+  require('node:fs').mkdirSync(updDir, { recursive: true });
+  require('node:fs').writeFileSync(require('node:path').join(updDir, 'version.json'), JSON.stringify({ helper: true, commit: 'a'.repeat(40), date: '2026-12-07T10:00:00-06:00', branch: 'main', remote: '', title: 'Something' }));
+  r = await adm.post('/api/action', { action: 'update-now' });
+  assert.equal(r.status, 200, r.text);
+  assert.ok(require('node:fs').existsSync(require('node:path').join(updDir, 'request')));
+  assert.equal((await adm.post('/api/action', { action: 'update-now' })).status, 409, 'one at a time');
+  r = await adm.get('/api/update');
+  assert.deepEqual([r.json.helper, r.json.pending, r.json.running.commit], [true, true, 'aaaaaaa']);
+
   // Removing a customer for good: only once closed, not while Stripe can still charge them, and only with the address typed back.
   const gone = s.app.control.create({ slug: 'goner', name: 'Goner Freight' });
   const fs = require('node:fs');

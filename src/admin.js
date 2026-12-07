@@ -89,6 +89,38 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`);
   const audit = (op, msg) => log.note(`admin ${op.username}: ${msg}`);
 
+  /* ---- updates: the button asks the server to run its own update (deploy/install-update-helper.sh sets that up) ---- */
+  const updDir = () => path.join(control.dataDir, 'update');
+  const readJsonFile = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  let ghCache = { at: 0, key: '', value: null, error: null };
+  /** Newer commits on the branch the server runs, from GitHub's public API (no token; cached 30 minutes). */
+  async function newerOnGitHub(v) {
+    const m = String(v?.remote || '').match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+    if (!m || !/^[0-9a-f]{40}$/.test(v.commit || '')) return null;
+    const key = v.commit + (v.branch || '');
+    if (ghCache.key === key && Date.now() - ghCache.at < 30 * 60e3) return ghCache.value;
+    try {
+      const r = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/compare/${v.commit}...${encodeURIComponent(v.branch || 'main')}`,
+        { headers: { 'User-Agent': 'Cabover', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`GitHub answered ${r.status}`);
+      const j = await r.json();
+      const value = { behind: j.ahead_by || 0, changes: (j.commits || []).slice(-8).reverse().map(c => ({ sha: c.sha.slice(0, 7), title: String(c.commit?.message || '').split('\n')[0].slice(0, 140), date: c.commit?.author?.date || null })) };
+      ghCache = { at: Date.now(), key, value, error: null };
+      return value;
+    } catch (e) { ghCache = { at: Date.now(), key, value: null, error: e.message }; return null; }
+  }
+  async function updateView(fresh) {
+    const d = updDir(), v = readJsonFile(path.join(d, 'version.json')), st = readJsonFile(path.join(d, 'status.json'));
+    if (fresh) ghCache.at = 0;
+    let log = ''; try { log = fs.readFileSync(path.join(d, 'last.log'), 'utf8').slice(-4000); } catch {}
+    return {
+      helper: !!v?.helper, version: VERSION, started: STARTED,
+      running: v ? { commit: String(v.commit || '').slice(0, 7), date: v.date || null, title: v.title || '', branch: v.branch || '' } : null,
+      status: st, pending: fs.existsSync(path.join(d, 'request')), log,
+      newer: v?.helper ? await newerOnGitHub(v) : null, checkError: v?.helper ? ghCache.error : null,
+    };
+  }
+
 
   /* ---------- server settings (Stripe, email, backups) ---------- */
   const fileEnv = config.fileEnv || process.env;
@@ -241,6 +273,15 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         sizeCache.at = 0;
         audit(op, `removed workspace ${w.slug} (${w.name}) for good`);
         return { ok: true, message: `${w.name} (${w.slug}) is removed. Its address is free again.` };
+      }
+      case 'update-now': {
+        const d = updDir();
+        if (!readJsonFile(path.join(d, 'version.json'))?.helper) throw userError('The update button isn’t set up on this server yet. Run sudo cabover update once on the server; after that it works from here.', 409);
+        const st = readJsonFile(path.join(d, 'status.json'));
+        if (fs.existsSync(path.join(d, 'request')) || (st?.state === 'running' && Date.now() / 1000 - st.started < 900)) throw userError('An update is already under way.', 409);
+        fs.writeFileSync(path.join(d, 'request'), JSON.stringify({ at: Date.now(), by: op.username }));
+        audit(op, 'asked the server to update Cabover');
+        return { ok: true, message: 'Update started. Cabover restarts in a minute or so; this page reconnects by itself.' };
       }
       case 'costs-save': {
         const list = validateCosts(b.items);
@@ -416,6 +457,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
 
     if (!op) return send(res, 401, { error: 'Please sign in.' });
     if (method === 'GET' && route === '/api/overview') return send(res, 200, await overview());
+    if (method === 'GET' && route === '/api/update') return send(res, 200, await updateView(url.searchParams.get('fresh') === '1'));
     if (method === 'GET' && route === '/api/money') return send(res, 200, await money(url.searchParams.get('tz'), url.searchParams.get('fresh') === '1'));
     if (method === 'POST' && route === '/api/action') return send(res, 200, await action(op, await readJSON(req)));
     // A backup kept on this server, as one .tar file (still encrypted; restore it with backup-restore --from).
