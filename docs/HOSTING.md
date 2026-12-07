@@ -181,6 +181,21 @@ Owners see a **Your data** card in Settings, which keeps working while their wor
   (default `DATA_DIR/desktop`); everything in that folder is shipped, with the customer's data in a `data` folder
   beside it. A system with no build isn't offered.
 
+  **Getting the builds:** the *Desktop app* workflow (`.github/workflows/desktop.yml`) builds Windows, macOS
+  (Apple silicon) and Linux versions as single-file programs and checks each one starts. It runs on version tags
+  (`git tag v0.5.0 && git push --tags`), when the app changes, or from the Actions tab. Download the three
+  artifacts from the run and copy each file to the server:
+
+  ```
+  DESKTOP_DIR/windows/Cabover.exe
+  DESKTOP_DIR/mac/Cabover
+  DESKTOP_DIR/linux/Cabover
+  ```
+
+  They aren't signed with a paid certificate, so Windows shows "Windows protected your PC" (More info → Run
+  anyway) and macOS asks for right-click → Open the first time; the instructions in each download say so. An Apple
+  Developer ID ($99/year) and a Windows code-signing certificate remove those warnings.
+
 Each download is noted in the dashboard's events.
 
 ## 6c. The free self-host download

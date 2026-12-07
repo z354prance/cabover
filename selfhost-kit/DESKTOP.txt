@@ -2,8 +2,17 @@ Cabover for {{BUSINESS}}: desktop app
 Made {{DATE}}, with all of your records, receipts, logins and branding.
 
 1. Unzip this folder somewhere it can stay (for example Documents). Keep the app and the "data" folder together.
-2. Open Cabover. It starts in your browser; sign in with the same username and password you use now.
-3. Closing Cabover stops it. Your phone can use it on the same Wi-Fi while it's open (the app shows the address).
+2. Open Cabover (double-click it). A small window opens and your browser shows Cabover. Sign in with the same
+   username and password you use now.
+3. Leave the small window open while you use Cabover; closing it stops Cabover. Your phone can use it on the same
+   Wi-Fi at the address the window shows.
+
+The first time you open it:
+- Windows may say "Windows protected your PC". Click "More info", then "Run anyway".
+- On a Mac, if it says Apple can't check it: right-click Cabover, choose Open, then Open again. (Or System
+  Settings, Privacy & Security, "Open Anyway".)
+- Windows or Mac may ask whether Cabover can accept network connections. Allow it on private networks if you want
+  to use it from your phone at home.
 
 Keep data/master.key safe: it unlocks everything in the data folder. Put a copy in your password manager.
 The data folder is your data. Back it up, or use Settings, Download a backup, for a readable copy.

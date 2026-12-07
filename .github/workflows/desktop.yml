@@ -1,0 +1,58 @@
+# Builds the double-click desktop app for Windows, macOS (Apple silicon) and Linux as Node single-file
+# executables, checks each one starts and serves the app, and uploads them as artifacts. Put each in
+# DESKTOP_DIR/<windows|mac|linux>/ on the server (see docs/HOSTING.md). Runs on version tags, when the
+# desktop files change, or by hand from the Actions tab.
+name: Desktop app
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['desktop/**', 'src/**', 'public/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux, bin: Cabover }
+          - { os: windows-latest, name: windows, bin: Cabover.exe }
+          - { os: macos-latest, name: mac, bin: Cabover }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node desktop/build.js
+      - run: node --experimental-sea-config dist/desktop/sea-config.json
+      - name: Copy the Node runtime
+        shell: bash
+        run: |
+          node -e "require('fs').copyFileSync(process.execPath, 'dist/desktop/${{ matrix.bin }}')"
+          chmod u+w dist/desktop/${{ matrix.bin }}
+      - if: runner.os == 'macOS'
+        run: codesign --remove-signature dist/desktop/Cabover
+      - name: Put the app inside it
+        shell: bash
+        run: |
+          EXTRA=""; if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="--macho-segment-name NODE_SEA"; fi
+          npx -y postject@1.0.0-alpha.6 dist/desktop/${{ matrix.bin }} NODE_SEA_BLOB dist/desktop/sea-prep.blob \
+            --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2 $EXTRA
+      - if: runner.os == 'macOS'
+        run: codesign --sign - dist/desktop/Cabover
+      - name: Check it starts and serves the app
+        shell: bash
+        run: |
+          mkdir smoke && cp dist/desktop/${{ matrix.bin }} smoke/ && cd smoke
+          CABOVER_NO_BROWSER=1 PORT=8140 ./${{ matrix.bin }} > log.txt 2>&1 &
+          for i in $(seq 1 60); do sleep 1; if curl -sf http://localhost:8140/api/health; then break; fi; done
+          cat log.txt
+          curl -sf http://localhost:8140/api/health
+          curl -sf -o /dev/null http://localhost:8140/
+          curl -sf -o /dev/null http://localhost:8140/vendor/pdfjs/pdf.min.mjs
+          test -f data/master.key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cabover-desktop-${{ matrix.name }}
+          path: dist/desktop/${{ matrix.bin }}
+          retention-days: 30

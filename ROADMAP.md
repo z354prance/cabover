@@ -36,7 +36,7 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 
 ## 4. Moving between hosted and self-hosted
 - [x] Export package: start scripts and instructions (a passphrase-locked option is still open)
-- [ ] Desktop executables (Windows, macOS, Linux) built per release
+- [x] Desktop app: single-file programs for Windows, macOS and Linux, built and checked by a workflow (unsigned for now)
 - [x] Compose file and Unraid steps (Compose Manager) in the package
 - [x] Moving to hosted: back up your copy, start a trial, restore
 - [x] Update check (once a day, version only, can be turned off)
