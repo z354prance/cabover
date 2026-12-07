@@ -93,7 +93,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const workspaces = list.map(w => {
       const b = control.billing(w.id);
       let users = null;
-      try { users = accountsFor(pool.get(w)).count(); } catch {}
+      try { users = pool.peek(w, ws => ws.db.prepare('SELECT COUNT(*) AS n FROM users').get().n); } catch {}
       return {
         slug: w.slug, name: w.name, status: w.status, created: w.created, users,
         size: sizeCache.sizes[w.id] || 0, lastChange: lastChange(control.workspaceDir(w.id)),

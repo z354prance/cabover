@@ -14,7 +14,9 @@ function boot(env = process.env, log = console.log) {
   const config = loadConfig(env);
   if (config.quiet) log = () => {};
   const control = new Control(config.dataDir, loadMasterKey(config, log));
-  const pool = new WorkspacePool(control);
+  const idleMin = Number(env.WORKSPACE_IDLE_MINUTES || 15);
+  const pool = new WorkspacePool(control, { idleMs: (idleMin > 0 ? idleMin : 15) * 60e3 });
+  const stopSweeping = env.CABOVER_NO_SCHEDULE === '1' ? () => {} : pool.startSweeping();
   const setupCodes = {};
 
   if (config.mode === 'selfhost') {
@@ -40,7 +42,7 @@ function boot(env = process.env, log = console.log) {
   const server = http.createServer(handler);
   server.headersTimeout = 30e3;
   server.requestTimeout = 120e3;
-  const close = () => new Promise(r => { stopBackups(); handler.close(); server.closeAllConnections?.(); server.close(() => { pool.closeAll(); control.close(); r(); }); });
+  const close = () => new Promise(r => { stopBackups(); stopSweeping(); handler.close(); server.closeAllConnections?.(); server.close(() => { pool.closeAll(); control.close(); r(); }); });
   return { config, control, pool, server, setupCodes, close, backups };
 }
 

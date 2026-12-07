@@ -89,3 +89,23 @@ test('records are encrypted on disk and stay in their own workspace', () => {
     pool.closeAll(); control.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('idle workspaces are closed and reopen on the next visit; live ones stay open', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { Control } = require('../src/control');
+  const { WorkspacePool } = require('../src/workspace');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-pool-'));
+  const c = new Control(dir, require('node:crypto').randomBytes(32));
+  const pool = new WorkspacePool(c, { idleMs: 1000 });
+  const a = c.create({ slug: 'alpha', name: 'A' }), b = c.create({ slug: 'bravo', name: 'B' });
+  pool.get(a).putDoc('trips/t1', { miles: 5 });
+  const wb = pool.get(b); const off = wb.onChange(() => {});
+  assert.equal(pool.sweep(Date.now() + 500), 0, 'not idle yet');
+  assert.equal(pool.sweep(Date.now() + 5000), 1, 'alpha closed; bravo has someone watching');
+  assert.ok(!pool.open.has(a.id) && pool.open.has(b.id));
+  assert.equal(pool.get(a).getDoc('trips/t1').miles, 5, 'reopens with its data');
+  off(); assert.equal(pool.sweep(Date.now() + 5000), 2);
+  assert.equal(pool.peek(a, ws => ws.getDoc('trips/t1').miles), 5);
+  assert.equal(pool.open.size, 0, 'peek leaves it closed');
+  pool.closeAll(); c.close(); fs.rmSync(dir, { recursive: true, force: true });
+});

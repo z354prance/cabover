@@ -64,7 +64,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       if (!control.markClaimed(su.id, record.id, record.slug)) throw userError('This sign-up was just finished somewhere else. Sign in at your workspace instead.', 409);
     } catch (e) {
       // Undo the half-made workspace so the address is free again.
-      pool.open.get(record.id)?.close(); pool.open.delete(record.id);
+      pool.close(record.id);
       control.deleteWorkspaceRecord(record.id);
       fs.rmSync(control.workspaceDir(record.id), { recursive: true, force: true });
       throw e;

@@ -109,9 +109,12 @@ INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
   close() { this.db.close(); }
 }
 
-/** Opens each workspace once and keeps it open. */
+/**
+ * Opens workspaces as they're used, and closes ones nobody has touched for a while (idleMs, default 15 minutes),
+ * so memory stays flat with hundreds of customers. A workspace with someone watching live (an open app) stays open.
+ */
 class WorkspacePool {
-  constructor(control) { this.control = control; this.open = new Map(); }
+  constructor(control, { idleMs = 15 * 60e3 } = {}) { this.control = control; this.open = new Map(); this.idleMs = idleMs; }
   get(record) {
     let ws = this.open.get(record.id);
     if (!ws) {
@@ -119,8 +122,24 @@ class WorkspacePool {
       this.open.set(record.id, ws);
     }
     ws.record = record; // status and name can change
+    ws.lastUsed = Date.now();
     return ws;
   }
+  /** Runs fn with a workspace without keeping it open afterwards if it wasn't already (dashboards, counts). */
+  peek(record, fn) {
+    const was = this.open.has(record.id);
+    const ws = this.get(record);
+    try { return fn(ws); } finally { if (!was) this.close(record.id); }
+  }
+  close(id) { const ws = this.open.get(id); if (ws) { this.open.delete(id); try { ws.close(); } catch {} } }
+  /** Closes workspaces idle longer than idleMs with nobody connected. Returns how many it closed. */
+  sweep(now = Date.now()) {
+    let n = 0;
+    for (const [id, ws] of this.open) if (!ws.listeners.size && now - (ws.lastUsed || 0) > this.idleMs) { this.close(id); n++; }
+    return n;
+  }
+  /** Sweeps every minute until the returned function is called. */
+  startSweeping() { const t = setInterval(() => this.sweep(), 60e3); t.unref(); return () => clearInterval(t); }
   closeAll() { for (const ws of this.open.values()) ws.close(); this.open.clear(); }
 }
 
