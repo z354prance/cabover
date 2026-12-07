@@ -1,6 +1,6 @@
 'use strict';
-// Cabover's first screens: first-time setup, sign-in, and the workspace home with branding.
-// The ledger itself moves in next (see ROADMAP.md). Built with DOM calls only: no innerHTML.
+// Cabover's sign-in screens (first-time setup, sign-in, password reset) and the account cards used in Settings.
+// Once signed in, the ledger app in /js/main.mjs takes over. Built with DOM calls only: no innerHTML.
 
 const $main = document.getElementById('main');
 const $who = document.getElementById('who');
@@ -112,26 +112,23 @@ function showReset(s) {
 }
 
 async function showHome(s) {
-  $who.hidden = false;
-  $who.replaceChildren(h('span', {}, `${s.user.displayName} · ${s.user.role}`),
-    h('button', { class: 'quiet', type: 'button', onclick: async () => { await post('/api/logout', {}); start(); } }, 'Sign out'));
-  const cards = [h('section', { class: 'card' },
-    h('h1', {}, s.workspace.name),
-    s.workspace.status !== 'active' ? h('p', { class: 'error' }, 'This workspace is read-only right now. You can still view and export everything.') : null,
-    h('p', { class: 'muted' }, 'Your workspace is set up. Fuel, trips, expenses, receipts and reports move in next.'),
-    h('div', { class: 'stripes', 'aria-hidden': 'true' }))];
-  if (s.billing && s.user.role === 'owner') {
-    const err = h('p', { class: 'error', role: 'alert' });
-    cards.push(h('section', { class: 'card' }, h('h2', {}, 'Billing'),
-      h('p', { class: 'muted' }, 'Change your card, see invoices or cancel on Stripe’s secure page.'),
-      h('button', { type: 'button', onclick: async e => {
-        e.target.disabled = true;
-        try { location.href = (await post('/api/billing/portal', {})).url; } catch (x) { err.textContent = x.message; e.target.disabled = false; }
-      } }, 'Manage billing'), err));
-  }
-  if (['admin', 'owner'].includes(s.user.role)) cards.push(await brandingCard());
-  cards.push(emailCard(s.user), passwordCard());
-  $main.replaceChildren(...cards);
+  $who.hidden = true;
+  const ledger = await import('/js/main.mjs');
+  ledger.mount(s, {
+    brandingCard, emailCard: () => emailCard(s.user), passwordCard, billingCard: () => billingCard(s),
+    signOut: async () => { await post('/api/logout', {}); location.href = '/'; },
+  });
+}
+
+function billingCard(s) {
+  if (!s.billing || s.user.role !== 'owner') return null;
+  const err = h('p', { class: 'error', role: 'alert' });
+  return h('section', { class: 'card' }, h('h2', {}, 'Billing'),
+    h('p', { class: 'muted' }, 'Change your card, see invoices or cancel on Stripe’s secure page.'),
+    h('button', { type: 'button', onclick: async e => {
+      e.target.disabled = true;
+      try { location.href = (await post('/api/billing/portal', {})).url; } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+    } }, 'Manage billing'), err);
 }
 
 async function brandingCard() {

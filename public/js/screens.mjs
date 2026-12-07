@@ -1,0 +1,276 @@
+// The app's screens. Each takes the app context and returns an element.
+import { h, icon, money, moneyK, signed, num, fmtDate, fmtLong, today, daysUntil, MONTHS, toast, field } from './ui.mjs';
+import { store, load, saveMeta } from './store.mjs';
+import { post } from './api.mjs';
+import * as C from './calc.mjs';
+
+const D = () => store.data;
+
+function head(title, sub, ...right) {
+  return h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null), h('div', { class: 'row', style: 'gap:8px' }, right));
+}
+function yearPicker() {
+  return h('select', { class: 'pill', 'aria-label': 'Year', onchange: e => load(e.target.value).catch(x => toast(x.message)) },
+    store.years.map(y => h('option', { value: y, selected: y === store.year }, y)));
+}
+const addBtn = (ctx, kind, label) => (ctx.canWrite ? h('button', { type: 'button', onclick: () => ctx.go('new/' + kind) }, '+ ' + label) : null);
+const empty = msg => h('div', { class: 'empty' }, msg);
+
+function entryRow(ctx, kind, r) {
+  const T = {
+    fuel: () => ({ ic: 'fuel', tone: '', title: `${C.FUEL_TYPES[r.type] || 'Fuel'}${r.loc ? ' · ' + r.loc : ''}`, sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
+    trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
+    expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${r.cat || 'Expense'} · ${r.desc}` : r.cat || 'Expense', sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
+    fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
+  }[kind]();
+  return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
+    h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
+    h('span', { class: 't' }, h('b', {}, T.title), h('small', {}, T.sub.filter(Boolean).join(' · '))),
+    h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)));
+}
+const hasReceipt = id => D().receipts.some(r => r.expense === id);
+
+/* ---------------- Home ---------------- */
+export function home(ctx) {
+  const d = D(), T = C.totals(d), tax = C.taxes(d, store.year, store.settings);
+  const isThisYear = store.year === today().slice(0, 4);
+  const next = isThisYear ? C.nextPayment(tax, today()) : null;
+  const idx = C.byTrip(d);
+  const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return T.breakEven && c.rpm != null && c.rpm < T.breakEven; });
+  const loose = d.receipts.filter(r => !r.expense);
+  const recent = [...d.fuel.map(r => ['fuel', r]), ...d.trips.map(r => ['trips', r]), ...d.expenses.map(r => ['expenses', r]), ...d.fixed.map(r => ['fixed', r])]
+    .sort((a, b) => String(b[1].date || '').localeCompare(String(a[1].date || ''))).slice(0, 8);
+  const m = C.monthly(d), max = Math.max(1, ...m.map(x => Math.abs(x.net)));
+  const lastMonth = isThisYear ? +today().slice(5, 7) - 1 : 11;
+  const nothing = !d.trips.length && !d.fuel.length && !d.expenses.length && !d.fixed.length;
+
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head(isThisYear ? 'This year so far' : `${store.year} at a glance`, ctx.session.workspace.name, yearPicker()),
+    nothing ? h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
+      h('p', { style: 'margin:0' }, ctx.canWrite ? 'Tap + to log your first fuel stop, trip or expense. Coming from the previous app? Import your backup in Settings.' : 'Nothing has been logged for this year yet.')) : null,
+    h('section', { class: 'hero' },
+      h('span', { class: 'k' }, 'You keep, after every cost'),
+      h('span', { class: 'big' }, money(T.net)),
+      h('span', { class: 'meta' },
+        T.keptPerMile != null ? h('span', {}, h('b', {}, money(T.keptPerMile, true)), ' kept per mile') : null,
+        T.miles ? h('span', {}, h('b', {}, num(T.miles)), ' miles') : null,
+        T.mpg ? h('span', {}, h('b', {}, num(T.mpg, 1)), ' mpg') : null),
+      h('span', { class: 'bar', 'aria-hidden': 'true' })),
+    h('section', { class: 'kpis' },
+      kpi('Revenue', moneyK(T.rev), T.revPerMile ? money(T.revPerMile, true) + '/mi' : ''),
+      kpi('Fuel', moneyK(T.fuel), T.ppg ? money(T.ppg, true) + '/gal' : ''),
+      kpi('Costs', moneyK(T.exp + T.fixed + T.stud), T.breakEven ? 'break-even ' + money(T.breakEven, true) + '/mi' : '')),
+    h('div', { class: 'cols' },
+      h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
+        h('section', { class: 'panel' },
+          h('h2', {}, 'What you kept, by month'),
+          h('div', { class: 'chart', role: 'img', 'aria-label': 'Amount kept each month' }, m.map((x, i) => {
+            const hgt = Math.round(Math.abs(x.net) / max * 120);
+            return h('button', { type: 'button', title: `${MONTHS[i]}: ${money(x.net)}`, 'aria-label': `${MONTHS[i]}: ${money(x.net)}`, onclick: () => ctx.go(`money?m=${i}`), disabled: i > lastMonth },
+              h('em', {}, x.net ? moneyK(x.net).replace('.0k', 'k') : ''),
+              h('i', { class: x.net < 0 ? 'neg' : '', style: `height:${hgt}px;opacity:${i > lastMonth ? .3 : 1}` }),
+              h('small', {}, MONTHS[i]));
+          }))),
+        h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
+          h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
+          h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
+      h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
+        next ? h('section', { class: 'panel note' },
+          h('span', { class: 'kicker' }, `Q${next.q} estimated tax`),
+          h('b', { style: 'font-size:24px' }, next.aside > 0 ? money(next.aside) : 'Nothing to set aside'),
+          h('span', { class: 'muted', style: 'font-size:14px' }, next.aside > 0 ? `Set aside by ${fmtLong(next.due)} · ${daysUntil(next.due)} days` : `No profit this quarter so far. Due date: ${fmtLong(next.due)}.`),
+          h('a', { href: '#/money' }, 'See how it’s worked out')) : null,
+        (losing.length || loose.length) ? h('section', { class: 'panel' }, h('h2', {}, 'Needs a look'),
+          loose.length ? h('a', { href: '#/receipts' }, `${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`) : null,
+          losing.length ? h('a', { href: '#/trips?sort=worst' }, `${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`) : null) : null)));
+}
+const kpi = (k, v, s) => h('div', { class: 'kpi' }, h('span', {}, k), h('b', {}, v), s ? h('small', {}, s) : null);
+
+/* ---------------- Trips ---------------- */
+export function trips(ctx, q) {
+  const d = D(), idx = C.byTrip(d), T = C.totals(d);
+  const sort = q.sort || 'new';
+  let list = d.trips.map(t => ({ t, c: C.tripCalc(t, idx) }));
+  if (sort === 'best') list.sort((a, b) => (b.c.rpm ?? -1) - (a.c.rpm ?? -1));
+  else if (sort === 'worst') list.sort((a, b) => (a.c.kept) - (b.c.kept));
+  const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(sort === k), onclick: () => ctx.go(`trips?sort=${k}`, { replace: true }) }, label);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Trips', `${d.trips.length} in ${store.year}${T.breakEven ? ` · break-even ${money(T.breakEven, true)}/mi` : ''}`, yearPicker(), addBtn(ctx, 'trips', 'Trip')),
+    h('div', { class: 'pills' }, pill('new', 'Newest'), pill('best', 'Best rate'), pill('worst', 'Least kept')),
+    list.length ? h('div', { class: 'trips' }, list.map(({ t, c }) => tripCard(ctx, t, c, T.breakEven))) : empty('No trips yet.'),
+    h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, 'Kept is the trip’s pay minus its own fuel and expenses. Fixed costs are counted for the year, in the break-even rate.'));
+}
+function tripCard(ctx, t, c, be) {
+  const bad = c.kept < 0 || (be && c.rpm != null && c.rpm < be);
+  const pay = Math.max(c.pay, c.fuel + c.exp, 1);
+  const pct = v => `${Math.max(0, v / pay * 100).toFixed(1)}%`;
+  return h('button', { type: 'button', class: 'trip' + (bad ? ' bad' : ''), onclick: () => ctx.go(`edit/trips/${t.id}`) },
+    h('span', { class: 'hd' },
+      h('span', {}, h('b', {}, [t.pickup, t.delivery].filter(Boolean).join(' → ') || `Trip ${t.trip || ''}`),
+        h('small', {}, [fmtDate(t.date), t.customer, t.trip ? '#' + t.trip : ''].filter(Boolean).join(' · '))),
+      h('span', { class: 'r' }, h('b', { style: `color:var(--c-${c.kept < 0 ? 'negative' : 'positive'})` }, money(c.kept)), h('small', {}, c.kept < 0 ? 'lost' : 'kept'))),
+    h('span', { class: 'split', 'aria-hidden': 'true' },
+      c.kept > 0 ? h('i', { style: `width:${pct(c.kept)};background:var(--c-positive)` }) : null,
+      h('i', { style: `width:${pct(c.fuel)};background:var(--c-chart1)` }),
+      h('i', { style: `width:${pct(c.exp)};background:var(--c-chart3)` })),
+    h('span', { class: 'nums' }, h('span', {}, 'Pay ' + money(c.pay)), h('span', {}, 'Fuel ' + money(c.fuel)), h('span', {}, 'Other ' + money(c.exp)),
+      c.rpm != null ? h('b', { style: `color:var(--c-${bad ? 'negative' : 'ink'})` }, money(c.rpm, true) + '/mi') : h('span', {}, 'no miles')),
+    bad && be && c.rpm != null && c.rpm < be ? h('span', { style: 'font-size:13px;color:var(--c-negative);font-weight:600' }, `Rate below your break-even of ${money(be, true)} per mile.`) : null);
+}
+
+/* ---------------- Fuel ---------------- */
+export function fuel(ctx, q) {
+  const d = D(), T = C.totals(d), type = q.type || 'all';
+  const list = d.fuel.filter(f => type === 'all' || f.type === type);
+  const gal = list.reduce((a, f) => a + C.n(f.gal), 0), cost = list.reduce((a, f) => a + C.n(f.cost), 0);
+  const byState = {};
+  for (const f of d.fuel.filter(x => x.type === 'diesel')) { const st = (String(f.loc || '').match(/\b([A-Z]{2})\b\s*$/) || [])[1] || '—'; byState[st] = (byState[st] || 0) + C.n(f.gal); }
+  const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(type === k), onclick: () => ctx.go(`fuel?type=${k}`, { replace: true }) }, label);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Fuel', store.year, yearPicker(), addBtn(ctx, 'fuel', 'Fuel')),
+    h('section', { class: 'kpis' }, kpi('Spent', money(cost), `${num(gal)} gal`), kpi('Diesel price', T.ppg ? money(T.ppg, true) : '—', 'per gallon'), kpi('Mileage', T.mpg ? num(T.mpg, 2) + ' mpg' : '—', 'full fills'),
+      T.disc ? kpi('Prime discounts', money(T.disc), 'from settlements') : null),
+    h('div', { class: 'pills' }, pill('all', 'All'), pill('diesel', 'Diesel'), pill('reefer', 'Reefer'), pill('def', 'DEF')),
+    h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'fuel', r)) : empty('No fuel logged.')),
+    Object.keys(byState).length > 1 ? h('section', { class: 'panel' }, h('h2', {}, 'Diesel gallons by state'),
+      h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, Object.entries(byState).sort((a, b) => b[1] - a[1]).map(([s, g]) => h('tr', {}, h('td', {}, s), h('td', {}, num(g, 1)))))))) : null);
+}
+
+/* ---------------- Expenses ---------------- */
+export function expenses(ctx, q) {
+  const d = D(), cat = q.cat || '';
+  const list = d.expenses.filter(e => !cat || e.cat === cat);
+  const by = {};
+  for (const e of d.expenses) by[e.cat || 'Other'] = (by[e.cat || 'Other'] || 0) + C.n(e.cost);
+  const total = d.expenses.reduce((a, e) => a + C.n(e.cost), 0);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Expenses', `${money(total)} in ${store.year}`, yearPicker(), addBtn(ctx, 'expenses', 'Expense')),
+    h('select', { class: 'pill', 'aria-label': 'Category', style: 'align-self:flex-start', onchange: e => ctx.go(`expenses?cat=${encodeURIComponent(e.target.value)}`, { replace: true }) },
+      h('option', { value: '' }, 'All categories'), C.CATS.map(c => h('option', { value: c, selected: c === cat }, `${c}${by[c] ? ' · ' + money(by[c]) : ''}`))),
+    h('div', { class: 'list' }, list.length ? list.map(r => entryRow(ctx, 'expenses', r)) : empty('No expenses here.')));
+}
+
+/* ---------------- Truck & fixed costs ---------------- */
+export function fixed(ctx) {
+  const d = D(), T = C.totals(d), tpl = store.template.items || [];
+  const weekly = tpl.reduce((a, i) => a + C.n(i.amt), 0);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Truck & fixed costs', store.year, yearPicker(), addBtn(ctx, 'fixed', 'Week')),
+    h('section', { class: 'kpis' }, kpi('This year', money(T.fixed), `${T.weeks} weeks`), kpi('Average week', T.weeks ? money(T.fixed / T.weeks) : '—', ''), kpi('Your usual week', money(weekly), `${tpl.length} items`)),
+    h('section', { class: 'panel' },
+      h('div', { class: 'pagehead' }, h('h2', {}, 'Your usual week'), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('edit/template/usual') }, 'Edit') : null),
+      tpl.length ? h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, tpl.map(i => h('tr', {}, h('td', {}, i.name, h('br'), h('small', { class: 'muted' }, i.group || '')), h('td', {}, money(i.amt, true)))))))
+        : h('p', { class: 'muted', style: 'margin:0' }, 'List the deductions you pay every week (truck payment, insurance, permits…). New settlement weeks start from this list.')),
+    h('div', { class: 'list' }, d.fixed.length ? d.fixed.map(r => entryRow(ctx, 'fixed', r)) : empty('No settlement weeks yet.')));
+}
+
+/* ---------------- Receipts ---------------- */
+export function receipts(ctx, q) {
+  const d = D(), show = q.show || 'all';
+  const list = d.receipts.filter(r => show === 'all' || (show === 'loose' ? !r.expense : !!r.expense));
+  const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(show === k), onclick: () => ctx.go(`receipts?show=${k}`, { replace: true }) }, label);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Receipts', `${d.receipts.length} in ${store.year}`, yearPicker(), ctx.canWrite ? h('button', { type: 'button', onclick: () => ctx.snapReceipt() }, '+ Receipt') : null),
+    h('div', { class: 'pills' }, pill('all', 'All'), pill('loose', 'Not attached'), pill('linked', 'Attached')),
+    list.length ? h('div', { class: 'thumbs' }, list.map(r => h('button', { type: 'button', class: 'thumb', onclick: () => ctx.go(`edit/receipts/${r.id}`) },
+      h('span', { class: 'img' }, String(r.type).startsWith('image/') ? h('img', { src: `/api/files/${r.asset}`, alt: '', loading: 'lazy', onerror: e => e.target.replaceWith(icon('doc', 32)) }) : icon('doc', 32)),
+      h('b', { style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, r.name || 'Receipt'),
+      h('small', {}, fmtDate(r.date), ' · ', r.expense ? 'attached' : h('span', { class: 'badge' }, 'not attached')))))
+      : empty('No receipts yet. Use + to snap one.'));
+}
+
+/* ---------------- Money & taxes ---------------- */
+export { moneyScreen as money };
+function moneyScreen(ctx) {
+  const d = D(), tx = C.taxes(d, store.year, store.settings), T = tx.T, s = tx.settings;
+  const parts = [['Fuel', T.fuel, 'var(--c-chart1)'], ['Truck & fixed', T.fixed, 'var(--c-chart3)'], ['Expenses', T.exp, 'var(--c-chart4)'], ['Students', T.stud, 'var(--c-chart2)'], ['You keep', Math.max(0, T.net), 'var(--c-positive)']].filter(p => p[1] > 0);
+  const rev = Math.max(T.rev, 1);
+  const set = async (k, v) => {
+    if (!ctx.canWrite) return;
+    await saveMeta(`years/${store.year}/meta/settings`, { ...store.settings, [k]: v === '' ? null : +v }).catch(e => toast(e.message));
+  };
+  const num_ = (label, k, attrs, hint) => field(label, h('input', { type: 'number', inputmode: 'decimal', value: store.settings[k] ?? '', placeholder: String(k === 'days' ? tx.est : s[k]), disabled: !ctx.canWrite, onchange: e => set(k, e.target.value), ...attrs }), hint);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Money & taxes', 'Planning numbers, not tax advice. Check them with your tax preparer.', yearPicker()),
+    h('section', { class: 'panel' }, h('h2', {}, 'Where each dollar went'),
+      h('div', { class: 'split', style: 'height:22px;border-radius:8px', role: 'img', 'aria-label': parts.map(p => `${p[0]} ${Math.round(p[1] / rev * 100)}%`).join(', ') },
+        parts.map(p => h('i', { style: `width:${(p[1] / rev * 100).toFixed(1)}%;background:${p[2]}` }))),
+      h('div', { class: 'pills', style: 'gap:6px 16px;font-size:13px' }, parts.map(p => h('span', {}, h('i', { style: `display:inline-block;width:10px;height:10px;border-radius:3px;background:${p[2]};margin-right:6px` }), `${p[0]} ${Math.round(p[1] / rev * 100)}¢`)))),
+    h('div', { class: 'cols' },
+      h('section', { class: 'panel' }, h('h2', {}, 'Estimated profit'),
+        h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {},
+          [['Freight revenue', T.freight], T.train ? ['+ Training pay', T.train] : null, T.cred ? ['+ Other Prime pay', T.cred] : null,
+            ['− Fuel' + (T.disc ? ', after discounts' : ''), -T.fuel], ['− Expenses', -T.exp], ['− Truck & fixed costs', -T.fixed], T.stud ? ['− Student wages & taxes', -T.stud] : null,
+            [`− Per diem (${num(tx.days)} days × $${s.rate} × ${s.pct}%)`, -tx.perDiem], ['Estimated profit', tx.profit, 'tot'],
+            ['Self-employment tax (est.)', tx.se], [`Set aside at ${s.set}%`, tx.aside, 'tot']].filter(Boolean)
+            .map(([l, v, c]) => h('tr', { class: c || '' }, h('td', {}, l), h('td', {}, money(v))))))),
+        h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, 'Self-employment tax is 15.3% of 92.35% of profit. The set-aside covers that plus income tax at the rate you choose.')),
+      h('section', { class: 'panel' }, h('h2', {}, 'Settings for ' + store.year),
+        h('div', { class: 'form', style: 'gap:10px' },
+          num_('Days away from home', 'days', { min: 0, step: 1 }, `Estimated from your log: ${tx.est}. Use your logbook count if you have it.`),
+          num_('Per diem rate per day ($)', 'rate', { step: 1 }, 'IRS transportation-industry meal rate; check the current year’s figure.'),
+          num_('Per diem deductible share (%)', 'pct', { step: 1 }, '80% for drivers under DOT hours-of-service rules.'),
+          num_('Set aside for all taxes (% of profit)', 'set', { step: 1 })))),
+    h('section', { class: 'panel' }, h('h2', {}, 'Quarterly estimated payments'),
+      h('div', { class: 'scroll' }, h('table', { class: 'ledger' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Quarter'), h('th', {}, 'Months'), h('th', {}, 'Due'), h('th', {}, 'Profit after per diem'), h('th', {}, 'Set aside'))),
+        h('tbody', {}, tx.quarters.map(x => h('tr', {}, h('td', {}, 'Q' + x.q), h('td', {}, x.period), h('td', {}, fmtLong(x.due)), h('td', {}, money(x.profit)), h('td', {}, h('b', {}, money(x.aside))))))))));
+}
+
+/* ---------------- More (phone) ---------------- */
+export function more(ctx) {
+  const link = (r, ic, label) => h('a', { href: '#/' + r }, icon(ic, 20), label);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('More', ctx.session.workspace.name),
+    h('nav', { class: 'list morelist', 'aria-label': 'More' },
+      link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'),
+      link('receipts', 'camera', 'Receipts'), link('settings', 'gear', 'Settings')));
+}
+
+/* ---------------- Settings ---------------- */
+export function settings(ctx) {
+  const c = store.company || {};
+  const co = h('form', { class: 'form', style: 'max-width:none' },
+    h('div', { class: 'two' },
+      field('Business name', h('input', { name: 'name', value: c.name || ctx.session.workspace.name, maxlength: 80 })),
+      field('Phone', h('input', { name: 'phone', value: c.phone || '', autocomplete: 'tel' }))),
+    h('div', { class: 'two' }, field('USDOT number', h('input', { name: 'usdot', value: c.usdot || '', inputmode: 'numeric' })), field('MC number', h('input', { name: 'mc', value: c.mc || '' }))),
+    field('Address', h('input', { name: 'address', value: c.address || '', autocomplete: 'street-address' })),
+    field('Email on reports', h('input', { name: 'email', value: c.email || '', type: 'email' })),
+    ctx.canWrite ? h('div', { class: 'actions' }, h('button', { type: 'submit' }, 'Save business details')) : null);
+  co.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await saveMeta('meta/company', Object.fromEntries(new FormData(co))); toast('Saved.'); } catch (x) { toast(x.message); }
+  });
+  const cards = ctx.cards;
+  const sections = [
+    h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of your reports.'), co),
+  ];
+  const bill = cards.billingCard(); if (bill) sections.push(bill);
+  if (ctx.isOwner) sections.push(importCard(ctx));
+  sections.push(cards.emailCard(), cards.passwordCard());
+  sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
+    h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out')));
+  const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
+  if (ctx.isAdmin) cards.brandingCard().then(b => root.insertBefore(b, root.children[2] || null));
+  return root;
+}
+
+function importCard(ctx) {
+  const out = h('p', { 'aria-live': 'polite', style: 'margin:0' });
+  const input = h('input', { type: 'file', accept: 'application/json,.json', style: 'min-height:0;padding:8px' });
+  const btn = h('button', { type: 'button', disabled: !ctx.canWrite, onclick: async () => {
+    const f = input.files[0];
+    if (!f) { out.textContent = 'Choose your the previous app backup file first.'; return; }
+    btn.disabled = true; out.textContent = 'Importing…';
+    try {
+      const r = await post('/api/import/the previous app', JSON.parse(await f.text()));
+      out.textContent = `Imported ${num(r.imported)} records for ${r.years.join(', ')}. Receipt photos aren’t in the previous app backups, so those receipts show as missing files.`;
+      await load(r.years.at(-1) || store.year);
+    } catch (x) { out.textContent = x instanceof SyntaxError ? 'That file isn’t a the previous app backup (it isn’t JSON).' : x.message; }
+    finally { btn.disabled = false; }
+  } }, 'Import');
+  return h('section', { class: 'card' }, h('h2', {}, 'Import from the previous app'),
+    h('p', { class: 'muted' }, 'In the previous app, open Settings → Full backup to download a .json file, then choose it here. Records with the same ID are replaced, so importing twice is safe.'),
+    h('div', { class: 'row' }, input, btn), out);
+}

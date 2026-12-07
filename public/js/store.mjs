@@ -1,0 +1,88 @@
+// One year's records, kept in memory and refreshed live. Paths match the previous app: years/<year>/<kind>/<id>.
+import { api, post } from './api.mjs';
+
+export const KINDS = ['fuel', 'trips', 'expenses', 'fixed', 'receipts', 'students', 'studentpay'];
+const listeners = new Set();
+
+export const store = {
+  year: String(new Date().getFullYear()),
+  data: Object.fromEntries(KINDS.map(k => [k, []])),
+  settings: {}, template: { items: [] }, company: {}, years: [],
+  loaded: false,
+};
+
+export const onChange = fn => { listeners.add(fn); return () => listeners.delete(fn); };
+const notify = () => { for (const fn of listeners) fn(); };
+
+const coll = (y, k) => api(`/api/collection?p=${encodeURIComponent(`years/${y}/${k}`)}`).then(rows => rows.map(r => ({ ...r.data, id: r.id })));
+const doc = p => api(`/api/doc?p=${encodeURIComponent(p)}`).then(r => (r.exists ? r.data : null));
+
+export async function load(year = store.year) {
+  const [lists, settings, template, company, years] = await Promise.all([
+    Promise.all(KINDS.map(k => coll(year, k))),
+    doc(`years/${year}/meta/settings`), doc('meta/fixedTemplate'), doc('meta/company'), doc('meta/years'),
+  ]);
+  store.year = String(year);
+  KINDS.forEach((k, i) => { store.data[k] = lists[i].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); });
+  store.settings = settings || {};
+  store.template = template || { items: [] };
+  store.company = company || {};
+  const now = String(new Date().getFullYear());
+  store.years = [...new Set([...(years?.years || []), now, store.year])].sort().reverse();
+  store.loaded = true;
+  notify();
+}
+
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const yearOf = r => (/^\d{4}-/.test(r.date || '') ? r.date.slice(0, 4) : store.year);
+
+/** Saves a record in the year of its date. Moving a record to another year removes the old copy. */
+export async function save(kind, rec, oldYear) {
+  const id = rec.id || newId();
+  const { id: _drop, ...data } = rec;
+  const y = yearOf(rec);
+  await post(`/api/doc?p=${encodeURIComponent(`years/${y}/${kind}/${id}`)}`, data, 'PUT');
+  if (oldYear && oldYear !== y) await api(`/api/doc?p=${encodeURIComponent(`years/${oldYear}/${kind}/${id}`)}`, { method: 'DELETE' });
+  if (!store.years.includes(y)) {
+    store.years = [...new Set([...store.years, y])].sort().reverse();
+    post('/api/doc?p=meta%2Fyears', { years: [...store.years].sort() }, 'PUT').catch(() => {});
+  }
+  if (y === store.year) {
+    const list = store.data[kind].filter(r => r.id !== id);
+    list.push({ ...data, id });
+    store.data[kind] = list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  } else if (oldYear === store.year) {
+    store.data[kind] = store.data[kind].filter(r => r.id !== id);
+  }
+  notify();
+  return id;
+}
+
+export async function remove(kind, rec) {
+  await api(`/api/doc?p=${encodeURIComponent(`years/${yearOf(rec)}/${kind}/${rec.id}`)}`, { method: 'DELETE' });
+  store.data[kind] = store.data[kind].filter(r => r.id !== rec.id);
+  notify();
+}
+
+export async function saveMeta(path, data) {
+  await post(`/api/doc?p=${encodeURIComponent(path)}`, data, 'PUT');
+  if (path === 'meta/fixedTemplate') store.template = data;
+  else if (path === 'meta/company') store.company = data;
+  else if (path.endsWith('/meta/settings')) store.settings = data;
+  notify();
+}
+
+/** Other devices' changes arrive as events; reload the year shortly after. */
+let es, timer;
+export function live() {
+  es?.close();
+  es = new EventSource('/api/events');
+  es.onmessage = e => {
+    let p = '';
+    try { p = JSON.parse(e.data).path; } catch {}
+    if (p === '*' || p.startsWith(`years/${store.year}/`) || p.startsWith('meta/')) {
+      clearTimeout(timer);
+      timer = setTimeout(() => load().catch(() => {}), 400);
+    }
+  };
+}

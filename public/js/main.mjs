@@ -1,0 +1,136 @@
+// The signed-in app: shell (sidebar on desktop, tab bar on phones), routing and the quick-add sheet.
+import { h, icon, sheet, toast, shrinkImage, today } from './ui.mjs';
+import { store, load, live, onChange, save } from './store.mjs';
+import { uploadFile } from './api.mjs';
+import * as screens from './screens.mjs';
+import * as forms from './forms.mjs';
+
+const NAV = [
+  ['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['fuel', 'Fuel', 'fuel'], ['expenses', 'Expenses', 'receipt'],
+  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'],
+];
+const TABS = [['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['+'], ['money', 'Money', 'money'], ['more', 'More', 'more']];
+
+let ctx, mainEl;
+
+export async function mount(session, cards) {
+  ctx = {
+    session, cards, store,
+    canWrite: ['member', 'admin', 'owner'].includes(session.user.role) && session.workspace.status === 'active',
+    isAdmin: ['admin', 'owner'].includes(session.user.role),
+    isOwner: session.user.role === 'owner',
+    go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
+    openAdd, snapReceipt,
+  };
+  document.body.classList.add('app-on');
+  const shell = h('div', { class: 'app' });
+  mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
+  shell.append(sideNav(), mainEl, tabBar());
+  document.getElementById('main').replaceWith(shell);
+  addEventListener('hashchange', () => render());
+  onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash)) render(); });
+  mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
+  await load();
+  live();
+}
+
+function sideNav() {
+  const nav = h('nav', { class: 'side', 'aria-label': 'Main' },
+    h('div', { class: 'brand' }, h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
+    NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
+    h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
+  return nav;
+}
+
+function tabBar() {
+  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, TABS.map(([r, label, ic]) => r === '+'
+    ? (ctx.canWrite ? h('button', { type: 'button', class: 'fab', 'aria-label': 'Add', onclick: openAdd }, icon('plus', 26)) : h('span'))
+    : h('a', { href: '#/' + r, 'data-route': r }, icon(ic), label)));
+}
+
+function markNav(route) {
+  const top = route.split('/')[0];
+  const moreRoutes = ['fuel', 'expenses', 'fixed', 'receipts', 'settings', 'more'];
+  for (const a of document.querySelectorAll('[data-route]')) {
+    const r = a.dataset.route;
+    const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+}
+
+export function render() {
+  if (!ctx || !store.loaded) return;
+  const route = location.hash.replace(/^#\/?/, '');
+  const [path, query = ''] = route.split('?');
+  const q = Object.fromEntries(new URLSearchParams(query));
+  const parts = path.split('/');
+  markNav(path);
+  let view;
+  try {
+    if (parts[0] === 'new' && ctx.canWrite) view = forms.open(ctx, parts[1], null, q);
+    else if (parts[0] === 'edit') view = forms.open(ctx, parts[1], parts[2], q);
+    else view = (screens[parts[0] || 'home'] || screens.home)(ctx, q);
+  } catch (e) {
+    console.error(e);
+    view = h('section', { class: 'panel' }, h('h1', {}, 'Something went wrong'), h('p', { class: 'error' }, e.message));
+  }
+  const y = scrollY, same = mainEl.dataset.route === path;
+  mainEl.dataset.route = path;
+  mainEl.replaceChildren(view);
+  if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
+  document.title = `${titleOf(parts[0])} · ${ctx.session.workspace.name}`;
+}
+const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit' })[r] || 'Cabover';
+
+/* ---------- quick add ---------- */
+function recentRepeats() {
+  const seen = new Set(), out = [];
+  for (const e of store.data.expenses) {
+    const key = `${e.cat}|${e.cost}`;
+    if (!e.cat || !e.cost || seen.has(key)) continue;
+    seen.add(key); out.push(e);
+    if (out.length === 4) break;
+  }
+  return out;
+}
+
+function openAdd() {
+  if (!ctx.canWrite) return;
+  sheet('Add', close => {
+    const go = r => { close(); ctx.go(r); };
+    const card = (route, ic, tone, title, sub) => h('button', { type: 'button', onclick: () => go(route) },
+      h('span', { class: `ic ${tone}`, style: 'width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c-accent) 14%,var(--c-panel));color:var(--c-accent)' }, icon(ic)),
+      h('b', {}, title), h('small', {}, sub));
+    const repeats = recentRepeats();
+    return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+      h('button', { type: 'button', class: 'addbig', onclick: () => { close(); snapReceipt(); } },
+        h('span', { style: 'width:48px;height:48px;flex:none;border-radius:12px;background:color-mix(in srgb,var(--c-accent-ink) 18%,transparent);display:flex;align-items:center;justify-content:center' }, icon('camera', 26)),
+        h('span', {}, h('b', {}, 'Snap a receipt'), h('span', { style: 'font-size:13px;opacity:.9' }, 'Saved to Receipts; turn it into an entry any time'))),
+      h('div', { class: 'addgrid' },
+        card('new/fuel', 'fuel', '', 'Fuel', 'Diesel, reefer or DEF'),
+        card('new/expenses', 'receipt', '', 'Expense', 'Lumper, tolls, repairs…'),
+        card('new/trips', 'truck', '', 'Trip', 'Load, customer, pay'),
+        card('new/fixed', 'week', '', 'Settlement week', 'Fixed costs from your template')),
+      repeats.length ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+        h('span', { class: 'kicker' }, 'Repeat a recent one'),
+        h('div', { class: 'pills' }, repeats.map(e => h('button', { type: 'button', class: 'pill', onclick: () => go(`new/expenses?from=${e.id}`) }, `${e.cat} $${+e.cost}`)))) : null);
+  });
+}
+
+/** Opens the camera (phones) or a file picker, and saves the receipt to the vault. */
+export function snapReceipt(link) {
+  const input = h('input', { type: 'file', accept: 'image/*,application/pdf', capture: 'environment', style: 'display:none' });
+  document.body.append(input);
+  input.addEventListener('change', async () => {
+    const file = input.files[0]; input.remove();
+    if (!file) return;
+    try {
+      toast('Saving receipt…');
+      const f = await uploadFile(await shrinkImage(file));
+      const id = await save('receipts', { date: link?.date || today(), asset: f.id, type: f.type, name: f.name, size: f.size, expense: link?.id || '', kind: link?.kind || '', note: '', ts: Date.now() });
+      toast('Receipt saved.');
+      link?.onSaved?.(id);
+    } catch (e) { toast(e.message); }
+  });
+  input.click();
+}

@@ -15,11 +15,16 @@ workspaces, encryption and theming from day one.
 - [x] Logo, icons, Docker image
 
 ## 2. The ledger
-- [ ] Port the previous app's app page onto the record API and theme tokens (no hard-coded colours)
-- [ ] Receipts: encrypted files, upload, viewer
-- [ ] Reports and the tax package
+- [x] New interface: phone tab bar with quick add, desktop sidebar (design: "Cabover app redesign" canvas)
+- [x] Home: what you keep, per-mile figures, monthly chart, next tax payment, "needs a look", latest entries
+- [x] Fuel, trips (profit per trip, break-even flags), expenses, truck & fixed costs with a usual-week template
+- [x] Receipts: encrypted files, camera upload (shrunk to WebP), vault, attach to entries
+- [x] Money & taxes: where each dollar went, per diem, self-employment tax, quarterly set-asides
+- [x] Same record layout and math as the previous app; import a the previous app backup JSON
+- [ ] Reports (P&L, trips, customers, fuel by state, expenses) with CSV and print, and the tax package
 - [ ] Modules switch: Prime statements and students/training as optional modules
-- [ ] Import a the previous app backup JSON
+- [ ] Search
+- [ ] Read receipt photos to fill in entries; fill the fuel stop from location
 
 ## 3. Accounts, the rest
 - [ ] Users screen: invite, change role, disable, reset

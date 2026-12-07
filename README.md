@@ -6,8 +6,11 @@
 - **Or let us host it** at `yourname.cabover.cc`: $15/month after a 14-day free trial.
 - **Move either way at any time.** Your data is never locked in.
 
-> **Status: early.** This is the foundation: encrypted storage, accounts and theming. The ledger screens from
-> the previous app move in next. See [ROADMAP.md](ROADMAP.md).
+> **Status: early.** Fuel, trips, expenses, fixed costs, receipts and tax planning work. Reports, the Prime
+> statement reader and the students module are next. See [ROADMAP.md](ROADMAP.md).
+>
+> Coming from the previous app? Download a full backup there (Settings → Full backup) and import it under
+> **Settings → Import from the previous app**. Receipt photos aren't in the previous app backups.
 
 ## Run it with Docker
 

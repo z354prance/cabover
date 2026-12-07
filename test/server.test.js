@@ -124,3 +124,54 @@ test('hosted: workspaces by subdomain, setup codes from the CLI, read-only statu
   cli(['status', 'acme', 'closed'], { ...env, DATA_DIR: s.dataDir }, () => {});
   assert.equal((await acme.get('/api/session')).status, 404);
 });
+
+test('receipt files are encrypted on disk; the previous app backups import', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const s = await start();
+  t.after(s.stop);
+  const web = s.client();
+  await web.post('/api/setup', { ...OWNER, code: s.app.setupCodes.default });
+
+  // Upload a "photo" with a recognizable marker and read it back.
+  const http = require('node:http');
+  const marker = Buffer.from('RECEIPT-MARKER-0123456789');
+  const up = await new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: s.port, method: 'POST', path: '/api/files', headers: { Cookie: web.cookie, 'Content-Type': 'image/webp', 'X-File-Name': encodeURIComponent('lumper ticket.webp'), 'Content-Length': marker.length } },
+      res => { let b = ''; res.on('data', d => b += d); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(b) })); });
+    r.on('error', reject); r.end(marker);
+  });
+  assert.equal(up.status, 200);
+  assert.match(up.json.id, /^[a-f0-9]{24}$/);
+  const got = await web.get('/api/files/' + up.json.id);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers['content-type'], 'image/webp');
+  assert.match(got.headers['content-security-policy'], /sandbox/);
+  assert.equal(got.text, marker.toString());
+  const wsDir = s.app.control.workspaceDir(s.app.control.bySlug('default').id);
+  const raw = fs.readFileSync(path.join(wsDir, 'files', up.json.id));
+  assert.ok(!raw.includes(marker), 'file is encrypted on disk');
+  assert.equal((await web.get('/api/collection?p=files')).status, 403, 'file records are server-managed');
+  assert.equal((await web.post('/api/files', {}, { 'Content-Type': 'text/html' })).status, 415);
+  assert.equal((await web.del('/api/files/' + up.json.id)).status, 200);
+  assert.equal((await web.get('/api/files/' + up.json.id)).status, 404);
+
+  // Import: only the previous app's record paths are taken.
+  const backup = {
+    'years/2026/fuel/f1': { date: '2026-03-01', type: 'diesel', gal: 100, cost: 359 },
+    'years/2026/trips/t1': { trip: '1', date: '2026-03-01', revenue: 900, actual: 400 },
+    'meta/company': { name: 'Old Co' },
+    'evil/../path': { a: 1 }, 'years/2026/fuel': { a: 1 }, 'meta/other': { a: 1 },
+  };
+  let r = await web.post('/api/import/the previous app', backup);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.imported, 3);
+  assert.deepEqual(r.json.years, ['2026']);
+  assert.equal((await web.get('/api/doc?p=years/2026/trips/t1')).json.data.revenue, 900);
+  assert.equal((await web.post('/api/import/the previous app', { nope: 1 })).status, 400);
+  r = await web.post('/api/users', { username: 'helper', password: 'another long one', role: 'member' });
+  const member = s.client();
+  await member.post('/api/login', { username: 'helper', password: 'another long one' });
+  assert.equal((await member.post('/api/import/the previous app', backup)).status, 403, 'only the owner imports');
+  assert.equal((await web.get('/js/main.mjs')).headers['content-type'], 'text/javascript; charset=utf-8');
+});

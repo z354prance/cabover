@@ -1,8 +1,9 @@
 'use strict';
 // One workspace = one SQLite file. Records and settings are encrypted with the workspace's data key.
+const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { sealJSON, openJSON, toBuffer } = require('./crypto');
+const { seal, open, sealJSON, openJSON, toBuffer } = require('./crypto');
 const { splitPath } = require('./paths');
 
 class Workspace {
@@ -51,12 +52,42 @@ INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
   listDocs(coll) {
     return this.q.list.all(coll).map(r => ({ id: r.id, data: openJSON(this.key, toBuffer(r.data), this.aadDoc(r.path)) }));
   }
-  putDoc(p, data) {
+  putDoc(p, data, { quiet = false } = {}) {
     const s = splitPath(p, true);
     if (!s) throw badRequest('bad path');
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw badRequest('A record must be an object.');
     this.q.put.run(p, s.coll, s.id, sealJSON(this.key, data, this.aadDoc(p)), Date.now());
-    this.emit(p);
+    if (!quiet) this.emit(p);
+  }
+  /** Writes many records in one transaction (imports). */
+  putMany(entries) {
+    this.db.exec('BEGIN');
+    try { for (const [p, d] of entries) this.putDoc(p, d, { quiet: true }); this.db.exec('COMMIT'); }
+    catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.emit('*');
+  }
+
+  /* ---- files (receipts), encrypted on disk ---- */
+  fileDir() { return path.join(this.dir, 'files'); }
+  filePath(id) {
+    if (!/^[a-f0-9]{24}$/.test(id)) throw badRequest('bad file id');
+    return path.join(this.fileDir(), id);
+  }
+  putFile(id, bytes, meta) {
+    fs.mkdirSync(this.fileDir(), { recursive: true });
+    fs.writeFileSync(this.filePath(id), seal(this.key, bytes, `${this.id}:file:${id}`));
+    this.putDoc(`files/${id}`, meta, { quiet: true });
+  }
+  getFile(id) {
+    const meta = this.getDoc(`files/${id}`);
+    if (!meta) return null;
+    let sealed;
+    try { sealed = fs.readFileSync(this.filePath(id)); } catch { return null; }
+    return { meta, bytes: open(this.key, sealed, `${this.id}:file:${id}`) };
+  }
+  deleteFile(id) {
+    try { fs.unlinkSync(this.filePath(id)); } catch {}
+    this.q.del.run(`files/${id}`);
   }
   deleteDoc(p) { this.q.del.run(p); this.emit(p); }
 

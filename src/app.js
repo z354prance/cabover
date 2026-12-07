@@ -1,16 +1,19 @@
 'use strict';
 // The request handler: finds the workspace, checks the session and role, and answers the API.
 const path = require('node:path');
-const { send, readJSON, parseCookies, cookie, serveStatic } = require('./http');
+const { send, readBody, readJSON, parseCookies, cookie, serveStatic } = require('./http');
 const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
 const { DEFAULT_THEME, TOKENS, FONTS, validateTheme, themeCss, contrastWarnings } = require('./theme');
 const { splitPath } = require('./paths');
+const crypto = require('node:crypto');
 const { sha256 } = require('./crypto');
 const { createStripe } = require('./stripe');
 const { createMailer } = require('./mailer');
 const { createSite } = require('./signup');
 
 const COOKIE = 'cabover_session';
+const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
+const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes))$/;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
@@ -220,8 +223,57 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
       }
     }
 
+    /* ---- receipt files ---- */
+    const fileMatch = route.match(/^\/api\/files(?:\/([a-f0-9]{24}))?$/);
+    if (fileMatch) {
+      const id = fileMatch[1];
+      if (!id && method === 'POST') {
+        need('member'); writable();
+        const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (!FILE_TYPES.has(type)) return send(res, 415, { error: 'Receipts can be photos (JPEG, PNG, WebP, HEIC) or PDFs.' });
+        const bytes = await readBody(req, 15 * 1024 * 1024);
+        if (!bytes.length) return send(res, 400, { error: 'The file is empty.' });
+        let name = 'receipt';
+        try { name = decodeURIComponent(String(req.headers['x-file-name'] || 'receipt')); } catch {}
+        name = name.replace(/[\u0000-\u001f"\\/<>]/g, '').slice(0, 120) || 'receipt';
+        const fid = crypto.randomBytes(12).toString('hex');
+        ws.putFile(fid, bytes, { type, name, size: bytes.length, created: Date.now(), by: user.id });
+        return send(res, 200, { id: fid, type, name, size: bytes.length });
+      }
+      if (id && method === 'GET') {
+        const f = ws.getFile(id);
+        if (!f) return send(res, 404, { error: 'That file isn’t here. Files from a the previous app backup aren’t included in the backup.' });
+        res.writeHead(200, {
+          'Content-Type': f.meta.type, 'Content-Length': f.bytes.length, 'Cache-Control': 'private, max-age=3600',
+          'Content-Disposition': `inline; filename="${f.meta.name.replace(/[^\w. -]/g, '_')}"`,
+          'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        });
+        return res.end(f.bytes);
+      }
+      if (id && method === 'DELETE') { need('member'); writable(); ws.deleteFile(id); return send(res, 200, { ok: true }); }
+      return send(res, 405, { error: 'Not allowed.' });
+    }
+
+    /* ---- import a the previous app backup (same record layout) ---- */
+    if (method === 'POST' && route === '/api/import/the previous app') {
+      need('owner'); writable();
+      const backup = await readJSON(req, 60 * 1024 * 1024);
+      if (!backup || typeof backup !== 'object' || Array.isArray(backup)) return send(res, 400, { error: 'That isn’t a the previous app backup file.' });
+      const entries = [], counts = {}, years = new Set();
+      for (const [p, d] of Object.entries(backup)) {
+        const m = IMPORT_PATH.exec(p);
+        if (!m || !d || typeof d !== 'object' || Array.isArray(d)) continue;
+        entries.push([p, d]);
+        if (m[1]) { years.add(m[1]); counts[m[2]] = (counts[m[2]] || 0) + 1; }
+      }
+      if (!entries.length) return send(res, 400, { error: 'No the previous app records were found in that file.' });
+      ws.putMany(entries);
+      return send(res, 200, { imported: entries.length, counts, years: [...years].sort() });
+    }
+
     /* ---- records ---- */
     const p = url.searchParams.get('p');
+    if ((route === '/api/doc' || route === '/api/collection') && /^files(\/|$)/.test(p || '')) return send(res, 403, { error: 'Use the files API.' });
     if (route === '/api/collection' && method === 'GET') {
       if (!splitPath(p, false)) return send(res, 400, { error: 'bad path' });
       return send(res, 200, ws.listDocs(p));
