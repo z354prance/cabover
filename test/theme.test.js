@@ -39,7 +39,8 @@ test('branding: save a look, upload a logo, icons and manifest follow', async t 
   const web = s.client();
   await web.post('/api/setup', { username: 'jerry', password: 'long enough password', displayName: 'Jerry', code: s.app.setupCodes.default });
   const b = (await web.get('/api/branding')).json;
-  assert.equal(b.presets.length, 6); assert.equal(b.logo, null);
+  assert.equal(b.presets.length, 15); assert.equal(b.logo, null);
+  assert.ok(b.fonts.some(f => f.id === 'barlow' && f.label) && b.layout.density.includes('compact'));
   const pv = await web.post('/api/branding/preview', { look: { preset: 'evergreen', accent: '#1f5fa8' } });
   assert.equal(pv.json.theme.colors.accent[0], '#1f5fa8');
   let r = await web.put('/api/branding', { name: 'Acme Freight', shortName: 'Acme', look: { preset: 'evergreen', accent: '#1f5fa8', corners: 'round', font: 'slab' } });
@@ -70,4 +71,50 @@ test('branding: save a look, upload a logo, icons and manifest follow', async t 
   assert.equal((await sam.put('/api/branding', { name: 'x', look: { preset: 'plum' } })).status, 403);
   assert.equal((await web.del('/api/branding/logo')).status, 200);
   assert.equal((await web.get('/brand-logo')).status, 404);
+});
+
+test('layout and fonts: business-wide choices turn into fixed CSS, nothing from the browser reaches it', () => {
+  const { themeCss, validateLayout } = require('../src/theme');
+  const t = { ...buildTheme({ preset: 'diesel', font: 'barlow' }), layout: { density: 'compact', scale: '110', sidebar: 'light', cards: 'accent', mode: 'dark', headFont: 'robotoslab' } };
+  const css = themeCss(t);
+  assert.match(css, /@font-face\{font-family:"Barlow";src:url\(\/fonts\/barlow-400\.woff2\)/);
+  assert.match(css, /@font-face\{font-family:"Roboto Slab"/);
+  assert.match(css, /color-scheme:dark;--font:"Barlow"[^;]*;--font-head:"Roboto Slab"/);
+  assert.match(css, /:root \.panel,:root \.fgroup\{padding:12px/);
+  assert.match(css, /body\.app-on\{zoom:1\.1\}/);
+  assert.match(css, /\.app \.side\{background:var\(--c-panel\)/);
+  // Defaults add nothing; device fonts load no files.
+  const plain = themeCss(buildTheme());
+  assert.doesNotMatch(plain, /@font-face|zoom|\.app \.side/);
+  assert.match(plain, /color-scheme:light dark/);
+  for (const bad of [{ density: 'tiny' }, { scale: '300' }, { sidebar: '<b>' }, { cards: 'x' }, { mode: 'blue' }, { headFont: 'comic' }])
+    assert.throws(() => validateLayout(bad), /Unknown/);
+  // Every shipped font file exists.
+  const fs = require('fs'), path = require('path');
+  for (const m of themeCss({ ...buildTheme(), font: 'inter', layout: {} }).matchAll(/\/fonts\/([\w-]+\.woff2)/g)) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'fonts', m[1])));
+  for (const id of ['archivo', 'barlow', 'plex', 'atkinson', 'nunito', 'robotoslab', 'sourceserif', 'jetbrains'])
+    for (const m of themeCss({ ...buildTheme(), font: id }).matchAll(/\/fonts\/([\w-]+\.woff2)/g)) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'fonts', m[1])), m[1]);
+});
+
+test('branding: a layout saves with the look, survives a name change, and previews as CSS', async t => {
+  const s = await start({ CABOVER_NO_SCHEDULE: '1' });
+  t.after(s.stop);
+  const web = s.client();
+  await web.post('/api/setup', { username: 'jerry', password: 'long enough password', displayName: 'Jerry', code: s.app.setupCodes.default });
+  let r = await web.put('/api/branding', { look: { preset: 'steel', corners: 'soft', font: 'inter' }, layout: { density: 'roomy', sidebar: 'accent' } });
+  assert.equal(r.status, 200, r.text);
+  assert.match((await web.get('/theme.css')).text, /\.app \.side\{background:var\(--c-accent\)/);
+  r = await web.put('/api/branding', { name: 'Steel Haulers' });
+  assert.equal(r.status, 200, r.text);
+  const b = (await web.get('/api/branding')).json;
+  assert.equal(b.name, 'Steel Haulers');
+  assert.equal(b.theme.layout.density, 'roomy', 'a rename keeps the layout');
+  assert.equal(b.theme.look.preset, 'steel', 'and the look');
+  assert.equal((await web.put('/api/branding', { layout: { density: 'huge' } })).status, 400);
+  const pv = (await web.post('/api/branding/preview', { look: { preset: 'cherry' }, layout: { cards: 'light' } })).json;
+  assert.match(pv.css, /\.app :is\(\.hero,\.sumcard,\.fh-main\)\{background:var\(--c-panel\)/);
+  // Menu and report choices are business settings: owners and admins only, and they import.
+  assert.equal((await web.put('/api/doc?p=meta/menu', { order: ['fuel', ''], hidden: ['loadcheck'], tabs: ['', 'fuel', 'money'] })).status, 200);
+  assert.equal((await web.put('/api/doc?p=meta/reports', { color: 'mono', band: 'line' })).status, 200);
+  assert.deepEqual((await web.get('/api/doc?p=meta/reports')).json.data, { color: 'mono', band: 'line' });
 });

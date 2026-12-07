@@ -17,7 +17,7 @@ export const REPORTS = [
   { id: 'customers', title: 'Revenue by customer', desc: 'Trips, miles, pay and rate per mile for each customer.' },
   { id: 'fuel', title: 'Fuel by month and state', desc: 'Gallons and cost by month and by state, and every fill-up.' },
   { id: 'expenses', title: 'Expense detail', desc: 'Every expense with its category, trip and receipt number.' },
-  { id: 'fixed', title: 'Truck & fixed costs', desc: 'Each settlement week and totals by group.' },
+  { id: 'fixed', title: 'Fixed costs', desc: 'Each settlement week and totals by group.' },
   { id: 'students', title: 'Students & training', desc: 'Student wages, payroll costs and training pay.', module: 'students' },
   { id: 'tax', title: 'Tax worksheet', desc: 'Profit after per diem, self-employment tax and the set-aside.' },
   { id: 'taxpkg', title: 'Tax package', desc: 'Everything your tax preparer needs, with every receipt printed inside.' },
@@ -61,7 +61,7 @@ function plSections(Dp) {
     T.cred ? ['Other Prime pay (bonuses, credits)', M(T.cred)] : null,
     ['Total income', M(T.rev), 'tot'],
     ['Fuel (' + M(T.fuelLog) + ' bought' + (T.disc ? `, less ${M(T.disc)} in discounts` : '') + ')', M(-T.fuel)],
-    ['Expenses', M(-T.exp)], ['Truck & fixed costs', M(-T.fixed)],
+    ['Expenses', M(-T.exp)], ['Fixed costs', M(-T.fixed)],
     T.stud ? ['Student wages & payroll costs', M(-T.stud)] : null,
     ['Net profit (before per diem and taxes)', M(T.net), 'tot'],
   ].filter(Boolean);
@@ -78,7 +78,7 @@ function plSections(Dp) {
     { h: 'Summary', kv },
     { h: 'Per mile', kv: stats },
     { h: 'Expenses by category', cols: [{ label: 'Category' }, { label: 'Amount', ...R }], rows: Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, M(v)]), totals: ['Total', M(T.exp)] },
-    { h: 'Truck & fixed costs by group', cols: [{ label: 'Group' }, { label: 'Amount', ...R }], rows: Object.entries(groups).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, M(v)]), totals: ['Total', M(T.fixed)] },
+    { h: 'Fixed costs by group', cols: [{ label: 'Group' }, { label: 'Amount', ...R }], rows: Object.entries(groups).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, M(v)]), totals: ['Total', M(T.fixed)] },
     { h: 'Month by month', cols: [{ label: 'Month' }, { label: 'Income', ...R }, { label: 'Fuel', ...R }, { label: 'Expenses', ...R }, { label: 'Fixed', ...R }, { label: 'Students', ...R }, { label: 'Net', ...R }],
       rows: months.map(([x, i]) => [MON[i], M(x.rev), M(x.fuel), M(x.exp), M(x.fixed), M(x.stud), M(x.net)]),
       totals: ['Total', M(T.rev), M(T.fuel), M(T.exp), M(T.fixed), M(T.stud), M(T.net)] },
@@ -157,7 +157,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
     spec.sections = [{ h: 'Trips', cols: [{ label: 'Date' }, { label: 'Trip' }, { label: 'Route' }, { label: 'Customer' }, { label: 'Miles', ...R }, { label: 'Pay', ...R }, { label: 'Fuel', ...R }, { label: 'Other', ...R }, { label: 'Kept', ...R }, { label: '$/mi', ...R }],
       rows: rows.map(({ t, c }) => [short(t.date), t.trip || '', [t.pickup, t.delivery].filter(Boolean).join(' → '), t.customer || '', N(t.actual), M(c.pay), M(c.fuel), M(c.exp), M(c.kept), c.rpm != null ? M(c.rpm) : '']),
       totals: ['Total', `${rows.length} trips`, '', '', N(sum(rows, r => r.t.actual)), M(sum(rows, r => r.c.pay)), M(sum(rows, r => r.c.fuel)), M(sum(rows, r => r.c.exp)), M(sum(rows, r => r.c.kept)), ''],
-      note: 'Kept is the trip’s pay minus its own fuel and expenses. Truck & fixed costs are counted for the whole period, not per trip.' }];
+      note: 'Kept is the trip’s pay minus its own fuel and expenses. Fixed costs are counted for the whole period, not per trip.' }];
   }
   if (id === 'customers') {
     const by = {};

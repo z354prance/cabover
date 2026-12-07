@@ -5,7 +5,7 @@ import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
 
 const SERIES = [
-  ['fuel', 'Fuel', 'var(--c-chart1)'], ['fixed', 'Truck & fixed', 'var(--c-chart3)'],
+  ['fuel', 'Fuel', 'var(--c-chart1)'], ['fixed', 'Fixed costs', 'var(--c-chart3)'],
   ['exp', 'Expenses', 'var(--c-chart4)'], ['stud', 'Students', 'var(--c-chart2)'],
 ];
 const REV = 'var(--c-positive)';
@@ -104,7 +104,7 @@ function monthSheet(d, i) {
   sheet(`${MONTHS[i]}: what made it up`, () => h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
     h('table', { class: 'ledger' }, h('tbody', {},
       [[`Revenue (${trips} trip${trips === 1 ? '' : 's'})`, x.rev], [`− Fuel (${fills} stop${fills === 1 ? '' : 's'}, after discounts)`, -x.fuel],
-        ['− Truck & fixed costs', -x.fixed], [`− Expenses (${exps.length})`, -x.exp], x.stud ? ['− Students', -x.stud] : null, ['= Kept', x.net, 'tot']]
+        ['− Fixed costs', -x.fixed], [`− Expenses (${exps.length})`, -x.exp], x.stud ? ['− Students', -x.stud] : null, ['= Kept', x.net, 'tot']]
         .filter(Boolean).map(([l, v, c]) => h('tr', { class: c || '' }, h('td', {}, l), h('td', {}, money(v, true)))))),
     top.length ? h('p', { class: 'muted', style: 'margin:0;font-size:14px' }, 'Biggest expenses: ' + top.map(([k, v]) => `${k} ${money(v)}`).join(', ') + '.') : null));
 }

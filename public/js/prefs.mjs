@@ -20,7 +20,54 @@ export const HOME_CARDS = [
   { id: 'latest', name: 'Latest entries' },
   { id: 'receipts', name: 'Receipts to sort' },
   { id: 'service', name: 'Maintenance coming due' },
+  { id: 'losing', name: 'Trips below break-even' },
 ];
+/**
+ * Home, under "You keep": blocks in the business's order. Some can be full width, two thirds or one third on a computer
+ * (narrow ones sit side by side). "Needs a look" gathers maintenance, receipts and losing trips (each switchable).
+ */
+export const HOME_BLOCKS = [
+  { id: 'week', name: 'This week', sizes: null },
+  { id: 'needs', name: 'Needs a look', note: 'A ticker of what’s due or waiting', sizes: null },
+  { id: 'kpis', name: 'Per mile, this month and fuel', sizes: null },
+  { id: 'chart', name: 'Money in and out, by month', sizes: ['full', 'wide', 'narrow'], size: 'wide' },
+  { id: 'diesel', name: 'Diesel price paid, by month', sizes: ['full', 'wide', 'narrow'], size: 'narrow' },
+  { id: 'latest', name: 'Latest entries', sizes: ['full', 'wide', 'narrow'], size: 'wide' },
+  { id: 'cats', name: 'Where expenses went', sizes: ['full', 'wide', 'narrow'], size: 'narrow' },
+];
+export const SIZE_NAMES = { full: 'Full', wide: 'Two thirds', narrow: 'One third' };
+export const homeOrder = () => {
+  const saved = (store.prefs.home?.order || []).filter(id => HOME_BLOCKS.some(b => b.id === id));
+  return [...saved, ...HOME_BLOCKS.map(b => b.id).filter(id => !saved.includes(id))];
+};
+export const homeSize = id => {
+  const b = HOME_BLOCKS.find(x => x.id === id), v = store.prefs.home?.sizes?.[id];
+  return b?.sizes?.includes(v) ? v : (b?.size || 'full');
+};
+
+/** Every screen the menu can list (Settings stays at the bottom of the sidebar, always). */
+export const MENU = [
+  { id: '', name: 'Home', icon: 'home' }, { id: 'trips', name: 'Trips', icon: 'truck' }, { id: 'fuel', name: 'Fuel', icon: 'fuel' },
+  { id: 'expenses', name: 'Expenses', icon: 'receipt' }, { id: 'fixed', name: 'Costs & settlements', short: 'Settlements', icon: 'week' },
+  { id: 'receipts', name: 'Receipts', icon: 'camera' }, { id: 'money', name: 'Money & taxes', short: 'Money', icon: 'money' },
+  { id: 'loadcheck', name: 'Load check', icon: 'calc' }, { id: 'maintenance', name: 'Maintenance', short: 'Service', icon: 'wrench' },
+  { id: 'reports', name: 'Reports', icon: 'doc' }, { id: 'students', name: 'Students', icon: 'user', feature: 'students' },
+];
+const menuCfg = () => store.prefs.menu || {};
+/** The sidebar, in the business's order, without hidden items (Home can't be hidden) or switched-off features. */
+export function menuItems({ all = false } = {}) {
+  const order = (menuCfg().order || []).filter(id => MENU.some(m => m.id === id));
+  const list = [...order, ...MENU.map(m => m.id).filter(id => !order.includes(id))].map(id => MENU.find(m => m.id === id));
+  return list.filter(m => (!m.feature || on(m.feature)) && (all || m.id === '' || !(menuCfg().hidden || []).includes(m.id)));
+}
+export const menuHidden = id => id !== '' && (menuCfg().hidden || []).includes(id);
+/** The phone tab bar: three picks around the + button, then More. */
+export const TAB_DEFAULT = ['', 'trips', 'money'];
+export function tabPicks() {
+  const t = menuCfg().tabs;
+  const ok = Array.isArray(t) && t.length === 3 && t.every(id => MENU.some(m => m.id === id && (!m.feature || on(m.feature))));
+  return ok ? t : TAB_DEFAULT;
+}
 
 /** Is a feature on? Trainer & students turns itself on once there are student records, unless switched off. */
 export function on(id) {

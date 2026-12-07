@@ -449,7 +449,7 @@ function fixedForm(ctx, rec, q = {}) {
       ['Lines', String(items.filter(i => C.n(i.amt)).length)],
       back ? ['Fuel discount and other pay', money(back, true)] : null,
       back ? ['Net cost of the week', money(out - back, true), 'hi'] : null,
-    ], tpl.length ? null : 'Set up your usual week under Truck & fixed costs, and every new week starts from it.');
+    ], tpl.length ? null : 'Set up your usual week under Costs & settlements, and every new week starts from it.');
   }
   draw();
   return frame(ctx, 'fixed', rec, [

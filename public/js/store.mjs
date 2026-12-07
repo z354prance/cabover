@@ -22,12 +22,13 @@ const coll = (y, k) => api(`/api/collection?p=${encodeURIComponent(`years/${y}/$
 const doc = p => api(`/api/doc?p=${encodeURIComponent(p)}`).then(r => (r.exists ? r.data : null));
 
 export async function load(year = store.year) {
-  const [lists, settings, template, company, years, features, categories, home, carriers, primeCodes, maintenance] = await Promise.all([
+  const [lists, settings, template, company, years, features, categories, home, carriers, primeCodes, maintenance, menu, reports] = await Promise.all([
     Promise.all(KINDS.map(k => coll(year, k))),
     doc(`years/${year}/meta/settings`), doc('meta/fixedTemplate'), doc('meta/company'), doc('meta/years'),
     doc('meta/features'), doc('meta/categories'), doc('meta/home'), doc('meta/carriers'), doc('meta/primeCodes'), doc('meta/maintenance'),
+    doc('meta/menu'), doc('meta/reports'),
   ]);
-  store.prefs = { features: features || {}, categories: categories || {}, home: home || {}, carriers: carriers || {}, primeCodes: primeCodes || {}, maintenance: maintenance || { items: [] } };
+  store.prefs = { features: features || {}, categories: categories || {}, home: home || {}, carriers: carriers || {}, primeCodes: primeCodes || {}, maintenance: maintenance || { items: [] }, menu: menu || {}, reports: reports || {} };
   if (store.demo) Object.assign(store.prefs, demoPrefs());
   store.year = String(year);
   KINDS.forEach((k, i) => { store.data[k] = lists[i].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); });
@@ -75,7 +76,7 @@ export async function remove(kind, rec) {
 export async function saveMeta(path, data) {
   if (store.demo) {
     const k = path.slice(5);
-    if (!/^meta\/(features|categories|home)$/.test(path)) throw new Error('This is the live demo, so changes are switched off. Start a free trial to keep your own books.');
+    if (!/^meta\/(features|categories|home|menu|reports)$/.test(path)) throw new Error('This is the live demo, so changes are switched off. Start a free trial to keep your own books.');
     store.prefs[k] = data;
     try { sessionStorage.setItem(DEMO_PREFS, JSON.stringify({ ...demoPrefs(), [k]: data })); } catch {}
     notify();
@@ -85,7 +86,7 @@ export async function saveMeta(path, data) {
   if (path === 'meta/fixedTemplate') store.template = data;
   else if (path === 'meta/company') store.company = data;
   else if (path.endsWith('/meta/settings')) store.settings = data;
-  else if (/^meta\/(features|categories|home|carriers|primeCodes|maintenance)$/.test(path)) store.prefs[path.slice(5)] = data;
+  else if (/^meta\/(features|categories|home|menu|reports|carriers|primeCodes|maintenance)$/.test(path)) store.prefs[path.slice(5)] = data;
   notify();
 }
 
@@ -121,7 +122,7 @@ async function applyWaiting(year) {
       if (p === 'meta/fixedTemplate') store.template = data;
       else if (p === 'meta/company') store.company = data;
       else if (p === `years/${year}/meta/settings`) store.settings = data;
-      else if (/^meta\/(features|categories|home|carriers|primeCodes|maintenance)$/.test(p)) store.prefs[p.slice(5)] = data;
+      else if (/^meta\/(features|categories|home|menu|reports|carriers|primeCodes|maintenance)$/.test(p)) store.prefs[p.slice(5)] = data;
     }
   }
 }

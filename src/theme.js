@@ -8,13 +8,27 @@ const TOKENS = {
   chart1: 'Chart 1', chart2: 'Chart 2', chart3: 'Chart 3', chart4: 'Chart 4',
 };
 
-const FONTS = {
-  system: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  rounded: 'ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif',
-  slab: 'Rockwell, "Roboto Slab", "Zilla Slab", Georgia, serif',
-  serif: 'Charter, "Iowan Old Style", Georgia, serif',
-  mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+// Typefaces. "Device" ones use fonts already on the phone or computer; the rest ship with Cabover (latin, OFL; public/fonts).
+// Each: [label, CSS stack, @font-face files as [file, weight range] or null].
+const FONT_LIST = {
+  system: ['Device default', 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', null],
+  inter: ['Inter', '"Inter", system-ui, sans-serif', [['inter.woff2', '100 900']]],
+  archivo: ['Archivo', '"Archivo", system-ui, sans-serif', [['archivo.woff2', '100 900']]],
+  barlow: ['Barlow (road sign)', '"Barlow", system-ui, sans-serif', [['barlow-400.woff2', '400'], ['barlow-600.woff2', '500 600'], ['barlow-700.woff2', '700'], ['barlow-800.woff2', '800 900']]],
+  plex: ['IBM Plex Sans', '"IBM Plex Sans", system-ui, sans-serif', [['plex.woff2', '100 700']]],
+  atkinson: ['Atkinson Hyperlegible (easiest to read)', '"Atkinson Hyperlegible", system-ui, sans-serif', [['atkinson-400.woff2', '400 500'], ['atkinson-700.woff2', '600 900']]],
+  nunito: ['Nunito (rounded)', '"Nunito", ui-rounded, system-ui, sans-serif', [['nunito.woff2', '200 1000']]],
+  rounded: ['Rounded (device)', 'ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif', null],
+  robotoslab: ['Roboto Slab', '"Roboto Slab", Rockwell, Georgia, serif', [['robotoslab.woff2', '100 900']]],
+  slab: ['Slab (device)', 'Rockwell, "Roboto Slab", "Zilla Slab", Georgia, serif', null],
+  sourceserif: ['Source Serif', '"Source Serif 4", Charter, Georgia, serif', [['sourceserif.woff2', '200 900']]],
+  serif: ['Serif (device)', 'Charter, "Iowan Old Style", Georgia, serif', null],
+  jetbrains: ['JetBrains Mono', '"JetBrains Mono", ui-monospace, monospace', [['jetbrains.woff2', '100 800']]],
+  mono: ['Monospace (device)', 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', null],
 };
+const FONTS = Object.fromEntries(Object.entries(FONT_LIST).map(([k, v]) => [k, v[1]]));
+const FAMILY = { inter: 'Inter', archivo: 'Archivo', barlow: 'Barlow', plex: 'IBM Plex Sans', atkinson: 'Atkinson Hyperlegible', nunito: 'Nunito', robotoslab: 'Roboto Slab', sourceserif: 'Source Serif 4', jetbrains: 'JetBrains Mono' };
+const fontFaces = id => (FONT_LIST[id]?.[2] || []).map(([file, w]) => `@font-face{font-family:"${FAMILY[id]}";src:url(/fonts/${file}) format("woff2");font-weight:${w};font-display:swap}`).join('');
 
 // Cabover's own palette: 70s trucking stripes on cream and dark brown.
 const DEFAULT_THEME = Object.freeze({
@@ -60,8 +74,80 @@ const PRESETS = {
   midnight: { name: 'Midnight', colors: zip(
     C('#f6f6f9', '#ffffff', '#171a22', '#50566a', '#dcdee8', '#a35f00', '#ffffff', '#2e6b45', '#a8361c', '#a35f00', '#4f7a8c', '#a8361c', '#6b7a99'),
     C('#12141a', '#1c1f27', '#eef0f5', '#a7adbb', '#2c303b', '#f0a53e', '#1a1206', '#7fcf9a', '#ff8f73', '#f0a53e', '#6fa8dc', '#e0694a', '#a7adbb')) },
+  nightshift: { name: 'Night shift', colors: zip(
+    C('#f4f5f8', '#ffffff', '#141a26', '#4a5366', '#d9dde6', '#8a5a00', '#ffffff', '#22694a', '#b0362a', '#d98e04', '#2f5d8a', '#8a5a00', '#7a8aa0'),
+    C('#0b0f17', '#131925', '#eef1f7', '#a3acbd', '#252d3b', '#ffb02e', '#0b0f17', '#7fcf9a', '#ff8f73', '#ffb02e', '#6fa8dc', '#e0794a', '#a3acbd')) },
+  desert: { name: 'Desert', colors: zip(
+    C('#fbf5ec', '#fffdf9', '#3a2416', '#6e5240', '#ecdcc6', '#a4441f', '#ffffff', '#2e6b45', '#a8361c', '#c8643a', '#d9a441', '#8b5e3c', '#6d8a8a'),
+    C('#1b130d', '#261b13', '#f6eadb', '#c9b49c', '#3e2e22', '#f0956a', '#1b130d', '#7fcf9a', '#ff8f73', '#f0956a', '#e6be66', '#c99a73', '#9cbcbc')) },
+  steel: { name: 'Steel', colors: zip(
+    C('#f3f5f6', '#ffffff', '#1c2428', '#4f5d63', '#d7dee1', '#106b6b', '#ffffff', '#22694a', '#b0362a', '#106b6b', '#8a9aa1', '#d4892a', '#38505c'),
+    C('#101517', '#182024', '#e9eff1', '#a7b6bc', '#29353a', '#4fc4c4', '#101517', '#7fcf9a', '#ff8f73', '#4fc4c4', '#a7b6bc', '#f0a85a', '#7ea4b5')) },
+  prairie: { name: 'Prairie', colors: zip(
+    C('#f8f6ee', '#fffef9', '#24261a', '#575b45', '#e2e0cf', '#5d6b1e', '#ffffff', '#2e6b45', '#a8361c', '#7d8c2a', '#d9a62b', '#a0522d', '#5f7f8f'),
+    C('#14150e', '#1e2016', '#f1f1e4', '#b8baa1', '#33352a', '#bfd06a', '#14150e', '#7fcf9a', '#ff8f73', '#bfd06a', '#e8c25e', '#d98a60', '#9fbccb')) },
+  diesel: { name: 'Diesel', colors: zip(
+    C('#f6f5f1', '#ffffff', '#151515', '#4d4c48', '#dddbd3', '#151515', '#ffd23f', '#22694a', '#b0362a', '#e0a800', '#8a8780', '#b0362a', '#4f7a8c'),
+    C('#0f0f0f', '#191919', '#f4f3ee', '#b1b0aa', '#2e2e2c', '#ffd23f', '#0f0f0f', '#7fcf9a', '#ff8f73', '#ffd23f', '#d8d6ce', '#ff8f5a', '#8f8e89')) },
+  coastal: { name: 'Coastal', colors: zip(
+    C('#f2f8f8', '#ffffff', '#11282c', '#466166', '#d3e5e6', '#0e6e7a', '#ffffff', '#22694a', '#b0362a', '#0e6e7a', '#f08a5d', '#5fb3b3', '#2f4f6f'),
+    C('#0a1719', '#112124', '#e6f3f3', '#9fbcbf', '#20373a', '#5fd0d8', '#0a1719', '#7fcf9a', '#ff8f73', '#5fd0d8', '#f6a882', '#93d3d3', '#8fb3d6')) },
+  cherry: { name: 'Cherry', colors: zip(
+    C('#fcf6f4', '#ffffff', '#2a1214', '#654345', '#efdcd8', '#9b1c2e', '#ffffff', '#2e6b45', '#9b1c2e', '#9b1c2e', '#e0a04a', '#5c2a3a', '#6b8a99'),
+    C('#170b0c', '#231213', '#f6e9e7', '#c8a9a6', '#3b2224', '#ff7a8a', '#170b0c', '#7fcf9a', '#ff8f73', '#ff7a8a', '#f0c070', '#d89aa8', '#a3c2cf')) },
+  ink: { name: 'Ink', colors: zip(
+    C('#fafafa', '#ffffff', '#111111', '#555555', '#e0e0e0', '#111111', '#ffffff', '#22694a', '#b0362a', '#5c5c5c', '#8c8c8c', '#b8b8b8', '#3f6f8a'),
+    C('#0d0d0d', '#171717', '#f2f2f2', '#ababab', '#2c2c2c', '#f2f2f2', '#0d0d0d', '#7fcf9a', '#ff8f73', '#e6e6e6', '#9a9a9a', '#6a6a6a', '#8fb7c7')) },
+  sunset: { name: 'Sunset', colors: zip(
+    C('#fbf6f8', '#ffffff', '#26142a', '#5e4762', '#ecdde6', '#b0431c', '#ffffff', '#2e6b45', '#a8361c', '#e0602f', '#7a3a8c', '#f2a51a', '#c2507a'),
+    C('#150c18', '#201325', '#f5e9f2', '#c3abc3', '#372440', '#ff9a5c', '#150c18', '#7fcf9a', '#ff8f73', '#ff9a5c', '#c58ad6', '#f5b941', '#e886aa')) },
 };
 const CORNERS = { square: 2, soft: 12, round: 22 };
+
+// Layout choices, for the whole business. Each value maps to a fixed block of CSS below (nothing from the browser reaches the CSS).
+const LAYOUT = {
+  density: ['compact', 'regular', 'roomy'],
+  scale: ['90', '100', '110', '120'],
+  sidebar: ['dark', 'light', 'accent'],
+  cards: ['dark', 'accent', 'light'],
+  mode: ['auto', 'light', 'dark'],
+};
+const DEFAULT_LAYOUT = Object.freeze({ density: 'regular', scale: '100', sidebar: 'dark', cards: 'dark', mode: 'auto', headFont: null });
+const LAYOUT_CSS = {
+  density: {
+    compact: '.app-main{gap:10px;padding-top:12px}.panel,.fgroup{padding:12px;gap:8px}.card{padding:16px}.item{min-height:46px;padding:7px 12px}.kpi,.mini{padding:9px 11px}input,select,button,a.button{min-height:38px;padding-top:7px;padding-bottom:7px}.hero{padding-top:14px}.fh-main,.sumcard{padding:14px 16px}.side a{min-height:36px}',
+    regular: '',
+    roomy: '.app-main{gap:20px;padding-top:22px}.panel,.fgroup{padding:22px;gap:14px}.card{padding:clamp(22px,3.4vw,34px)}.item{min-height:64px;padding:14px 16px}.kpi,.mini{padding:14px 16px}input,select,button,a.button{min-height:50px}.hero{padding-top:24px}.fh-main,.sumcard{padding:24px}.side a{min-height:48px}',
+  },
+  scale: { 90: 'body.app-on{zoom:.9}', 100: '', 110: 'body.app-on{zoom:1.1}', 120: 'body.app-on{zoom:1.2}' },
+  sidebar: {
+    dark: '',
+    light: '@media (min-width:900px){.app .side{background:var(--c-panel);color:var(--c-ink);color-scheme:inherit;border-right:1px solid var(--c-line)}.app .side a:hover{background:color-mix(in srgb,var(--c-ink) 6%,transparent)}.app .side a[aria-current=page]{background:color-mix(in srgb,var(--c-accent) 13%,transparent);color:var(--c-accent)}}',
+    accent: '@media (min-width:900px){.app .side{background:var(--c-accent);color:var(--c-accent-ink);color-scheme:inherit}.app .side a:hover{background:color-mix(in srgb,var(--c-accent-ink) 12%,transparent)}.app .side a[aria-current=page]{background:color-mix(in srgb,var(--c-accent-ink) 20%,transparent)}}',
+  },
+  cards: {
+    dark: '',
+    accent: '.app :is(.hero,.sumcard,.fh-main){background:var(--c-accent);color:var(--c-accent-ink);color-scheme:inherit}',
+    light: '.app :is(.hero,.sumcard,.fh-main){background:var(--c-panel);color:var(--c-ink);color-scheme:inherit;border:1px solid var(--c-line)}',
+  },
+};
+// Layout rules must outrank app.css's own rules of the same shape, so each selector is put under :root.
+const scoped = css => css.replace(/(^|\})([^{}@]+)\{/g, (m, a, sel) => a + sel.split(',').map(x => ':root ' + x.trim()).join(',') + '{');
+function validateLayout(input) {
+  const out = { ...DEFAULT_LAYOUT };
+  if (!input || typeof input !== 'object') return out;
+  for (const [k, allowed] of Object.entries(LAYOUT)) {
+    if (input[k] === undefined) continue;
+    const v = String(input[k]);
+    if (!allowed.includes(v)) throw themeError(`Unknown ${k} setting.`);
+    out[k] = v;
+  }
+  if (input.headFont != null && input.headFont !== '') {
+    if (!Object.hasOwn(FONT_LIST, input.headFont)) throw themeError('Unknown heading font.');
+    out.headFont = input.headFont;
+  }
+  return out;
+}
 
 /* ---------- making one accent colour readable in both modes ---------- */
 function toHsl(hex) {
@@ -135,6 +221,7 @@ function validateTheme(input) {
     if (!Array.isArray(v) || v.length !== 2 || !v.every(c => HEX.test(c))) throw themeError(`${TOKENS[k]}: use two colours like #1a2b3c (light, dark).`);
     out.colors[k] = v.map(c => c.toLowerCase());
   }
+  out.layout = validateLayout(input.layout);
   // What the simple chooser picked, so Settings can show it again. Dropped once colours are hand-edited.
   const look = input.look;
   if (look && typeof look === 'object' && Object.hasOwn(PRESETS, look.preset) && Object.hasOwn(CORNERS, look.corners) && (look.accent === null || HEX.test(String(look.accent))))
@@ -146,8 +233,12 @@ function validateTheme(input) {
 function themeCss(theme) {
   const t = validateTheme(theme);
   const vars = Object.entries(t.colors).map(([k, [l, d]]) => `--c-${kebab(k)}:light-dark(${l},${d});`).join('');
-  return `:root{color-scheme:light dark;--font:${FONTS[t.font]};--radius:${t.radius}px;${vars}}\n` +
-    `:root[data-mode=light]{color-scheme:light}:root[data-mode=dark]{color-scheme:dark}\n`;
+  const L = t.layout, head = L.headFont || t.font;
+  const scheme = L.mode === 'auto' ? 'light dark' : L.mode; // the business's starting mode; each device can still pick
+  return fontFaces(t.font) + (head !== t.font ? fontFaces(head) : '') + '\n' +
+    `:root{color-scheme:${scheme};--font:${FONTS[t.font]};--font-head:${FONTS[head]};--radius:${t.radius}px;${vars}}\n` +
+    `:root[data-mode=light]{color-scheme:light}:root[data-mode=dark]{color-scheme:dark}\n` +
+    [scoped(LAYOUT_CSS.density[L.density]), LAYOUT_CSS.scale[L.scale], LAYOUT_CSS.sidebar[L.sidebar], LAYOUT_CSS.cards[L.cards]].filter(Boolean).join('\n') + '\n';
 }
 
 /* ---------- contrast (WCAG 2) ---------- */
@@ -178,4 +269,4 @@ function contrastWarnings(theme) {
 const kebab = s => s.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
 function themeError(message) { return Object.assign(new Error(message), { status: 400, expose: true }); }
 
-module.exports = { TOKENS, FONTS, DEFAULT_THEME, PRESETS, CORNERS, validateTheme, themeCss, contrast, contrastWarnings, buildTheme, fitAccent };
+module.exports = { TOKENS, FONTS, FONT_LIST, LAYOUT, DEFAULT_LAYOUT, validateLayout, DEFAULT_THEME, PRESETS, CORNERS, validateTheme, themeCss, contrast, contrastWarnings, buildTheme, fitAccent };

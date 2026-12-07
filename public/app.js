@@ -189,29 +189,34 @@ async function logoImages(file, background) {
 
 /** In the live demo, a look tried in Settings lasts for the visit only (kept in this tab, never sent). */
 const DEMO_LOOK = 'cabover-demo-look';
+/** Puts a whole theme stylesheet (from the server's preview) on top of the saved one; null takes it off. */
+function liveTheme(css) {
+  let el = document.getElementById('theme-live');
+  if (css == null) { el?.remove(); return; }
+  if (!el) { el = document.createElement('style'); el.id = 'theme-live'; document.head.append(el); }
+  el.textContent = css;
+}
 function applyDemoLook() {
   let t; try { t = JSON.parse(sessionStorage.getItem(DEMO_LOOK) || 'null'); } catch {}
-  if (!t) return;
-  const root = document.documentElement, kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
-  for (const [k, [l, d]] of Object.entries(t.colors || {})) root.style.setProperty('--c-' + kebab(k), `light-dark(${l},${d})`);
-  if (t.radius != null) root.style.setProperty('--radius', t.radius + 'px');
-  if (t.fontStack) root.style.setProperty('--font', t.fontStack);
+  if (t?.css) liveTheme(t.css);
 }
 
 async function brandingCard({ demo = false } = {}) {
   const b = await api('/api/branding');
   let theme = structuredClone(b.theme);
   const look = { preset: 'cabover', accent: null, corners: 'soft', ...(b.theme.look || {}), font: b.theme.font };
+  const layout = { ...b.theme.layout };
   const root = document.documentElement;
   const kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
-  let fontStack = null;
+  let css = null;
+  // Shows the look on the page as you choose: the server's stylesheet for it, plus any colours edited by hand.
   const preview = () => {
+    if (css) liveTheme(css);
     for (const [k, [l, d]] of Object.entries(theme.colors)) root.style.setProperty('--c-' + kebab(k), `light-dark(${l},${d})`);
-    root.style.setProperty('--radius', theme.radius + 'px');
-    if (fontStack) root.style.setProperty('--font', fontStack);
   };
   const keepForVisit = () => {
-    try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ colors: theme.colors, radius: theme.radius, fontStack })); } catch {}
+    const colours = Object.entries(theme.colors).map(([k, [l, d]]) => `--c-${kebab(k)}:light-dark(${l},${d});`).join('');
+    try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ css: (css || '') + `:root{${colours}}` })); } catch {}
     preview(); done.textContent = 'Applied for this visit. In your own Cabover, Save keeps it for everyone in your business.';
   };
   const warnings = h('div', { 'aria-live': 'polite' });
@@ -221,7 +226,7 @@ async function brandingCard({ demo = false } = {}) {
   const done = h('p', { class: 'ok', 'aria-live': 'polite' });
   const afterSave = r => {
     showWarnings(r.warnings); done.textContent = 'Saved.';
-    root.removeAttribute('style');
+    root.removeAttribute('style'); liveTheme(null);
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
   };
 
@@ -255,7 +260,7 @@ async function brandingCard({ demo = false } = {}) {
   const refreshLook = () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      try { const r = await post('/api/branding/preview', { look }); theme = r.theme; fontStack = r.fontStack || null; preview(); showWarnings(r.warnings); } catch {}
+      try { const r = await post('/api/branding/preview', { look, layout }); theme = r.theme; css = r.css; root.removeAttribute('style'); preview(); showWarnings(r.warnings); } catch {}
     }, 120);
     paint();
   };
@@ -276,21 +281,41 @@ async function brandingCard({ demo = false } = {}) {
   }
   paint();
   const fontSel = h('select', { name: 'font', onchange: e => { look.font = e.target.value; refreshLook(); } },
-    b.fonts.map(f => h('option', { value: f, selected: f === look.font }, f[0].toUpperCase() + f.slice(1))));
+    b.fonts.map(f => h('option', { value: f.id, selected: f.id === look.font }, f.label)));
+  const headSel = h('select', { name: 'headFont', onchange: e => { layout.headFont = e.target.value || null; refreshLook(); } },
+    h('option', { value: '' }, 'Same as text'), b.fonts.map(f => h('option', { value: f.id, selected: f.id === layout.headFont }, f.label)));
+
+  /* --- layout: spacing, text size, sidebar, headline cards, starting mode --- */
+  const LAYOUT_LABELS = {
+    density: ['Spacing', { compact: 'Compact', regular: 'Regular', roomy: 'Roomy' }, 'Compact fits more on the screen; roomy is easier to tap.'],
+    scale: ['Text size', { 90: 'Smaller', 100: 'Regular', 110: 'Larger', 120: 'Largest' }, 'Makes everything bigger or smaller, for everyone in your business.'],
+    sidebar: ['Sidebar (computers)', { dark: 'Dark', light: 'Light', accent: 'Accent colour' }, null],
+    cards: ['Headline cards', { dark: 'Dark', accent: 'Accent colour', light: 'Light' }, 'The big figures at the top of Home, Fuel, Expenses and entry screens.'],
+    mode: ['Starts in', { auto: 'Match the device', light: 'Light', dark: 'Dark' }, 'Each person can still switch light or dark on their own device.'],
+  };
+  const layoutBox = h('div', { class: 'layout-opts' });
+  const paintLayout = () => layoutBox.replaceChildren(...Object.entries(LAYOUT_LABELS).map(([k, [label, names, hint]]) =>
+    h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, label),
+      h('div', { class: 'seg', role: 'group', 'aria-label': label }, b.layout[k].map(v => h('button', { type: 'button', 'aria-pressed': String(String(layout[k]) === v),
+        onclick: () => { layout[k] = v; paintLayout(); refreshLook(); } }, names[v] || v))),
+      hint ? h('span', { class: 'hint', style: 'margin:0' }, hint) : null)));
+  paintLayout();
 
   const form = h('form', {},
     h('div', { class: 'row' },
       field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) })),
     h('h3', {}, 'Look'), presetGrid,
     h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover adjusts it so text stays readable in light and dark mode.'), accentRow,
-    h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow), h('label', {}, 'Font', fontSel)),
+    h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow)),
+    h('div', { class: 'two' }, h('label', {}, 'Text font', fontSel), h('label', {}, 'Headings and big figures', headSel)),
+    h('h3', {}, 'Layout'), layoutBox,
     warnings,
     h('p', { class: 'error', role: 'alert' }),
     h('div', { class: 'row set-foot' }, h('button', { type: 'submit' }, demo ? 'Use this look' : 'Save branding'),
       demo ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
         : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
   if (demo) form.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
-  else onSubmit(form, async d => afterSave(await post('/api/branding', { shortName: d.shortName, look }, 'PUT')));
+  else onSubmit(form, async d => afterSave(await post('/api/branding', { shortName: d.shortName, look, layout }, 'PUT')));
 
   /* --- Advanced: every colour by hand --- */
   const adv = h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: every colour'));
@@ -307,12 +332,12 @@ async function brandingCard({ demo = false } = {}) {
     if (demo) f2.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
     else onSubmit(f2, async () => {
       const { look: _drop, ...custom } = theme;
-      afterSave(await post('/api/branding', { theme: { ...custom, font: look.font } }, 'PUT'));
+      afterSave(await post('/api/branding', { theme: { ...custom, font: look.font }, layout }, 'PUT'));
     });
     adv.append(f2);
   });
 
-  return h('section', { class: 'card' }, h('h2', {}, 'Logo and colours'), h('p', { class: 'muted' }, 'How Cabover looks for everyone in your business, and on your reports.'), logoSection, form, adv);
+  return h('section', { class: 'card' }, h('h2', {}, 'Look and layout'), h('p', { class: 'muted' }, 'How Cabover looks for everyone in your business, and on your reports.'), logoSection, form, adv);
 }
 
 function emailCard(user) {

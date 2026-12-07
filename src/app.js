@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { send, readBody, readJSON, parseCookies, cookie, serveStatic } = require('./http');
 const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
-const { DEFAULT_THEME, TOKENS, FONTS, PRESETS, CORNERS, validateTheme, themeCss, contrastWarnings, buildTheme } = require('./theme');
+const { DEFAULT_THEME, TOKENS, FONT_LIST, LAYOUT, PRESETS, CORNERS, validateTheme, validateLayout, themeCss, contrastWarnings, buildTheme } = require('./theme');
 const { splitPath } = require('./paths');
 const crypto = require('node:crypto');
 const { sha256 } = require('./crypto');
@@ -15,7 +15,7 @@ const { createPasskeys } = require('./passkeys');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
-const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes|features|categories|home|carriers|maintenance))$/;
+const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes|features|categories|home|menu|reports|carriers|maintenance))$/;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
@@ -410,13 +410,14 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (method === 'POST' && route === '/api/branding/preview') {
       if (!isDemo) need('admin'); // demo visitors try looks out; nothing is saved
       const b = await readJSON(req);
-      const theme = validateTheme(buildTheme(b.look || {}));
-      return send(res, 200, { theme, fontStack: FONTS[theme.font] || null, warnings: contrastWarnings(theme) });
+      const theme = validateTheme({ ...buildTheme(b.look || {}), layout: validateLayout(b.layout) });
+      // The whole stylesheet, so a font or layout tried here shows exactly as it would once saved.
+      return send(res, 200, { theme, css: themeCss(theme), warnings: contrastWarnings(theme) });
     }
     if (route === '/api/branding') {
       if (method === 'GET') {
         const theme = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
-        return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.keys(FONTS),
+        return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.entries(FONT_LIST).map(([id, [label]]) => ({ id, label })), layout: LAYOUT,
           presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, colors: p.colors })), corners: Object.keys(CORNERS),
           logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '' });
       }
@@ -424,9 +425,12 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         need('admin'); writable();
         const b = await readJSON(req);
         // Either the simple choices (a look, accent, corners, font) or every colour by hand (Advanced).
-        // A name-only change (from Business details) leaves the look alone.
-        const theme = b.look ? validateTheme(buildTheme({ ...b.look, font: b.look.font || 'system' })) : b.theme ? validateTheme(b.theme) : validateTheme(ws.getSetting('theme', DEFAULT_THEME));
-        if (b.look || b.theme) ws.setSetting('theme', theme);
+        // A name-only change (from Business details) leaves the look alone; a look keeps the saved layout unless one is sent.
+        const cur = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
+        const layout = b.layout !== undefined ? validateLayout(b.layout) : cur.layout;
+        const theme = b.look ? validateTheme({ ...buildTheme({ ...b.look, font: b.look.font || 'system' }), layout })
+          : b.theme ? validateTheme({ ...b.theme, layout }) : b.layout !== undefined ? validateTheme({ ...cur, layout }) : cur;
+        if (b.look || b.theme || b.layout !== undefined) ws.setSetting('theme', theme);
         if (b.name) control.rename(record.id, b.name);
         if (b.shortName !== undefined) {
           const sn = String(b.shortName || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12);
@@ -530,7 +534,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (!splitPath(p, true)) return send(res, 400, { error: 'bad path' });
       if (method === 'GET') { const d = ws.getDoc(p); return send(res, 200, d === undefined ? { exists: false } : { exists: true, data: d }); }
       // How the business runs Cabover (features, categories, Home) is for owners and admins.
-      const adminOnly = /^meta\/(features|categories|home)$/.test(p);
+      const adminOnly = /^meta\/(features|categories|home|menu|reports)$/.test(p);
       if (method === 'PUT') { need(adminOnly ? 'admin' : 'member'); writable(); ws.putDoc(p, await readJSON(req)); return send(res, 200, { ok: true }); }
       if (method === 'DELETE') { need(adminOnly ? 'admin' : 'member'); writable(); ws.deleteDoc(p); return send(res, 200, { ok: true }); }
     }

@@ -130,7 +130,7 @@ const STRIPES = [[224, 96, 31], [242, 165, 26], [168, 54, 28]];
  * { title, period, business: {name, ids, address}, generated, sections: [
  *     {h, note, kv: [[label, value, 'tot'?]]} | {h, note, cols: [{label, align, w}], rows: [[...]], totals: [...]} | {h, note, text} ],
  *   images: [{caption, jpeg, pxW, pxH} | {caption, missing: 'why'}],
- *   brand: {logo: {jpeg, pxW, pxH}, accent: [r, g, b]} (optional: the business's logo and colour) }
+ *   brand: {logo: {jpeg, pxW, pxH}, accent: [r, g, b], band: stripes|bar|line|none, logoAt: left|right|none, footer} (optional) }
  */
 export function renderReport(spec) {
   const pdf = new PDF({ title: `${spec.title} · ${spec.period}`, author: spec.business?.name || 'Cabover' });
@@ -140,24 +140,30 @@ export function renderReport(spec) {
     pdf.addPage();
     if (first) {
       y = M;
-      const logo = spec.brand?.logo, accent = spec.brand?.accent;
-      let tx = M;
+      // The business's choices (Settings → Reports): colour, the band under the title, where the logo sits.
+      const B = spec.brand || {}, accent = B.accent, place = B.logoAt || 'left';
+      const logo = place === 'none' ? null : B.logo;
+      let tx = M, tw = CW;
       if (logo) {
         const lh = 46, lw = Math.min(140, (logo.pxW / logo.pxH) * lh), lh2 = lw / (logo.pxW / logo.pxH);
-        pdf.image(logo.jpeg, logo.pxW, logo.pxH, M, y - 12, lw, lh2);
-        tx = M + lw + 12;
+        if (place === 'right') { pdf.image(logo.jpeg, logo.pxW, logo.pxH, M + CW - lw, y - 12, lw, lh2); tw = CW - lw - 12; }
+        else { pdf.image(logo.jpeg, logo.pxW, logo.pxH, M, y - 12, lw, lh2); tx = M + lw + 12; tw = CW - lw - 12; }
       }
-      pdf.text(tx, y, spec.business?.name || '', { size: 15, bold: true, color: INK, maxWidth: CW - (tx - M) });
+      pdf.text(tx, y, spec.business?.name || '', { size: 15, bold: true, color: INK, maxWidth: tw });
       y += 19;
       const sub = [spec.business?.ids, spec.business?.address].filter(Boolean).join(' · ');
-      if (sub) { pdf.text(tx, y, sub, { size: 9, color: MUTED, maxWidth: CW - (tx - M) }); y += 13; }
+      if (sub) { pdf.text(tx, y, sub, { size: 9, color: MUTED, maxWidth: tw }); y += 13; }
       if (logo) y = Math.max(y, M + 40);
       y += 10;
       pdf.text(M, y, spec.title, { size: 22, bold: true, color: accent || STRIPES[0], maxWidth: CW }); y += 27;
       pdf.text(M, y, spec.period, { size: 11, color: INK }); y += 18;
-      if (accent) pdf.rect(M, y, CW, 4, { fill: accent });
-      else STRIPES.forEach((c, i) => pdf.rect(M, y + i * 3.2, CW, 3.2, { fill: c }));
-      y += 9.6 + 16;
+      const band = B.band || 'stripes';
+      const mix = (c, to, t) => c.map((v, i) => Math.round(v + (to[i] - v) * t));
+      const stripes = accent ? [accent, mix(accent, [255, 255, 255], 0.45), mix(accent, [0, 0, 0], 0.3)] : STRIPES;
+      if (band === 'stripes') { stripes.forEach((c, i) => pdf.rect(M, y + i * 3.2, CW, 3.2, { fill: c })); y += 9.6 + 16; }
+      else if (band === 'bar') { pdf.rect(M, y, CW, 5, { fill: accent || STRIPES[0] }); y += 5 + 16; }
+      else if (band === 'line') { pdf.line(M, y + 1, M + CW, y + 1, { color: INK, width: 0.9 }); y += 2 + 16; }
+      else y += 8;
     } else {
       y = M;
       pdf.text(M, y, `${spec.business?.name || ''} · ${spec.title} · ${spec.period}`, { size: 8, color: MUTED, maxWidth: CW });
@@ -220,7 +226,7 @@ export function renderReport(spec) {
 
   return pdf.finish((i, n) => {
     pdf.line(M, PAGE.h - 34, M + CW, PAGE.h - 34, { color: LINE, width: 0.5 });
-    pdf.text(M, PAGE.h - 28, `Made with Cabover · ${spec.generated || ''}`, { size: 7.5, color: MUTED });
+    pdf.text(M, PAGE.h - 28, [spec.brand?.footer || 'Made with Cabover', spec.generated].filter(Boolean).join(' · '), { size: 7.5, color: MUTED, maxWidth: PAGE.w - 2 * M - 70 });
     pdf.text(M + CW, PAGE.h - 28, `Page ${i} of ${n}`, { size: 7.5, color: MUTED, align: 'right' });
   });
 }

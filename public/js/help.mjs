@@ -11,7 +11,7 @@ function sections(ctx) {
   return [
     ['Getting around', [
       p('Cabover keeps your whole business year in one place: loads, fuel, expenses, receipts, the weekly deductions from your settlements', P.on('students') ? ', and your students.' : '.'),
-      ul([b('+ Add'), ' (top right) adds anything. On the Fuel, Trips, Expenses or Truck & fixed costs page it opens that form straight away; on Receipts it opens the camera.'],
+      ul([b('+ Add'), ' (top right) adds anything. On the Fuel, Trips, Expenses or Costs & settlements page it opens that form straight away; on Receipts it opens the camera.'],
         [b('Search everything'), ' (top of every page, or press / on a keyboard) looks through every entry in the year you’re viewing: places, customers, trip numbers, amounts, notes.'],
         [b('The year menu'), ' at the top switches years. An entry dated in another year saves into that year.'],
         ['Cabover runs in your web browser on any phone, tablet or computer. On a phone, “Add to Home Screen” in the browser’s menu puts it next to your other apps.']),
@@ -67,9 +67,15 @@ function sections(ctx) {
     ['No signal', [
       p('Once you’ve signed in on a device, you can keep logging in a dead zone. Entries are saved on that device and sent when you’re back in range; a bar at the top says how many are waiting. Reading statements and receipt photos needs a connection.'),
     ]],
+    ...(ctx.isAdmin ? [['Make it yours', [
+      ul(['Settings → Business → Look and layout: your logo, a ready-made look or your own colour, fonts, corners, spacing, text size, the sidebar and headline cards, and whether Cabover starts light or dark.'],
+        ['Settings → Business → Reports: the colour, the band under the title, where your logo sits and a footer line on every PDF.'],
+        ['Settings → How you run: what Home shows, in what order and how wide; the menu’s order and what’s in it; and the three phone tabs beside +.'],
+        ['These are for everyone in your business. Light or dark can still be switched on each device.']),
+    ]]] : []),
     ['People, sign-in and your data', [
       ul(ctx.isAdmin ? ['Settings → People invites someone with a link to choose their own password, and sets what they can do: viewers can look, members can log, admins can also change settings.'] : null,
-        ['Settings → Security adds an authenticator app or a passkey to your sign-in.'],
+        ['Settings → Your sign-in adds an authenticator app or a passkey.'],
         ['Settings → Your data downloads everything, receipts included, any time. You can also take it home and run Cabover yourself for free.']),
     ]],
   ];

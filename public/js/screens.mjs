@@ -54,12 +54,18 @@ function entryRow(ctx, kind, r) {
     fuel: () => ({ tag: r.type in C.FUEL_TYPES ? r.type : 'other', tagText: C.FUEL_TYPES[r.type] || 'Fuel', title: r.loc || 'Fuel stop', sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
     trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
     expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', r.student ? D().students.find(x => x.id === r.student)?.name : ''], amt: -C.n(r.cost) }),
-    fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : r.source === 'statement' ? (r.note || 'Settlement').replace(/ \(from PDF\)$/, '') : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
+    // A settlement shows what it took out, as a plain amount: load pay is on Trips, so this isn't money lost.
+    fixed: () => ({ date: r.date, title: r.source === 'prime' ? 'Prime settlement' : r.source === 'statement' ? (r.note || 'Settlement').replace(/ \(from PDF\)$/, '') : 'Settlement week',
+      sub: [C.fxDisc(r) ? `fuel discount ${money(C.fxDisc(r), true)}` : '', C.fxCred(r) ? `other pay ${money(C.fxCred(r), true)}` : ''].filter(Boolean).length
+        ? [C.fxDisc(r) ? `fuel discount ${money(C.fxDisc(r), true)}` : '', C.fxCred(r) ? `other pay ${money(C.fxCred(r), true)}` : '']
+        : [`${(r.items || []).length} lines`],
+      plain: money(C.fxSum(r), true), note: r.source === 'prime' || r.source === 'statement' ? 'from PDF' : 'by hand' }),
   }[kind]();
   return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
-    T.tag ? h('span', { class: `ftag ${T.tag}` }, T.tagText) : h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
+    T.date ? h('span', { class: 'ic dt', title: `Week ending ${fmtDate(T.date)}` }, h('small', {}, MONTHS[+T.date.slice(5, 7) - 1] || ''), String(+T.date.slice(8, 10) || '—'))
+      : T.tag ? h('span', { class: `ftag ${T.tag}` }, T.tagText) : h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
     h('span', { class: 't' }, h('b', {}, T.title), h('small', {}, T.sub.filter(Boolean).join(' · '))),
-    h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)),
+    T.plain != null ? h('span', { class: 'amt plain' }, T.plain, h('small', {}, T.note)) : h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)),
     // Every row keeps a slot after the amount, so amounts line up down the page; a paperclip means a receipt is attached.
     h('span', { class: 'rc' }, (kind === 'fuel' || kind === 'expenses') && hasReceipt(r.id) ? h('span', { title: 'Receipt attached', 'aria-label': 'Receipt attached', role: 'img' }, icon('clip', 17)) : null));
 }
@@ -103,12 +109,29 @@ export function home(ctx) {
   const idx = C.byTrip(d);
   const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return T.breakEven && c.rpm != null && c.rpm < T.breakEven; });
   const loose = P.homeShows('receipts') ? d.receipts.filter(r => !r.expense) : [];
+  const losingShown = P.homeShows('losing') ? losing : [];
   const recent = [...d.fuel.map(r => ['fuel', r]), ...d.trips.map(r => ['trips', r]), ...d.expenses.map(r => ['expenses', r]), ...d.fixed.map(r => ['fixed', r])]
     .sort((a, b) => String(b[1].date || '').localeCompare(String(a[1].date || ''))).slice(0, 8);
   const nothing = !d.trips.length && !d.fuel.length && !d.expenses.length && !d.fixed.length;
   const service = P.homeShows('service') ? serviceAlerts() : [];
   const wk = isThisYear && P.homeShows('week') && !nothing ? C.weekSummary(d, today()) : null;
 
+  // Home's blocks, drawn in the order the business picked (Settings → How you run → Home page).
+  const blocks = {
+    week: () => (wk ? weekCard(ctx, wk) : null),
+    needs: () => needsALook([
+      ...service.map(({ i, s }) => [`${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`, '#/maintenance', s.state === 'over']),
+      loose.length ? [`${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`, '#/receipts'] : null,
+      losingShown.length ? [`${losingShown.length} trip${losingShown.length > 1 ? 's' : ''} below your break-even rate`, '#/trips?sort=worst'] : null,
+    ].filter(Boolean)),
+    kpis: () => Dash.minis(d, T, store.year, today()),
+    chart: () => Dash.inOut(d, store.year, today()),
+    diesel: () => Dash.dieselPrice(d),
+    latest: () => h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
+      h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
+      h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.'))),
+    cats: () => Dash.expenseBars(ctx, d),
+  };
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, yearPicker()),
     // "Welcome" only for a brand-new business; a new year for an existing one just says it's empty.
@@ -126,23 +149,13 @@ export function home(ctx) {
         T.mpg ? h('span', {}, h('b', {}, num(T.mpg, 1)), ' mpg') : null),
       P.homeShows('dollar') ? Dash.dollarSplit(T) : null,
       h('span', { class: 'bar', 'aria-hidden': 'true' })),
-    wk ? weekCard(ctx, wk) : null,
-    needsALook([
-      ...service.map(({ i, s }) => [`${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`, '#/maintenance', s.state === 'over']),
-      loose.length ? [`${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`, '#/receipts'] : null,
-      losing.length ? [`${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`, '#/trips?sort=worst'] : null,
-    ].filter(Boolean)),
-    !P.homeShows('kpis') || nothing ? null : Dash.minis(d, T, store.year, today()),
     // A brand-new year has nothing to list yet; the welcome note above says how to start.
-    nothing ? null : h('div', { class: 'cols' },
-      h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        !P.homeShows('chart') ? null : Dash.inOut(d, store.year, today()),
-        !P.homeShows('latest') ? null : h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
-          h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
-          h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
-      h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        P.homeShows('diesel') ? Dash.dieselPrice(d) : null,
-        P.homeShows('cats') ? Dash.expenseBars(ctx, d) : null)));
+    nothing ? null : h('div', { class: 'homegrid' }, P.homeOrder().filter(id => P.homeShows(id)).map(id => {
+      const el = blocks[id]?.();
+      if (!el) return null;
+      el.classList.add('hg-' + P.homeSize(id));
+      return el;
+    })));
 }
 /** This week so far, next to last week. */
 function weekCard(ctx, w) {
@@ -387,44 +400,61 @@ export function statements(ctx) {
   return root;
 }
 
-/* ---------------- Truck & fixed costs ---------------- */
+/* ---------------- Costs & settlements ---------------- */
+const GROUP_COLORS = ['var(--c-chart1)', 'var(--c-chart2)', 'var(--c-chart3)', 'var(--c-chart4)', 'var(--c-positive)', 'color-mix(in srgb,var(--c-chart1) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-chart2) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-muted) 70%,var(--c-bg))'];
+/**
+ * What comes out of each weekly settlement: the year's total split by group, a usual week against real weeks and
+ * the money paid back, then the settlements (amounts taken out, not negative money) beside your usual week.
+ */
 export function fixed(ctx) {
   const d = D(), T = C.totals(d), tpl = store.template.items || [];
   const weekly = tpl.reduce((a, i) => a + C.n(i.amt), 0);
-  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Truck & fixed costs', store.year, yearPicker(), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('statements') }, 'Read statements') : null, addBtn(ctx, 'fixed', 'Week')),
-    h('section', { class: 'kpis' }, kpi('This year', money(T.fixed), `${T.weeks} weeks`), kpi('Average week', T.weeks ? money(T.fixed / T.weeks) : '—', T.miles ? `${money(T.fixed / T.miles, true)} a mile` : ''), kpi('Your usual week', money(weekly), `${tpl.length} items`)),
-    fixedPicture(d, T, weekly),
-    h('section', { class: 'panel' },
-      h('div', { class: 'pagehead' }, h('h2', {}, 'Your usual week'), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('edit/template/usual') }, 'Edit') : null),
-      tpl.length ? h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {}, tpl.map(i => h('tr', {}, h('td', {}, i.name, h('br'), h('small', { class: 'muted' }, i.group || '')), h('td', {}, money(i.amt, true)))))))
-        : h('p', { class: 'muted', style: 'margin:0' }, 'List the deductions you pay every week (truck payment, insurance, permits…). New settlement weeks start from this list.')),
-    monthList({ items: d.fixed, noun: 'settlement weeks', row: r => entryRow(ctx, 'fixed', r), amount: r => C.fxSum(r), text: r => [r.note, r.source, ...(r.items || []).map(i => i.name)].join(' ') }));
-}
-
-const GROUP_COLORS = ['var(--c-chart1)', 'var(--c-chart2)', 'var(--c-chart3)', 'var(--c-chart4)', 'var(--c-accent)', 'color-mix(in srgb,var(--c-chart1) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-chart2) 55%,var(--c-bg))', 'color-mix(in srgb,var(--c-muted) 70%,var(--c-bg))'];
-/** Where the weekly deductions go, a usual week against real weeks, and what came back. */
-function fixedPicture(d, T, weekly) {
-  if (!T.fixed) return null;
+  const avg = T.weeks ? T.fixed / T.weeks : 0;
   const by = {};
   for (const w of d.fixed) for (const i of w.items || []) { const g = i.group || 'Other fixed'; by[g] = (by[g] || 0) + C.n(i.amt); }
   const gs = Object.entries(by).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   const color = i => GROUP_COLORS[i] || GROUP_COLORS.at(-1);
-  const avg = T.weeks ? T.fixed / T.weeks : 0, top = Math.max(avg, weekly, 1);
-  const disc = d.fixed.reduce((a, w) => a + C.fxDisc(w), 0), cred = d.fixed.reduce((a, w) => a + C.fxCred(w), 0), backTop = Math.max(disc, cred, 1);
-  const bar = (label, v, max, c) => h('div', { class: 'pm' }, h('span', {}, label), h('span', { class: 't' }, h('i', { style: `width:${v / max * 100}%;background:${c}` })), h('b', {}, money(v)));
-  return h('section', { class: 'fxpic' },
-    h('div', { class: 'panel' }, h('h2', {}, 'Where it goes'),
-      h('div', { class: 'split', role: 'img', 'aria-label': gs.map(([g, v]) => `${g} ${Math.round(v / T.fixed * 100)}%`).join(', ') },
-        gs.map(([, v], i) => h('i', { style: `width:${(v / T.fixed * 100).toFixed(2)}%;background:${color(i)}` }))),
-      h('ul', { class: 'dleg' }, gs.map(([g, v], i) => h('li', {}, h('i', { style: `background:${color(i)}` }), h('span', {}, g), h('b', {}, Math.round(v / T.fixed * 100) + '%'), h('small', {}, money(v)))))),
-    h('div', { class: 'minis two' },
-      h('div', { class: 'mini' }, h('h3', {}, 'A week, usual vs real', h('small', {}, `${T.weeks} week${T.weeks === 1 ? '' : 's'}`)),
-        bar('Usual', weekly, top, 'var(--c-chart2)'), bar('Real', avg, top, 'var(--c-accent)'),
-        h('p', { class: 'muted small' }, !weekly ? 'Set up your usual week to compare.' : avg > weekly + 1 ? `Real weeks run ${money(avg - weekly)} over your usual week, mostly lines that change, like mileage charges and tolls.` : 'Real weeks are at or under your usual week.')),
-      h('div', { class: 'mini' }, h('h3', {}, 'Money back', h('small', {}, money(disc + cred))),
-        bar('Fuel discounts', disc, backTop, 'var(--c-chart3)'), bar('Other pay', cred, backTop, 'var(--c-positive)'),
-        h('p', { class: 'muted small' }, 'Fuel discounts lower your fuel cost; other pay counts as money in.'))));
+  const disc = d.fixed.reduce((a, w) => a + C.fxDisc(w), 0), cred = d.fixed.reduce((a, w) => a + C.fxCred(w), 0);
+  const bar = (label, v, max, c) => h('div', { class: 'pm' }, h('span', {}, label), h('span', { class: 't' }, h('i', { style: `width:${v / (max || 1) * 100}%;background:${c}` })), h('b', {}, money(v)));
+
+  const hero = T.fixed ? listHead({ k: `Fixed costs · ${store.year}`, big: money(T.fixed),
+    meta: [`About ${money(avg)} a settlement week`, T.miles ? `${money(T.fixed / T.miles, true)} a mile` : '', T.rev ? `${Math.round(T.fixed / T.rev * 100)}¢ of every dollar earned` : ''].filter(Boolean).join(' · '),
+    split: gs.map(([g, v], i) => [g, v, color(i)]), total: T.fixed }) : null;
+  const pictures = T.fixed ? h('div', { class: 'minis two' },
+    h('div', { class: 'mini' }, h('h3', {}, 'A week, usual vs real', h('small', {}, `${T.weeks} week${T.weeks === 1 ? '' : 's'}`)),
+      bar('Usual', weekly, Math.max(avg, weekly), 'var(--c-chart2)'), bar('Real', avg, Math.max(avg, weekly), 'var(--c-accent)'),
+      h('p', { class: 'muted small' }, !weekly ? 'Set up your usual week to compare.' : avg > weekly + 1 ? `Real weeks run ${money(avg - weekly)} over your usual week, mostly lines that change, like mileage charges and tolls.` : 'Real weeks are at or under your usual week.')),
+    h('div', { class: 'mini' }, h('h3', {}, 'Money back', h('small', {}, money(disc + cred))),
+      bar('Fuel discounts', disc, Math.max(disc, cred), 'var(--c-chart3)'), bar('Other pay', cred, Math.max(disc, cred), 'var(--c-positive)'),
+      h('p', { class: 'muted small' }, 'Fuel discounts lower your fuel cost; other pay counts as money in.'))) : null;
+
+  // Your usual week, grouped like a settlement: each group's colour, its lines, the weekly total and about a year.
+  const tg = {};
+  for (const i of tpl) (tg[i.group || 'Other fixed'] = tg[i.group || 'Other fixed'] || []).push(i);
+  const gOrder = Object.entries(tg).map(([g, it]) => [g, it, it.reduce((a, i) => a + C.n(i.amt), 0)]).sort((a, b) => b[2] - a[2]);
+  const gColor = g => { const i = gs.findIndex(x => x[0] === g); return i >= 0 ? color(i) : 'var(--c-muted)'; };
+  const amtOf = i => (i.amt == null || i.amt === '' ? 'varies' : money(i.amt, true));
+  const usual = h('section', { class: 'panel fx-usual' },
+    h('div', { class: 'pagehead' }, h('h2', {}, 'Your usual week'), ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('edit/template/usual') }, 'Edit') : null),
+    h('p', { class: 'muted small', style: 'margin:0' }, 'What comes out of every settlement. A week logged by hand starts from these amounts.'),
+    tpl.length ? h('div', { class: 'tv' },
+      gOrder.map(([g, it, t]) => h('div', { class: 'tv-g' },
+        h('div', { class: 'tv-gh' }, h('i', { style: `background:${gColor(g)}` }), h('b', {}, g), h('span', {}, !t && it.some(i => i.amt == null || i.amt === '') ? 'varies' : money(t, true))),
+        it.map(i => h('div', { class: 'tv-it' }, h('span', {}, i.name), h('span', {}, amtOf(i)))))),
+      h('div', { class: 'tv-tot' }, h('span', {}, 'Every week'), h('b', {}, money(weekly, true))),
+      h('small', { class: 'muted' }, `about ${money(weekly * 52)} a year`))
+      : h('p', { class: 'muted', style: 'margin:0' }, 'No usual week yet. Tap Edit to list the deductions you pay every week (truck payment, insurance, permits…).'),
+    ctx.canWrite ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/fixed') }, 'Log a week by hand'),
+      h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('statements') }, 'Read statements')) : null);
+
+  const settlements = h('section', { class: 'fx-list' },
+    h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:17px;margin:0' }, 'Settlements')),
+    monthList({ items: d.fixed, noun: 'settlements', row: r => entryRow(ctx, 'fixed', r), amount: r => C.fxSum(r), text: r => [r.note, r.source, ...(r.items || []).map(i => i.name)].join(' ') }));
+
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Costs & settlements', 'Truck payment, insurance, permits and the other weekly deductions on your settlements. Load pay is under Trips.', yearPicker(), addBtn(ctx, 'fixed', 'Week')),
+    hero, pictures,
+    h('div', { class: 'fx-cols' }, settlements, usual));
 }
 
 /* ---------------- Receipts ---------------- */
@@ -457,7 +487,7 @@ export function receipts(ctx, q) {
 export { moneyScreen as money };
 function moneyScreen(ctx) {
   const d = D(), tx = C.taxes(d, store.year, P.taxSettings()), T = tx.T, s = tx.settings;
-  const parts = [['Fuel', T.fuel, 'var(--c-chart1)'], ['Truck & fixed', T.fixed, 'var(--c-chart3)'], ['Expenses', T.exp, 'var(--c-chart4)'], ['Students', T.stud, 'var(--c-chart2)'], ['You keep', Math.max(0, T.net), 'var(--c-positive)']].filter(p => p[1] > 0);
+  const parts = [['Fuel', T.fuel, 'var(--c-chart1)'], ['Fixed costs', T.fixed, 'var(--c-chart3)'], ['Expenses', T.exp, 'var(--c-chart4)'], ['Students', T.stud, 'var(--c-chart2)'], ['You keep', Math.max(0, T.net), 'var(--c-positive)']].filter(p => p[1] > 0);
   const rev = Math.max(T.rev, 1);
   const set = async (k, v) => {
     if (!ctx.canWrite) return;
@@ -478,7 +508,7 @@ function moneyScreen(ctx) {
       h('section', { class: 'panel' }, h('h2', {}, 'Estimated profit'),
         h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {},
           [['Freight revenue', T.freight], T.train ? ['+ Training pay', T.train] : null, T.cred ? ['+ Other Prime pay', T.cred] : null,
-            ['− Fuel' + (T.disc ? ', after discounts' : ''), -T.fuel], ['− Expenses', -T.exp], ['− Truck & fixed costs', -T.fixed], T.stud ? ['− Student wages & taxes', -T.stud] : null,
+            ['− Fuel' + (T.disc ? ', after discounts' : ''), -T.fuel], ['− Expenses', -T.exp], ['− Fixed costs', -T.fixed], T.stud ? ['− Student wages & taxes', -T.stud] : null,
             [`− Per diem (${num(tx.days)} days × $${s.rate} × ${s.pct}%)`, -tx.perDiem], ['Estimated profit', tx.profit, 'tot'],
             ['Self-employment tax (est.)', tx.se], [`Set aside at ${s.set}%`, tx.aside, 'tot']].filter(Boolean)
             .map(([l, v, c]) => h('tr', { class: c || '' }, h('td', {}, l), h('td', {}, money(v))))))),
@@ -507,7 +537,7 @@ export function more(ctx) {
     h('div', { class: 'mtiles' },
       tile('fuel', 'fuel', 'Fuel', T.fuel ? `${moneyK(T.fuel)} after discounts` : 'Fill-ups and mpg'),
       tile('expenses', 'receipt', 'Expenses', T.exp ? `${moneyK(T.exp)} this year` : 'Lumpers, tolls, repairs'),
-      tile('fixed', 'week', 'Truck & fixed', T.fixed ? `${moneyK(T.fixed)} this year` : 'Weekly deductions'),
+      tile('fixed', 'week', 'Costs & settlements', T.fixed ? `${moneyK(T.fixed)} fixed costs this year` : 'Weekly deductions'),
       tile('receipts', 'camera', 'Receipts', d.receipts.length ? `${d.receipts.length} saved${loose ? ` · ${loose} to sort` : ''}` : 'Photos and PDFs', loose),
       tile('maintenance', 'wrench', 'Maintenance', svc.length ? `${svc.length} coming due` : 'Nothing due', svc.length),
       tile('loadcheck', 'calc', 'Load check', 'Is this load worth it?'),
@@ -572,7 +602,7 @@ export function settings(ctx, q = {}) {
       } catch (x) { toast(x.message); }
     });
     body = [h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of every report and the tax package.'), co),
-      ctx.isAdmin || ctx.demo ? slot(cards.brandingCard({ demo: ctx.demo })) : null, cards.billingCard()];
+      ctx.isAdmin || ctx.demo ? slot(cards.brandingCard({ demo: ctx.demo })) : null, ctx.isAdmin || ctx.demo ? reportsCard(ctx) : null, cards.billingCard()];
   } else if (tab === 'run') body = howYouRunCards(ctx);
   else if (tab === 'people') body = [peopleCard(ctx)];
   else if (tab === 'account') body = [cards.emailCard(), cards.passwordCard(), slot(cards.securityCard())];
@@ -598,7 +628,7 @@ export function settings(ctx, q = {}) {
 
 /** Features on or off, expense categories (rename, hide, add), and what Home shows. */
 function howYouRunCards(ctx) {
-  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' });
+  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' }), mc = h('section', { class: 'card' });
   const ro = !ctx.canWrite && !ctx.demo;
   const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
   function paint() {
@@ -637,15 +667,58 @@ function howYouRunCards(ctx) {
         if (P.allCats().some(k => k.toLowerCase() === v.toLowerCase())) { toast('That category is already there.'); return; }
         save('meta/categories', { ...cfg, custom: [...cfg.custom, v] }, 'Category added.');
       } }, newCat, h('button', { type: 'submit', class: 'quiet' }, 'Add category')));
+    // Home: what shows, in what order, how wide.
+    const setHidden = (id, v) => { const hidden = new Set(home.hidden || []); if (v) hidden.delete(id); else hidden.add(id); save('meta/home', { ...home, hidden: [...hidden] }, v ? 'Shown on Home.' : 'Hidden from Home.'); };
+    const order = P.homeOrder();
+    const move = (list, i, by) => { const a = [...list]; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); return a; };
+    const arrows = (i, n, label, go) => ro ? null : h('span', { class: 'ord' },
+      h('button', { type: 'button', class: 'quiet small-btn', 'aria-label': `Move ${label} up`, disabled: i === 0, onclick: () => go(-1) }, '↑'),
+      h('button', { type: 'button', class: 'quiet small-btn', 'aria-label': `Move ${label} down`, disabled: i === n - 1, onclick: () => go(1) }, '↓'));
+    const blockRow = (id, i) => {
+      const b = P.HOME_BLOCKS.find(x => x.id === id), shown = P.homeShows(id);
+      return h('div', { class: 'ord-row' + (shown ? '' : ' off') },
+        h('label', { class: 'ord-name' }, h('input', { type: 'checkbox', checked: shown, disabled: ro, onchange: e => setHidden(id, e.target.checked) }),
+          h('span', {}, h('b', {}, b.name), b.note ? h('small', {}, b.note) : null)),
+        b.sizes ? h('div', { class: 'seg ord-size', role: 'group', 'aria-label': `${b.name} width` }, b.sizes.map(z => h('button', { type: 'button', disabled: ro, 'aria-pressed': String(P.homeSize(id) === z),
+          onclick: () => save('meta/home', { ...home, sizes: { ...(home.sizes || {}), [id]: z } }, 'Width changed.') }, P.SIZE_NAMES[z]))) : h('span', { class: 'ord-sp' }),
+        arrows(i, order.length, b.name, by => save('meta/home', { ...home, order: move(order, i, by) }, 'Moved.')));
+    };
+    const sub = ids => h('div', { class: 'switches two-col' }, ids.map(id => toggle(P.HOME_CARDS.find(c => c.id === id).name, '', P.homeShows(id), v => setHidden(id, v))));
     hc.replaceChildren(h('h2', {}, 'Home page'),
-      h('p', { class: 'muted' }, '“You keep, after every cost” always stays at the top. Choose what shows under it.'),
-      h('div', { class: 'switches two-col' }, P.HOME_CARDS.map(c => toggle(c.name, '', P.homeShows(c.id), v => {
-        const hidden = new Set(home.hidden || []); if (v) hidden.delete(c.id); else hidden.add(c.id);
-        save('meta/home', { ...home, hidden: [...hidden] }, v ? 'Shown on Home.' : 'Hidden from Home.');
-      }))));
+      h('p', { class: 'muted' }, '“You keep, after every cost” always stays at the top. Choose what shows under it, in what order, and how wide on a computer. One-third blocks sit side by side.'),
+      sub(['dollar']),
+      h('div', { class: 'ord-list' }, order.map(blockRow)),
+      h('h3', { style: 'margin:6px 0 0' }, 'Needs a look shows'), sub(['service', 'receipts', 'losing']),
+      ro ? null : h('div', { class: 'set-foot' }, h('button', { type: 'button', class: 'quiet', onclick: () => save('meta/home', {}, 'Home is back to how it started.') }, 'Reset Home')));
+
+    // Menu: the sidebar's order and what's in it, and the three phone tabs beside +.
+    const menu = store.prefs.menu || {};
+    const items = P.menuItems({ all: true });
+    const ids = items.map(m => m.id);
+    const menuRow = (m, i) => {
+      const hidden = P.menuHidden(m.id);
+      return h('div', { class: 'ord-row' + (hidden ? ' off' : '') },
+        h('span', { class: 'ord-name' }, icon(m.icon, 18), h('b', {}, m.name)),
+        m.id === '' || ro ? h('span', { class: 'ord-sp' }) : h('button', { type: 'button', class: 'quiet small-btn', onclick: () => {
+          const hid = new Set(menu.hidden || []); if (hidden) hid.delete(m.id); else hid.add(m.id);
+          save('meta/menu', { ...menu, hidden: [...hid] }, hidden ? 'Back in the menu.' : 'Hidden from the menu. It’s still under More.');
+        } }, hidden ? 'Show' : 'Hide'),
+        arrows(i, items.length, m.name, by => save('meta/menu', { ...menu, order: move(ids, i, by) }, 'Moved.')));
+    };
+    const picks = P.tabPicks();
+    const tabSel = (slot, label) => h('label', {}, label, h('select', { disabled: ro, onchange: e => {
+      const t = [...picks]; t[slot] = e.target.value; save('meta/menu', { ...menu, tabs: t }, 'Phone tabs changed.');
+    } }, P.menuItems({ all: true }).map(m => h('option', { value: m.id, selected: m.id === picks[slot] }, m.name))));
+    mc.replaceChildren(h('h2', {}, 'Menu'),
+      h('p', { class: 'muted' }, 'The order of the sidebar on a computer, and what’s in it. Hidden screens stay one tap away under More.'),
+      h('div', { class: 'ord-list' }, items.map(menuRow)),
+      h('h3', { style: 'margin:6px 0 0' }, 'Phone tabs'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'The three screens beside the + button at the bottom of a phone. More holds the rest.'),
+      h('div', { class: 'three tabsel' }, tabSel(0, 'First'), tabSel(1, 'Second'), tabSel(2, 'After +')),
+      ro ? null : h('div', { class: 'set-foot' }, h('button', { type: 'button', class: 'quiet', onclick: () => save('meta/menu', {}, 'Menu is back to how it started.') }, 'Reset menu')));
   }
   paint();
-  return [fc, cc, hc];
+  return [fc, cc, hc, mc];
 }
 
 const ROLE_INFO = {
@@ -847,7 +920,8 @@ export function reports(ctx, q) {
 
 /** A report laid out on the page the way the PDF lays it out: header, stripes, sections, tables. */
 function reportSheet(spec, logoVersion) {
-  const logo = logoVersion ? h('img', { src: `/brand-logo?v=${logoVersion}`, alt: '', class: 'rlogo', onerror: e => e.currentTarget.remove() }) : null;
+  const R = reportPrefs();
+  const logo = logoVersion && R.logo !== 'none' ? h('img', { src: `/brand-logo?v=${logoVersion}`, alt: '', class: 'rlogo', onerror: e => e.currentTarget.remove() }) : null;
   const right = c => (c?.align === 'right' ? 'num' : '');
   const secs = (spec.sections || []).map(sec => h('section', { class: 'rsec' },
     sec.h ? h('h3', {}, sec.h) : null,
@@ -865,14 +939,60 @@ function reportSheet(spec, logoVersion) {
       String(r.type).startsWith('image/') ? h('img', { src: `/api/files/${r.asset}`, alt: `Receipt ${r.no}`, loading: 'lazy', onerror: e => e.currentTarget.replaceWith(h('span', { class: 'muted' }, 'Picture not stored')) })
         : h('span', { class: 'muted' }, 'PDF file'),
       h('figcaption', {}, `${r.no} · ${fmtDate(r.date)}`))))) : null;
-  return h('article', { class: 'rsheet', 'aria-label': `${spec.title}, ${spec.period}` },
-    h('header', { class: 'rhead' }, logo,
+  return h('article', { class: 'rsheet', 'aria-label': `${spec.title}, ${spec.period}`, style: reportStyle(R) },
+    h('header', { class: 'rhead' + (R.logo === 'right' ? ' logo-right' : '') }, logo,
       h('div', {}, h('b', { class: 'rbiz' }, spec.business?.name || ''),
         [spec.business?.ids, spec.business?.address].filter(Boolean).length ? h('small', {}, [spec.business.ids, spec.business.address].filter(Boolean).join(' · ')) : null)),
     h('h2', { class: 'rtitle' }, spec.title),
     h('p', { class: 'rperiod' }, spec.period, spec.generated ? h('span', {}, ` · made ${spec.generated}`) : null),
-    h('div', { class: 'rstripes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
-    secs, receipts);
+    reportBand(R),
+    secs, receipts,
+    h('p', { class: 'rfoot' }, [R.footer || 'Made with Cabover', spec.generated].filter(Boolean).join(' · ')));
+}
+/** The report's colours as CSS variables for the on-screen sheet (the PDF uses the same choices). */
+function reportStyle(R) {
+  const a = reportAccent(R);
+  if (!a) return '';
+  const mix = (t, to) => a.map((v, i) => Math.round(v + (to[i] - v) * t));
+  return `--r-accent:rgb(${a});--r-s1:rgb(${a});--r-s2:rgb(${mix(0.45, [255, 255, 255])});--r-s3:rgb(${mix(0.3, [0, 0, 0])})`;
+}
+const reportBand = R => R.band === 'none' ? null : R.band === 'bar' ? h('div', { class: 'rband bar', 'aria-hidden': 'true' })
+  : R.band === 'line' ? h('div', { class: 'rband line', 'aria-hidden': 'true' }) : h('div', { class: 'rstripes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+
+/** Settings → Business: how PDF reports look. A sample top of a report shows each choice as you make it. */
+function reportsCard(ctx) {
+  const card = h('section', { class: 'card' });
+  const ro = !ctx.isAdmin && !ctx.demo;
+  const paint = () => {
+    const R = reportPrefs();
+    const put = async (patch, msg) => { try { await saveMeta('meta/reports', { ...(store.prefs.reports || {}), ...patch }); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
+    const seg = (label, key, opts) => h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, label),
+      h('div', { class: 'seg', role: 'group', 'aria-label': label }, opts.map(([v, name]) => h('button', { type: 'button', disabled: ro, 'aria-pressed': String(R[key] === v), onclick: () => put({ [key]: v }) }, name))));
+    const pick = h('input', { type: 'color', value: R.custom, disabled: ro, 'aria-label': 'Report colour', onchange: e => put({ color: 'custom', custom: e.target.value }) });
+    const foot = h('input', { value: R.footer, maxlength: 90, placeholder: 'Made with Cabover', disabled: ro, 'aria-label': 'Footer line' });
+    const sample = { title: 'Profit & loss', period: `${store.year} · made ${fmtLong(today())}`, business: { name: store.company.name || ctx.session.workspace.name, ids: [store.company.usdot ? 'USDOT ' + store.company.usdot : '', store.company.mc ? 'MC ' + store.company.mc : ''].filter(Boolean).join(' · ') } };
+    const logo = ctx.session.logo && R.logo !== 'none' ? h('img', { src: `/brand-logo?v=${ctx.session.logo}`, alt: '', class: 'rlogo', onerror: e => e.currentTarget.remove() }) : null;
+    card.replaceChildren(h('h2', {}, 'Reports'),
+      h('p', { class: 'muted' }, 'How the top and bottom of every PDF report look: the profit and loss, the tax package and the rest.'),
+      h('div', { class: 'rsample' }, h('article', { class: 'rsheet mini-sheet', style: reportStyle(R) },
+        h('header', { class: 'rhead' + (R.logo === 'right' ? ' logo-right' : '') }, logo, h('div', {}, h('b', { class: 'rbiz' }, sample.business.name), sample.business.ids ? h('small', {}, sample.business.ids) : null)),
+        h('h2', { class: 'rtitle' }, sample.title), h('p', { class: 'rperiod' }, sample.period), reportBand(R),
+        h('p', { class: 'rfoot' }, [R.footer || 'Made with Cabover', fmtLong(today())].join(' · ')))),
+      h('div', { class: 'layout-opts' },
+        h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, 'Colour'),
+          h('div', { class: 'row', style: 'gap:8px;align-items:center' },
+            h('div', { class: 'seg', role: 'group', 'aria-label': 'Colour' }, [['brand', 'Your look'], ['stripes', 'Cabover stripes'], ['mono', 'Black & white']].map(([v, n]) =>
+              h('button', { type: 'button', disabled: ro, 'aria-pressed': String(R.color === v), onclick: () => put({ color: v }) }, n))),
+            h('label', { class: 'swatch-btn custom' + (R.color === 'custom' ? ' on' : ''), title: 'Pick a colour' }, pick)),
+          h('span', { class: 'hint', style: 'margin:0' }, 'Black & white prints cleanly on any printer.')),
+        seg('Under the title', 'band', [['stripes', 'Three stripes'], ['bar', 'One bar'], ['line', 'Thin line'], ['none', 'Nothing']]),
+        ctx.session.logo ? seg('Logo', 'logo', [['left', 'Left'], ['right', 'Right'], ['none', 'Don’t show']]) : h('p', { class: 'muted small', style: 'margin:0' }, 'Upload a logo under Look and layout and it prints at the top of reports too.'),
+        h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, 'Footer line'),
+          ro ? foot : h('form', { class: 'row', style: 'gap:8px', onsubmit: e => { e.preventDefault(); put({ footer: foot.value.trim() }, 'Footer saved.'); } }, foot, h('button', { type: 'submit', class: 'quiet' }, 'Save')),
+          h('span', { class: 'hint', style: 'margin:0' }, 'Printed at the bottom of every page, before the date. For example your phone number, or “Prepared for my tax preparer”.'))));
+  };
+  paint();
+  return card;
 }
 
 function download(blob, name) {
@@ -881,19 +1001,27 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30e3);
 }
 
-/** The business's logo (as a JPEG) and accent colour for the top of reports. Cabover's own look when unset. */
-async function reportBrand(ctx) {
-  const brand = {};
+/** The business's report choices (Settings → Business → Reports), with defaults. */
+export const REPORT_DEFAULTS = { color: 'brand', custom: '#b84a14', band: 'stripes', logo: 'left', footer: '' };
+const reportPrefs = () => ({ ...REPORT_DEFAULTS, ...(store.prefs.reports || {}) });
+/** The report colour as [r, g, b], or null for Cabover's own stripes. "Your look's colour" stays Cabover's stripes until the look is changed. */
+function reportAccent(R = reportPrefs()) {
+  if (R.color === 'stripes') return null;
+  if (R.color === 'mono') return [40, 40, 40];
+  if (R.color === 'custom' && /^#[0-9a-f]{6}$/i.test(R.custom || '')) return [1, 3, 5].map(i => parseInt(R.custom.slice(i, i + 2), 16));
   const probe = document.createElement('span');
   probe.style.cssText = 'color-scheme:light;color:var(--c-accent);position:absolute;visibility:hidden';
   document.body.append(probe);
   const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g); probe.remove();
+  return m && `${m.slice(0, 3)}` !== '184,74,20' ? m.slice(0, 3).map(Number) : null;
+}
+/** The business's logo (as a JPEG), colour, band, logo place and footer for the top and bottom of reports. */
+async function reportBrand(ctx) {
+  const R = reportPrefs();
+  const brand = { accent: reportAccent(R), band: R.band, logoAt: R.logo, footer: String(R.footer || '').slice(0, 90) };
   let res = null;
-  if (ctx.session.logo) try { res = await fetch(`/brand-logo?v=${ctx.session.logo}`); } catch {}
-  const hasLogo = !!res?.ok;
-  const looksCustom = hasLogo || (m && `${m.slice(0, 3)}` !== '184,74,20');
-  if (looksCustom && m) brand.accent = m.slice(0, 3).map(Number);
-  if (hasLogo) {
+  if (ctx.session.logo && R.logo !== 'none') try { res = await fetch(`/brand-logo?v=${ctx.session.logo}`); } catch {}
+  if (res?.ok) {
     try {
       const bmp = await createImageBitmap(await res.blob());
       const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;

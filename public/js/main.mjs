@@ -7,11 +7,7 @@ import * as screens from './screens.mjs';
 import * as P from './prefs.mjs';
 import * as forms from './forms.mjs';
 
-const NAV = [
-  ['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['fuel', 'Fuel', 'fuel'], ['expenses', 'Expenses', 'receipt'],
-  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'], ['loadcheck', 'Load check', 'calc'], ['maintenance', 'Maintenance', 'wrench'], ['reports', 'Reports', 'doc'],
-];
-const TABS = [['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['+'], ['money', 'Money', 'money'], ['more', 'More', 'more']];
+// The sidebar and phone tabs come from prefs (P.MENU): the business picks their order, what's hidden and the phone tabs.
 
 let ctx, mainEl;
 
@@ -146,11 +142,11 @@ function sideNav() {
   let had = null;
   // Redraw when Students is turned on or the business details change (name, USDOT, MC).
   const fill = () => {
-    const st = P.on('students');
+    const items = P.menuItems();
     const co = store.company || {};
     const name = co.name || ctx.session.workspace.name;
     const ids = [co.usdot ? `USDOT ${co.usdot}` : '', co.mc ? `MC ${co.mc}` : ''].filter(Boolean);
-    const key = JSON.stringify([st, name, ids, ctx.session.logo]);
+    const key = JSON.stringify([items.map(m => m.id), name, ids, ctx.session.logo]);
     if (key === had) return; had = key;
     const plate = h('div', { class: 'biz' },
       h('b', { class: 'biz-name' }, name),
@@ -161,8 +157,7 @@ function sideNav() {
           h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' }), plate)
         : h('a', { href: '#/', class: 'brand', 'aria-label': `${name} home` },
           h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), plate),
-      ...NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
-      ...(st ? [h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students')] : []),
+      ...items.map(m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 20), m.name)),
       h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
@@ -171,17 +166,29 @@ function sideNav() {
 }
 
 function tabBar() {
-  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, TABS.map(([r, label, ic]) => r === '+'
-    ? (ctx.canWrite ? h('button', { type: 'button', class: 'fab', 'aria-label': 'Add', onclick: openAdd }, icon('plus', 26)) : h('span'))
-    : h('a', { href: '#/' + r, 'data-route': r }, icon(ic), label)));
+  const nav = h('nav', { class: 'tabs', 'aria-label': 'Main' });
+  let had = null;
+  const fill = () => {
+    const picks = P.tabPicks();
+    if (picks.join() === had) return; had = picks.join();
+    const tab = id => { const m = P.MENU.find(x => x.id === id); return h('a', { href: '#/' + id, 'data-route': id }, icon(m.icon), m.short || m.name); };
+    nav.replaceChildren(tab(picks[0]), tab(picks[1]),
+      ctx.canWrite ? h('button', { type: 'button', class: 'fab', 'aria-label': 'Add', onclick: openAdd }, icon('plus', 26)) : h('span'),
+      tab(picks[2]), h('a', { href: '#/more', 'data-route': 'more' }, icon('more'), 'More'));
+    markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
+  };
+  fill(); onChange(fill);
+  return nav;
 }
 
 function markNav(route) {
   const top = route.split('/')[0];
-  const moreRoutes = ['fuel', 'expenses', 'fixed', 'loadcheck', 'maintenance', 'statements', 'students', 'search', 'receipts', 'reports', 'settings', 'more'];
+  // On a phone, anything that isn't one of the three tabs lights up More.
+  const picks = P.tabPicks();
+  const inMore = r => r !== 'new' && r !== 'edit' && !picks.includes(r);
   for (const a of document.querySelectorAll('[data-route]')) {
     const r = a.dataset.route;
-    const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;
+    const on = a.closest('.tabs') ? (r === top || (r === 'more' && inMore(top))) : r === top;
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
 }
@@ -210,7 +217,7 @@ export function render() {
   if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
-const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
+const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
 /**
