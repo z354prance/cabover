@@ -461,25 +461,41 @@ function fixedForm(ctx, rec, q = {}) {
 /* ---------- the usual week ---------- */
 function templateForm(ctx) {
   let items = (store.template.items || []).map(i => ({ ...i }));
-  const rows = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
-  const draw = () => rows.replaceChildren(...items.map((it, i) => h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:8px;align-items:center' },
-    h('div', { style: 'display:flex;flex-direction:column;gap:4px' },
-      h('input', { value: it.name || '', 'aria-label': 'Item', placeholder: 'Truck payment', oninput: e => { it.name = e.target.value; } }),
-      h('select', { 'aria-label': 'Group', style: 'min-height:40px;font-size:13px', onchange: e => { it.group = e.target.value; } }, [...new Set([...P.groups(), it.group || 'Other fixed'])].map(g => h('option', { selected: g === (it.group || 'Other fixed') }, g)))),
-    h('input', { type: 'number', inputmode: 'decimal', step: '0.01', value: it.amt ?? '', 'aria-label': 'Amount', oninput: e => { it.amt = e.target.value === '' ? null : +e.target.value; } }),
-    h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Remove', onclick: () => { items.splice(i, 1); draw(); } }, icon('close', 18)))));
+  const rows = h('div', { class: 'lines' });
+  const sum = summary('Your usual week');
+  const paint = () => {
+    const tot = items.reduce((a, i) => a + C.n(i.amt), 0), by = {};
+    for (const i of items) by[i.group || 'Other fixed'] = (by[i.group || 'Other fixed'] || 0) + C.n(i.amt);
+    sum.paint(money(tot, true), 'taken out every week', [...Object.entries(by).filter(x => x[1]).sort((a, b) => b[1] - a[1]).map(([g, v]) => [g, money(v, true)]), ['About a year', money(tot * 52), 'hi']],
+      'Leave an amount blank for a line that changes every week, like a mileage charge.');
+  };
+  const draw = () => {
+    rows.replaceChildren(...items.map((it, i) => h('div', { class: 'line tpl' },
+      h('input', { value: it.name || '', 'aria-label': 'Line', placeholder: 'Truck payment', oninput: e => { it.name = e.target.value; } }),
+      h('select', { 'aria-label': 'Group', onchange: e => { it.group = e.target.value; paint(); } }, [...new Set([...P.groups(), it.group || 'Other fixed'])].map(g => h('option', { selected: g === (it.group || 'Other fixed') }, g))),
+      h('input', { type: 'number', inputmode: 'decimal', step: '0.01', value: it.amt ?? '', placeholder: 'varies', 'aria-label': `${it.name || 'Line'} amount`, oninput: e => { it.amt = e.target.value === '' ? null : +e.target.value; paint(); } }),
+      h('button', { type: 'button', class: 'iconbtn', 'aria-label': `Remove ${it.name || 'line'}`, onclick: () => { items.splice(i, 1); draw(); } }, icon('close', 18)))));
+    paint();
+  };
   draw();
   const err = h('p', { class: 'error', role: 'alert' });
-  return h('div', { style: 'display:flex;flex-direction:column;gap:12px;max-width:620px' },
-    h('div', { class: 'pagehead', style: 'justify-content:flex-start' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: () => ctx.go('fixed') }, icon('back')), h('h1', {}, 'Your usual week')),
-    h('p', { class: 'muted', style: 'margin:0' }, 'The deductions you pay every week. Each new settlement week starts with these, and you adjust what changed.'),
-    rows,
-    h('button', { type: 'button', class: 'dashed', onclick: () => { items.push({ name: '', amt: null, group: 'Other fixed' }); draw(); } }, '+ Add a line'),
-    err,
-    h('button', { type: 'button', style: 'min-height:56px', disabled: !ctx.canWrite, onclick: async () => {
-      try { await saveMeta('meta/fixedTemplate', { items: items.filter(i => i.name).map(i => ({ name: i.name.trim(), amt: C.n(i.amt), group: i.group || 'Other fixed' })) }); toast('Saved.'); ctx.go('fixed'); }
-      catch (x) { err.textContent = x.message; }
-    } }, 'Save usual week'));
+  return h('div', { class: 'entry' },
+    h('div', { class: 'entry-head' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: () => ctx.go('fixed') }, icon('back')),
+      h('div', {}, h('h1', {}, 'Your usual week'), h('p', { class: 'sub' }, 'Each new settlement week starts from these; you change what’s different.'))),
+    h('div', { class: 'entry-grid' },
+      h('div', { class: 'form entry-form' },
+        h('fieldset', { class: 'fgroup' }, h('legend', {}, 'Deductions every week'),
+          h('div', { class: 'line tpl head', 'aria-hidden': 'true' }, h('span', {}, 'Line'), h('span', {}, 'Group'), h('span', {}, 'Amount'), h('span')),
+          rows,
+          h('button', { type: 'button', class: 'dashed', onclick: () => { items.push({ name: '', amt: null, group: 'Other fixed' }); draw(); rows.lastChild?.querySelector('input')?.focus(); } }, '+ Add a line')),
+        err,
+        ctx.canWrite ? h('div', { class: 'formbar' },
+          h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('fixed') }, 'Cancel'),
+          h('button', { type: 'button', class: 'grow', onclick: async () => {
+            try { await saveMeta('meta/fixedTemplate', { items: items.filter(i => i.name).map(i => ({ name: i.name.trim(), amt: C.n(i.amt) || (i.amt === 0 ? 0 : null), group: i.group || 'Other fixed' })) }); toast('Usual week saved.'); ctx.go('fixed'); }
+            catch (x) { err.textContent = x.message; }
+          } }, 'Save usual week')) : null),
+      h('aside', { class: 'entry-side' }, sum.el)));
 }
 
 /* ---------- receipt ---------- */
@@ -490,18 +506,34 @@ function receiptView(ctx, rec) {
   const linkKind = linked ? (store.data.fuel.includes(linked) ? 'fuel' : 'expenses') : null;
   const err = h('p', { class: 'error', role: 'alert' });
   const preview = isImg
-    ? h('img', { src, alt: 'Receipt', style: 'max-width:100%;max-height:70vh;border-radius:12px;align-self:flex-start;background:var(--c-panel)', onerror: e => e.target.replaceWith(h('p', { class: 'muted' }, 'This receipt’s photo isn’t stored here (imported backups don’t include photos).')) })
-    : h('a', { href: src, target: '_blank', rel: 'noopener', class: 'row' }, icon('doc', 20), 'Open the PDF');
-  return h('div', { style: 'display:flex;flex-direction:column;gap:12px;max-width:720px' },
-    h('div', { class: 'pagehead', style: 'justify-content:flex-start' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: () => history.back() }, icon('back')), h('h1', {}, rec.name || 'Receipt')),
-    h('p', { class: 'muted', style: 'margin:0' }, fmtDate(rec.date), linked ? [' · attached to ', h('a', { href: `#/edit/${linkKind}/${linked.id}` }, linkKind === 'fuel' ? 'a fuel stop' : `${linked.cat || 'an expense'} ${money(linked.cost, true)}`)] : ' · not attached yet'),
-    preview,
-    ctx.canWrite ? h('div', { class: 'actions' },
-      !linked ? h('button', { type: 'button', onclick: () => ctx.go(`new/fuel?receipt=${rec.id}`) }, 'Fuel stop from this') : null,
-      !linked ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go(`new/expenses?receipt=${rec.id}`) }, 'Expense from this') : null,
-      h('button', { type: 'button', class: 'danger', onclick: async () => {
-        if (!confirm('Delete this receipt and its photo? This can’t be undone.')) return;
-        try { await api(`/api/files/${rec.asset}`, { method: 'DELETE' }).catch(() => {}); await remove('receipts', rec); toast('Deleted.'); history.back(); } catch (x) { err.textContent = x.message; }
-      } }, 'Delete')) : null,
-    err);
+    ? h('img', { src, alt: 'Receipt', class: 'rv-img', onerror: e => e.target.replaceWith(h('p', { class: 'muted' }, 'This receipt’s photo isn’t stored here (imported backups don’t include photos).')) })
+    : h('a', { href: src, target: '_blank', rel: 'noopener', class: 'dropzone', style: 'min-height:160px;text-decoration:none' }, h('span', { class: 'dz-ic' }, icon('doc', 28)), h('b', {}, 'Open the PDF'));
+  let armed = 0;
+  const del = h('button', { type: 'button', class: 'danger-quiet', onclick: async e => {
+    const b = e.currentTarget;
+    if (!armed) { armed = setTimeout(() => { armed = 0; b.textContent = 'Delete receipt'; b.classList.remove('armed'); }, 4000); b.textContent = 'Tap again to delete'; b.classList.add('armed'); return; }
+    clearTimeout(armed);
+    try { await api(`/api/files/${rec.asset}`, { method: 'DELETE' }).catch(() => {}); await remove('receipts', rec); toast('Receipt deleted.'); history.back(); } catch (x) { err.textContent = x.message; }
+  } }, 'Delete receipt');
+  const what = linked ? (linkKind === 'fuel' ? `Fuel stop · ${linked.loc || ''}` : `${P.catLabel(linked.cat)}${linked.desc ? ' · ' + linked.desc : ''}`) : null;
+  return h('div', { class: 'entry' },
+    h('div', { class: 'entry-head' },
+      h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+      h('div', {}, h('h1', {}, rec.name || 'Receipt'), h('p', { class: 'sub' }, `${fmtDate(rec.date)} · ${linked ? 'attached' : 'waiting to sort'}`))),
+    h('div', { class: 'entry-grid' },
+      h('div', { class: 'rv-photo' }, preview),
+      h('aside', { class: 'entry-side after' },
+        h('section', { class: 'fgroup' },
+          linked ? [h('span', { class: 'flabel' }, 'Attached to'),
+            h('a', { class: 'item rv-link', href: `#/edit/${linkKind}/${linked.id}` }, h('span', { class: 'ic m' }, icon(linkKind === 'fuel' ? 'fuel' : 'receipt', 18)),
+              h('span', { class: 't' }, h('b', {}, what), h('small', {}, fmtDate(linked.date))), h('span', { class: 'amt out' }, money(-C.n(linked.cost), true)))]
+            : [h('b', {}, 'Turn it into an entry'), h('p', { class: 'hint', style: 'margin:0' }, 'Cabover reads the total, date and gallons from the photo; you check them before saving.'),
+              ctx.canWrite ? h('div', { class: 'rv-acts' },
+                h('button', { type: 'button', onclick: () => ctx.go(`new/fuel?receipt=${rec.id}`) }, icon('fuel', 18), ' Fuel stop from this'),
+                h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go(`new/expenses?receipt=${rec.id}`) }, icon('receipt', 18), ' Expense from this')) : null],
+          h('dl', { class: 'rv-dl' },
+            h('dt', {}, 'Saved'), h('dd', {}, fmtDate(rec.date)),
+            h('dt', {}, 'File'), h('dd', {}, `${isImg ? 'Photo' : 'PDF'}${rec.size ? ` · ${Math.max(1, Math.round(rec.size / 1024))} KB` : ''}`),
+            h('dt', {}, 'Stored'), h('dd', {}, 'encrypted, and printed in the tax package')),
+          ctx.canWrite ? del : null, err))));
 }

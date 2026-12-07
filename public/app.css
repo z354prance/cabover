@@ -723,3 +723,22 @@ tr.nextq td{background:color-mix(in srgb,var(--c-accent) 9%,transparent);font-we
 .appear small{font-size:12.5px;color:var(--c-muted)}
 .appear .seg button{min-height:38px;padding:0 12px;font-size:13.5px}
 .appear .seg button{white-space:nowrap}
+/* Dark surfaces stay dark in dark mode (they're drawn from the light palette) */
+.side,.hero,.sumcard,.fh-main,.tk-label,.stu-av,.toast{color-scheme:light}
+a{color:var(--c-accent)}
+/* usual week */
+.line.tpl{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 120px 44px}
+.line.tpl select{min-height:46px;font-size:14px}
+.line.tpl.head{font-size:12.5px;font-weight:600;color:var(--c-muted);margin-bottom:-4px}
+@media (max-width:640px){.line.tpl{grid-template-columns:minmax(0,1fr) 96px 40px}.line.tpl select{grid-column:1 / span 3;order:3;min-height:40px}.line.tpl.head{display:none}.line.tpl{padding-bottom:8px;border-bottom:1px solid var(--c-line)}}
+/* receipt view */
+.rv-photo{display:flex;justify-content:center;background:color-mix(in srgb,var(--c-line) 45%,var(--c-bg));border-radius:var(--radius);padding:16px;min-height:200px}
+.rv-img{max-width:100%;max-height:78vh;border-radius:8px;box-shadow:0 10px 30px -14px rgba(0,0,0,.45)}
+.rv-link{border:1px solid var(--c-line);border-radius:12px;text-decoration:none}
+.rv-acts{display:flex;flex-direction:column;gap:8px}
+.rv-acts button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px}
+.rv-dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:4px 0 0;font-size:13.5px}
+.rv-dl dt{color:var(--c-muted)}
+.rv-dl dd{margin:0}
+:root[data-mode=dark] :is(.hero,.sumcard,.fh-main){box-shadow:0 0 0 1px rgba(255,255,255,.09)}
+@media (prefers-color-scheme:dark){:root:not([data-mode=light]) :is(.hero,.sumcard,.fh-main){box-shadow:0 0 0 1px rgba(255,255,255,.09)}}
