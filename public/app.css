@@ -291,3 +291,9 @@ table.ledger tr.sub td{font-weight:600;color:var(--c-muted)}
 .list.bw .lh{display:flex;justify-content:space-between;padding:7px 12px;font-size:12px;font-weight:700;color:var(--c-muted);background:color-mix(in srgb,var(--c-line) 35%,var(--c-panel));border-bottom:1px solid var(--c-line)}
 .list.bw .item{min-height:52px}
 @media (max-width:720px){.minis{grid-template-columns:1fr}}
+/* Sign-in: the three stripes along the top of the box, in this business's own colors */
+.card.signin{position:relative;overflow:hidden;padding-top:calc(clamp(18px,3vw,28px) + 14px)}
+.card.signin::before{content:'';position:absolute;left:0;right:0;top:0;height:12px;background:linear-gradient(var(--c-chart1) 0 33.3%,var(--c-chart2) 33.3% 66.6%,var(--c-chart3) 66.6%)}
+.card.signin h1{font-size:clamp(26px,4vw,32px);margin-bottom:2px}
+main:has(> .card.signin){padding-top:clamp(24px,6vh,72px)}
+.card form .error:empty{display:none}

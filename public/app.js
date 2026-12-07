@@ -3,6 +3,8 @@
 // Once signed in, the ledger app in /js/main.mjs takes over. Built with DOM calls only: no innerHTML.
 
 const $main = document.getElementById('main');
+/** Shows these on the page; leaves out anything empty (null), which would otherwise print as the word “null”. */
+const show = (...kids) => $main.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
 const $who = document.getElementById('who');
 
 function h(tag, attrs = {}, ...kids) {
@@ -50,7 +52,7 @@ async function start() {
   if (s.setupNeeded) return showSetup(s);
   if (!s.user && s.demo) {
     if (!new URLSearchParams(location.search).has('busy')) { location.replace('/api/demo'); return; }
-    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'The demo is busy'), h('p', {}, 'Too many visits from your connection in the last hour. Try again in a little while.')));
+    show(h('section', { class: 'card narrow' }, h('h1', {}, 'The demo is busy'), h('p', {}, 'Too many visits from your connection in the last hour. Try again in a little while.')));
     return;
   }
   if (!s.user) return showLogin(s);
@@ -71,7 +73,7 @@ function showSetup(s) {
   const where = s.workspace.mode === 'selfhost'
     ? 'You’ll find the setup code in Cabover’s log, printed when it started (for Docker: docker logs cabover).'
     : 'Use the setup code you received when this workspace was created.';
-  $main.replaceChildren(h('section', { class: 'card narrow' },
+  show(h('section', { class: 'card narrow' },
     h('h1', {}, 'Set up Cabover'), h('p', { class: 'muted' }, where), form));
 }
 
@@ -93,7 +95,7 @@ function showLogin(s) {
     pkErr.textContent = '';
     try { await passkeyLogin(); start(); } catch (x) { if (x.name !== 'NotAllowedError') pkErr.textContent = x.message; }
   } }, 'Sign in with a passkey') : null;
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form,
+  show(h('section', { class: 'card narrow signin' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form,
     pk ? h('div', { class: 'or' }, h('span', {}, 'or')) : null, pk, pkErr, forgot),
     s.legal ? h('p', { class: 'muted', style: 'text-align:center;font-size:13px' }, h('a', { href: `${s.legal}/terms` }, 'Terms'), ' · ', h('a', { href: `${s.legal}/privacy` }, 'Privacy')) : null);
 }
@@ -101,7 +103,7 @@ function showLogin(s) {
 function showForgot(s) {
   const back = h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back to sign in');
   if (!s.resetByEmail) {
-    return $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+    return show(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
       h('p', {}, 'Ask the owner of this workspace to help, or if you run Cabover yourself, print a reset link with:'),
       h('p', {}, h('code', {}, 'node src/cli.js reset-link default YOUR-USERNAME')), back));
   }
@@ -110,7 +112,7 @@ function showForgot(s) {
     field('Username or email', { name: 'who', required: true, autocomplete: 'username', autofocus: true }),
     h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Email me a reset link'), done);
   onSubmit(form, async d => { done.textContent = (await post('/api/password/forgot', d)).message; });
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+  show(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
     h('p', { class: 'muted' }, 'We’ll email a link to choose a new one.'), form, back));
 }
 
@@ -123,11 +125,11 @@ function showReset(s) {
   onSubmit(form, async d => {
     await post('/api/password/reset', { token, password: d.password });
     history.replaceState(null, '', '/');
-    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? 'You’re all set' : 'Password changed'),
+    show(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? 'You’re all set' : 'Password changed'),
       h('p', { class: 'muted' }, welcome ? 'Sign in with your username and the password you just chose.' : 'Every device was signed out. Sign in with your new password.'),
       h('button', { type: 'button', onclick: () => start() }, 'Sign in')));
   });
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? `Welcome to ${s.workspace.name}` : 'Choose a new password'),
+  show(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? `Welcome to ${s.workspace.name}` : 'Choose a new password'),
     h('p', { class: 'muted' }, welcome ? 'Choose a password to finish setting up your account. Then sign in with your username and this password.' : s.workspace.name), form));
 }
 
@@ -335,7 +337,7 @@ function showCode(s, ticket) {
       start();
     } catch (x) { if (/timed out|Too many/.test(x.message)) setTimeout(() => showLogin(s), 2500); throw x; }
   });
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'One more step'), h('p', { class: 'muted' }, s.workspace.name), form,
+  show(h('section', { class: 'card narrow' }, h('h1', {}, 'One more step'), h('p', { class: 'muted' }, s.workspace.name), form,
     h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back')));
 }
 
@@ -410,7 +412,7 @@ function passwordCard() {
 // Keeps the app on the phone so it opens without signal (see /sw.js).
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || /(^|\.)localhost$/.test(location.hostname))) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
-start().catch(e => $main.replaceChildren(h('section', { class: 'card narrow' },
+start().catch(e => show(h('section', { class: 'card narrow' },
   h('h1', {}, navigator.onLine === false || e instanceof TypeError ? 'No signal' : 'Couldn’t load Cabover'),
   h('p', { class: 'error' }, navigator.onLine === false || e instanceof TypeError ? 'Cabover needs signal the first time it opens on this device. After that it works offline too.' : e.message),
   h('button', { type: 'button', onclick: () => location.reload() }, 'Try again'))));
