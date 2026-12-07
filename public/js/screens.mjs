@@ -110,7 +110,7 @@ export function home(ctx) {
   const wk = isThisYear && P.homeShows('week') && !nothing ? C.weekSummary(d, today()) : null;
 
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head(isThisYear ? 'This year so far' : `${store.year} at a glance`, ctx.session.workspace.name, yearPicker()),
+    head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, yearPicker()),
     nothing ? h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
       h('p', { style: 'margin:0' }, ctx.canWrite ? 'Tap + to log your first fuel stop, trip or expense. Have a backup? Import it in Settings.' : 'Nothing has been logged for this year yet.')) : null,
     h('section', { class: 'hero' },

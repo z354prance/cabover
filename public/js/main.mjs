@@ -141,14 +141,23 @@ function modeBtn() {
 function sideNav() {
   const nav = h('nav', { class: 'side', 'aria-label': 'Main' });
   let had = null;
-  // Students appears once the feature is on (or there are student records), so redraw when the setup changes.
+  // Redraw when Students is turned on or the business details change (name, USDOT, MC).
   const fill = () => {
     const st = P.on('students');
-    if (st === had) return; had = st;
+    const co = store.company || {};
+    const name = co.name || ctx.session.workspace.name;
+    const ids = [co.usdot ? `USDOT ${co.usdot}` : '', co.mc ? `MC ${co.mc}` : ''].filter(Boolean);
+    const key = JSON.stringify([st, name, ids, ctx.session.logo]);
+    if (key === had) return; had = key;
+    const plate = h('div', { class: 'biz' },
+      h('b', { class: 'biz-name' }, name),
+      ids.length ? h('span', { class: 'biz-ids' }, ...ids.map(t => h('span', {}, t))) : null);
     nav.replaceChildren(
-      h('div', { class: 'brand' }, ctx.session.logo
-        ? h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
-        : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
+      ctx.session.logo
+        ? h('a', { href: '#/', class: 'brand has-logo', 'aria-label': `${name} home` },
+          h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' }), plate)
+        : h('a', { href: '#/', class: 'brand', 'aria-label': `${name} home` },
+          h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), plate),
       ...NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
       ...(st ? [h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students')] : []),
       h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));

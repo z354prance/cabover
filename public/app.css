@@ -48,9 +48,15 @@ body.app-on .top{display:none}
   .side a{min-height:42px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:10px;color:inherit;text-decoration:none;font-weight:500;font-size:15px;opacity:.92}
   .side a:hover{background:color-mix(in srgb,var(--c-bg) 10%,transparent)}
   .side a[aria-current=page]{background:color-mix(in srgb,var(--c-bg) 16%,transparent);font-weight:700;opacity:1}
-  .side .brand{padding:0 8px 14px;display:flex;flex-direction:column;gap:6px}
-  .side .brand img{width:180px;height:auto}
-  .side .brand span{font-size:13px;opacity:.85}
+  .side .brand{padding:4px 8px 16px;margin-bottom:6px;display:flex;flex-direction:column;align-items:flex-start;gap:12px;color:inherit;text-decoration:none;border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent);min-height:0}
+  .side a.brand,.side a.brand:hover{opacity:1;background:none}
+  .side .brand img{width:136px;height:auto}
+  .side .brand.has-logo{flex-direction:row;align-items:center;gap:12px}
+  .side .brand.has-logo img.biz-logo{width:52px;height:52px;flex:none;border-radius:12px}
+  .side .biz{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .side .biz-name{font-family:var(--f-display,inherit);font-size:18px;font-weight:800;line-height:1.15;letter-spacing:-.01em;overflow-wrap:anywhere}
+  .side .brand:not(.has-logo) .biz-name{font-size:17px}
+  .side .biz-ids{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;opacity:.72;font-variant-numeric:tabular-nums}
   .side .sect{padding:14px 12px 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.7}
   .side .grow{margin-top:auto}
   .app-main{padding:28px clamp(20px,3vw,40px) 40px}
@@ -577,7 +583,7 @@ body:has(.entry) .toast{bottom:100px}
 .fxpic .pm,.minis.two .pm{grid-template-columns:110px minmax(0,1fr) auto}
 .demo-bar .demo-acts{display:flex;gap:8px}
 .demo-bar a:not(.button){color:inherit;font-weight:700}
-@media (min-width:900px) and (max-height:820px){.side a{min-height:36px;font-size:14.5px}.side .brand img{width:150px}.side .brand{padding-bottom:8px}}
+@media (min-width:900px) and (max-height:820px){.side a{min-height:36px;font-size:14.5px}.side .brand img{width:120px}.side .brand{padding-bottom:8px}}
 /* Needs a look: one short rolling strip */
 .ticker{display:flex;align-items:stretch;min-height:44px;border:1px solid var(--c-line);border-radius:999px;background:var(--c-panel);overflow:hidden}
 .tk-label{flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 16px;background:var(--c-ink);color:var(--c-bg);font-weight:700;font-size:13.5px;white-space:nowrap}
