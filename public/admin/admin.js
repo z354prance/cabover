@@ -91,9 +91,11 @@ async function dashboard() {
       tile('Email', H.email.configured ? (H.email.lastError ? 'Failing' : 'Working') : 'Not set up', H.email.lastError ? ago(H.email.lastError.ts) : '', H.email.configured && !H.email.lastError ? 'good' : 'bad'),
       tile('Stripe', H.stripe.configured ? 'Connected' : 'Not set up', H.stripe.lastEvent ? `last event ${ago(H.stripe.lastEvent)}` : 'no events yet', H.stripe.configured ? 'good' : ''),
       tile('Caddy', caddy ? (caddy.ok ? 'Answering' : 'Not answering') : (H.proxy.enabled ? 'Hook set up' : 'Not set up'), caddy?.ok ? `${caddy.routes} customer routes` : caddy?.error || '', caddy ? (caddy.ok ? 'good' : 'bad') : ''),
-      H.backup ? tile('Backups', H.backup.lastOk ? ago(H.backup.lastOk.at) : 'None yet',
-        [H.backup.lastOk ? bytes(H.backup.lastOk.size) : '', H.backup.offsite.length ? `offsite: ${H.backup.offsite.join(' + ')}` : 'this server only', `${H.backup.kept} kept`].filter(Boolean).join(' · '),
-        H.backup.last && !H.backup.last.ok ? 'bad' : H.backup.lastOk ? 'good' : '') : null,
+      H.backup ? (H.backup.destinations.length
+        ? tile('Backups', H.backup.lastOk ? ago(H.backup.lastOk.at) : 'None yet',
+          [`to ${H.backup.destinations.join(' + ')}`, H.backup.lastOk ? `${H.backup.lastOk.files} receipts` : ''].filter(Boolean).join(' · '),
+          H.backup.last && !H.backup.last.ok ? 'bad' : H.backup.lastOk ? 'good' : '')
+        : tile('Backups', 'Off', 'no offsite place set', 'bad')) : null,
       tile('Server', `up ${dur(H.uptime)}`, `v${H.version} · Node ${H.node} · ${bytes(H.memory)} RAM · load ${H.load.toFixed(2)}/${H.cpus}`)),
     h('section', { class: 'panel' }, h('h2', {}, 'Workspaces'),
       h('div', { class: 'scroll' }, h('table', { class: 'grid' },
@@ -120,7 +122,7 @@ async function dashboard() {
     h('section', { class: 'panel' }, h('h2', {}, 'Tools'),
       h('div', { class: 'row' }, testTo, h('button', { type: 'button', class: 'small-btn', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'small-btn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now'),
+        H.backup?.destinations.length ? h('button', { type: 'button', class: 'small-btn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now') : null,
         h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'proxy-sync-all' }, e.currentTarget) }, 'Re-add every route to Caddy'),
         h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'prune-signups' }, e.currentTarget) }, 'Clear old unpaid sign-ups'),
         h('button', { type: 'button', class: 'danger small-btn', onclick: e => { if (confirm('Restart Cabover now? Everyone is disconnected for a few seconds.')) act({ action: 'restart' }, e.currentTarget); } }, 'Restart Cabover'))),

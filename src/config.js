@@ -26,13 +26,14 @@ function loadConfig(env = process.env) {
     accessKey: env.BACKUP_S3_ACCESS_KEY || '', secretKey: env.BACKUP_S3_SECRET_KEY || '', prefix: env.BACKUP_S3_PREFIX || 'cabover/',
   } : null;
   if (s3 && (!s3.endpoint || !s3.accessKey || !s3.secretKey)) throw new Error('With BACKUP_S3_BUCKET set, also set BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY.');
+  for (const old of ['BACKUP_DIR', 'BACKUP_KEEP', 'BACKUP_CMD']) if (env[old]) throw new Error(`${old} is no longer used: backups only go offsite now (BACKUP_S3_* or BACKUP_TO_DIR).`);
   const backup = {
-    dir: path.resolve(env.BACKUP_DIR || path.join(dataDir, 'backups')),
-    keep: int(env.BACKUP_KEEP, 7, 1, 365, 'BACKUP_KEEP'),
+    toDir: env.BACKUP_TO_DIR ? path.resolve(env.BACKUP_TO_DIR) : '',
     keepRemote: int(env.BACKUP_KEEP_REMOTE, 30, 1, 3650, 'BACKUP_KEEP_REMOTE'),
     everyHours: int(env.BACKUP_EVERY_HOURS, 24, 0, 24 * 30, 'BACKUP_EVERY_HOURS'),
-    passphrase: env.BACKUP_PASSPHRASE || '', cmd: env.BACKUP_CMD || '', s3,
+    passphrase: env.BACKUP_PASSPHRASE || '', s3,
   };
+  if (backup.toDir && (backup.toDir === dataDir || backup.toDir.startsWith(dataDir + path.sep))) throw new Error('BACKUP_TO_DIR can’t be inside DATA_DIR: it should be a folder on another machine (a mounted share).');
   return {
     host: env.HOST || '',
     backup,

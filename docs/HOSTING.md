@@ -133,32 +133,49 @@ Docker's `restart: unless-stopped` (in `docker-compose.yml`), or any other syste
 
 ## 6. Backups
 
-Cabover backs itself up every 24 hours (`BACKUP_EVERY_HOURS`, 0 turns it off): every workspace, its receipt files and
-the list of customers, in one encrypted file (`cabover-<date>.cbk`). It keeps the newest 7 (`BACKUP_KEEP`) in
-`DATA_DIR/backups` (`BACKUP_DIR`). The dashboard shows the last backup, has a **Back up now** button, and warns when a
-backup fails, is overdue, or only exists on this server.
-
-**The master key is never in a backup.** Restoring needs the backup file *and* the master key, so keep a copy of the
-key in your password manager. With `BACKUP_PASSPHRASE` set, backups are locked with that phrase instead, and
-restoring needs both.
-
-**Offsite.** A copy on the same server won't survive losing the server. When there's a place for them, set either:
+Backups only run once there's somewhere **offsite** to send them; a copy on the same server doesn't survive losing the
+server. Until then the dashboard shows **Backups are off**. Set either (or both):
 
 - an S3-compatible bucket: `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`,
-  `BACKUP_S3_SECRET_KEY` (optional `BACKUP_S3_PREFIX`, default `cabover/`; `BACKUP_KEEP_REMOTE`, default 30).
-  Backblaze B2, Cloudflare R2, Wasabi and AWS S3 all work. Give the key access to that one bucket only.
-- `BACKUP_CMD`: a program run with the backup file's path, e.g. a script that calls `rsync` or `rclone`. It runs
-  inside the container, so the tool must be there too; the bucket settings need nothing extra.
+  `BACKUP_S3_SECRET_KEY` (optional `BACKUP_S3_PREFIX`, default `cabover/`). Backblaze B2, Cloudflare R2, Wasabi and
+  AWS S3 all work. Give the key access to that one bucket only.
+- `BACKUP_TO_DIR`: a folder that's really on another machine (a mounted NAS share, sshfs, an rclone mount).
 
-The files are encrypted before they leave, so the bucket's owner can't read them.
+Every `BACKUP_EVERY_HOURS` (default 24) Cabover sends:
 
-**Restore:**
+- `snapshots/cabover-<time>.cbk`: every database (customers, billing, each workspace's records and logins). Small.
+  The newest `BACKUP_KEEP_REMOTE` (default 30) are kept.
+- `files/<workspace>/<file>`: receipt files, **each sent once**. Receipts never change, so a daily run only sends the
+  day's new ones. A receipt deleted in Cabover stays offsite until no kept snapshot can need it, then it's removed.
+
+Everything is encrypted before it leaves, so the bucket's owner can't read it. **The master key is never sent.**
+Restoring needs the backups *and* the master key, so keep a copy of the key in your password manager. With
+`BACKUP_PASSPHRASE` set, backups are locked with that phrase instead, and restoring needs both.
+
+The dashboard shows the last backup, has **Back up now**, and warns when a backup fails or is overdue.
+
+**Restore** into an empty folder, then start Cabover on it:
 
 ```
 node src/cli.js backup-list
-node src/cli.js backup-restore data/backups/cabover-2026-12-06T08-00-00.cbk /srv/cabover-restored
+node src/cli.js backup-restore latest /srv/cabover-restored
+node src/cli.js backup-restore latest /srv/cabover-restored --from /mnt/downloaded-bucket   # a downloaded copy
 # then start Cabover with DATA_DIR=/srv/cabover-restored and the same master key
 ```
+
+## 6b. What customers can take with them
+
+Owners see a **Your data** card in Settings, which keeps working while their workspace is read-only:
+
+- **Download a backup**: a zip with every record as readable JSON and the receipt photos as uploaded. **Restore**
+  puts one back.
+- **Download self-host package**: their own copy of Cabover, with only what one business needs (no sign-up,
+  billing, routing, admin dashboard or other customers). It holds their records, receipts, logins and branding,
+  re-encrypted under a brand-new master key, plus instructions for running it on a computer (`start.cmd` /
+  `start.sh`, needs Node.js 22+) or with Docker. It doesn't link back to this repository; it's complete source by
+  itself under the AGPL.
+
+Each download is noted in the dashboard's events.
 
 ## 7. Podman (recommended on the server)
 

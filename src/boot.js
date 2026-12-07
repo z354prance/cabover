@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
 const http = require('node:http');
 const { loadConfig } = require('./config');
 const { loadMasterKey } = require('./keys');
@@ -6,7 +8,6 @@ const { Control } = require('./control');
 const { WorkspacePool } = require('./workspace');
 const { Accounts } = require('./auth');
 const { createApp } = require('./app');
-const { createBackups } = require('./backup');
 
 /** Opens the data, prepares self-hosted mode, and returns an HTTP server that isn't listening yet. */
 function boot(env = process.env, log = console.log) {
@@ -31,9 +32,11 @@ function boot(env = process.env, log = console.log) {
   opsLog.note = (...a) => { print(...a); control.addLog('info', text(a)); };
   opsLog.warn = (...a) => { print(...a); control.addLog('warn', text(a)); };
   opsLog.error = (...a) => { print(...a); control.addLog('error', text(a)); };
-  const backups = createBackups({ config, control, pool, log: opsLog });
+  // Backups and the hosted-only parts aren't in a single-business package; load them only when present.
+  const hasBackups = fs.existsSync(path.join(__dirname, 'backup.js'));
+  const backups = hasBackups ? require('./backup').createBackups({ config, control, pool, log: opsLog }) : null;
   const handler = createApp({ config, control, pool, log, backups });
-  const stopBackups = env.CABOVER_NO_SCHEDULE === '1' ? () => {} : backups.schedule();
+  const stopBackups = !backups || env.CABOVER_NO_SCHEDULE === '1' ? () => {} : backups.schedule();
   const server = http.createServer(handler);
   server.headersTimeout = 30e3;
   server.requestTimeout = 120e3;

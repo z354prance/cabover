@@ -1,0 +1,8 @@
+{
+  "name": "cabover",
+  "private": true,
+  "description": "Cabover for {{BUSINESS}}",
+  "license": "AGPL-3.0-only",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node src/index.js" }
+}

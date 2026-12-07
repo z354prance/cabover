@@ -9,6 +9,9 @@ COPY package.json entrypoint.sh ./
 COPY src ./src
 COPY public ./public
 COPY brand ./brand
+# The single-business package customers can download (Settings, Self-host package).
+COPY selfhost-kit ./selfhost-kit
+COPY LICENSE ./
 RUN chmod +x /app/entrypoint.sh && mkdir -p /data
 VOLUME /data
 EXPOSE 8080

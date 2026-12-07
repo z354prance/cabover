@@ -5,9 +5,6 @@ const { loadMasterKey } = require('./keys');
 const { Control, STATUSES } = require('./control');
 const { WorkspacePool } = require('./workspace');
 const { Accounts } = require('./auth');
-const { createProxyHook } = require('./proxy');
-const { issueAdminSetupCode } = require('./admin');
-const { createBackups, restore } = require('./backup');
 
 const USAGE = `Usage: node src/cli.js <command>
   list                              List workspaces
@@ -15,9 +12,11 @@ const USAGE = `Usage: node src/cli.js <command>
   setup-code <slug>                 Print a new setup code (only while it has no users)
   status <slug> <${STATUSES.join('|')}>   Change a workspace's status
   reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")
-  backup-now                        Make an encrypted backup now (and send it offsite if set up)
-  backup-list                       List the backups kept on this server
-  backup-restore <file> <new-dir>   Unpack a backup into an empty folder to use as DATA_DIR (needs the master key)
+  backup-now                        Send an encrypted backup offsite now (needs BACKUP_S3_* or BACKUP_TO_DIR)
+  backup-list                       List the backup snapshots offsite
+  backup-restore <snapshot|latest> <new-dir> [--from <folder>]
+                                    Restore a snapshot and its receipts into an empty folder to use as DATA_DIR
+                                    (needs the master key; --from reads a downloaded copy instead of the bucket)
   admin-setup                       Print a one-hour code to create an admin dashboard account (hosted mode)
   proxy-sync <slug|--all> [remove]  Run the reverse proxy step (Caddy / PROXY_HOOK_CMD / PROXY_HOOK_URL) for a workspace,
                                     or --all to add every open workspace (e.g. after rebuilding the proxy)`;
@@ -48,32 +47,44 @@ function main(argv, env = process.env, out = console.log) {
       out(code ? `Setup code (valid 7 days): ${code}` : 'That workspace already has an owner; use a password reset instead.');
       return code ? 0 : 1;
     }
+    const { createBackups, restore } = cmd.startsWith('backup') ? require('./backup') : {};
     if (cmd === 'backup-now') {
       const b = createBackups({ config, control, pool, log: out });
       keepOpen = true; // the databases stay open until the backup is done
       return (async () => {
         try {
           const st = await b.run('command line');
-          out(st.ok ? `Saved ${st.name} (${Math.round(st.size / 1024)} KB) in ${b.dir}${st.offsite ? ' and sent it offsite' : ''}.` : `Backup failed: ${st.error || st.shipped.filter(x => !x.ok).map(x => x.error).join('; ')}`);
+          out(st.ok ? `Sent ${st.name} to ${b.destinations.join(' + ')}: ${st.newFiles} new receipt files (${Math.round(st.newBytes / 1024)} KB), ${st.files} in all.` : `Backup failed: ${st.error || st.shipped.filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; ')}`);
           return st.ok ? 0 : 1;
         } finally { pool.closeAll(); control.close(); }
       })();
     }
-    if (cmd === 'backup-list') {
+    if (cmd === 'backup-list' || cmd === 'backup-restore') {
       const b = createBackups({ config, control, pool, log: out });
-      const list = b.listLocal();
-      if (!list.length) out(`No backups in ${b.dir} yet.`);
-      for (const f of list) out(`${f.name}  ${Math.round(f.size / 1024)} KB`);
-      return 0;
-    }
-    if (cmd === 'backup-restore') {
-      const n = restore(slug, rest[0], { masterKey: control.masterKey, passphrase: config.backup.passphrase });
-      out(`Restored ${n} files into ${rest[0]}. Copy your master key there (master.key) or set MASTER_KEY_FILE, then start Cabover with DATA_DIR=${rest[0]}.`);
-      return 0;
+      const fromAt = rest.indexOf('--from'), fromDir = fromAt >= 0 ? rest[fromAt + 1] : null;
+      const into = rest.filter((_, i) => i !== fromAt && i !== fromAt + 1)[0];
+      if (!b.configured && !fromDir) throw new Error('No offsite destination is set up (BACKUP_S3_* or BACKUP_TO_DIR). For a downloaded copy, use --from <folder>.');
+      keepOpen = true;
+      return (async () => {
+        try {
+          if (cmd === 'backup-list') {
+            const list = await b.listSnapshots();
+            if (!list.length) out('No backup snapshots offsite yet.');
+            for (const n of list) out(n);
+            return 0;
+          }
+          if (!slug || !into) throw new Error('Usage: backup-restore <snapshot|latest> <new-dir> [--from <folder>]');
+          const r = await restore({ from: fromDir || b.firstDestination, snapshot: slug, intoDir: into, masterKey: control.masterKey, passphrase: config.backup.passphrase });
+          out(`Restored ${r.snapshot}: ${r.databases} databases and ${r.files} receipt files into ${into}.`);
+          if (r.missing.length) out(`${r.missing.length} receipt files couldn’t be restored:\n  ${r.missing.slice(0, 20).join('\n  ')}`);
+          out(`Start Cabover with DATA_DIR=${into} and the same master key (MASTER_KEY_FILE).`);
+          return r.missing.length ? 1 : 0;
+        } finally { pool.closeAll(); control.close(); }
+      })();
     }
     if (cmd === 'admin-setup') {
       if (config.mode !== 'hosted') throw new Error('The admin dashboard is part of hosted mode (CABOVER_MODE=hosted).');
-      out(`Open https://admin.${config.baseDomain} and enter this code within an hour: ${issueAdminSetupCode(control)}`);
+      out(`Open https://admin.${config.baseDomain} and enter this code within an hour: ${require('./admin').issueAdminSetupCode(control)}`);
       out('You will also need an authenticator app (Google Authenticator, Authy, 1Password, Bitwarden…).');
       return 0;
     }
@@ -103,7 +114,7 @@ function main(argv, env = process.env, out = console.log) {
   }
 
   async function proxyStep(action, slug) {
-    const hook = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log: out, retryDelayMs: 500 });
+    const hook = require('./proxy').createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log: out, retryDelayMs: 500 });
     if (!hook.enabled) { out('No proxy step is set up (PROXY_HOOK_CMD or PROXY_HOOK_URL).'); return 1; }
     const host = config.mode === 'hosted' ? `${slug}.${config.baseDomain}` : 'localhost';
     const r = await hook[action](slug, host, url(slug));

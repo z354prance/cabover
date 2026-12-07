@@ -55,11 +55,10 @@ npm test
 | `CADDY_ADMIN_URL`, `CADDY_UPSTREAM`, `CADDY_SERVER` | (none) | Hosted mode: add each new workspace's address to Caddy through its admin API. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `PROXY_HOOK_CMD`, `PROXY_HOOK_URL`, `PROXY_HOOK_SECRET` | (none) | Hosted mode: tell your reverse proxy about each new workspace address. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `HOST` | all addresses | Address to listen on. `127.0.0.1` when only a reverse proxy on the same machine should reach it |
-| `BACKUP_EVERY_HOURS` | `24` | Automatic encrypted backups; `0` turns them off |
-| `BACKUP_DIR`, `BACKUP_KEEP` | `DATA_DIR/backups`, `7` | Where backups are kept on this machine, and how many |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`, `BACKUP_S3_PREFIX` | (none) | Encrypted, incremental offsite backups to an S3-compatible bucket (B2, R2, Wasabi, AWS). Backups are off until this or `BACKUP_TO_DIR` is set |
+| `BACKUP_TO_DIR` | (none) | Offsite backups to a mounted folder on another machine (NAS share, sshfs, rclone mount) |
+| `BACKUP_EVERY_HOURS`, `BACKUP_KEEP_REMOTE` | `24`, `30` | How often to back up, and how many snapshots to keep offsite |
 | `BACKUP_PASSPHRASE` | (none) | Lock backups with a passphrase instead of the master key (restoring needs both) |
-| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`, `BACKUP_S3_PREFIX`, `BACKUP_KEEP_REMOTE` | (none) | Also send each backup to an S3-compatible bucket (B2, R2, Wasabi, AWS) |
-| `BACKUP_CMD` | (none) | Also run this program with each backup file's path (e.g. an rclone or rsync script) |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
 Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.

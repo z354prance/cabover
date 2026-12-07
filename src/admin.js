@@ -116,9 +116,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       proxy: { enabled: proxy.enabled, caddy: caddy ? { ok: caddy.ok, error: caddy.error || null, routes: caddy.routes?.length ?? null } : null },
       masterKeyInData: keyInData,
       backup: backups ? {
-        last: backups.status(), lastOk: backups.lastOk(), everyHours: config.backup.everyHours, dir: config.backup.dir,
-        offsite: [config.backup.s3 ? 'bucket' : null, config.backup.cmd ? 'command' : null].filter(Boolean),
-        kept: backups.listLocal().length, passphrase: !!config.backup.passphrase,
+        last: backups.status(), lastOk: backups.lastOk(), everyHours: config.backup.everyHours,
+        destinations: backups.destinations, passphrase: !!config.backup.passphrase,
       } : null,
     };
     return { health, workspaces, signups, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
@@ -142,11 +141,11 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       add('warn', 'No Stripe events in a week', 'People started checkout, but Stripe hasn’t sent any events. Check the webhook endpoint and STRIPE_WEBHOOK_SECRET.');
     const bk = health.backup;
     if (bk) {
-      const fix = { action: 'backup-now', label: 'Back up now' };
-      if (!bk.everyHours) add('warn', 'Automatic backups are off', 'BACKUP_EVERY_HOURS is 0.', fix);
+      const fix = bk.destinations.length ? { action: 'backup-now', label: 'Back up now' } : null;
+      if (!bk.destinations.length) add('warn', 'Backups are off', 'Nothing is backed up until there’s an offsite place for it. Set BACKUP_S3_* (a bucket such as Backblaze B2 or Cloudflare R2) or BACKUP_TO_DIR (a mounted share).');
+      else if (!bk.everyHours) add('warn', 'Automatic backups are off', 'BACKUP_EVERY_HOURS is 0.', fix);
       if (bk.last && !bk.last.ok) add('error', 'The last backup had a problem', bk.last.error || (bk.last.shipped || []).filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; '), fix);
-      else if (bk.everyHours && health.uptime > 3600e3 && (!bk.lastOk || now - bk.lastOk.at > 2 * bk.everyHours * 3600e3)) add('error', bk.lastOk ? 'Backups are overdue' : 'No backup yet', bk.lastOk ? `Last good backup ${Math.round((now - bk.lastOk.at) / 3600e3)} hours ago.` : 'Nothing has been backed up since Cabover started.', fix);
-      if (!bk.offsite.length) add('warn', 'Backups stay on this server', `They’re saved in ${bk.dir}, which won’t help if the server is lost. Set BACKUP_S3_* (a bucket) or BACKUP_CMD (e.g. rclone) once there’s a place for them.`);
+      else if (bk.destinations.length && bk.everyHours && health.uptime > 3600e3 && (!bk.lastOk || now - bk.lastOk.at > 2 * bk.everyHours * 3600e3)) add('error', bk.lastOk ? 'Backups are overdue' : 'No backup yet', bk.lastOk ? `Last good backup ${Math.round((now - bk.lastOk.at) / 3600e3)} hours ago.` : 'Nothing has been backed up since Cabover started.', fix);
     }
     const otherErrors = errors24.filter(l => !/email failed|backup/.test(l.msg));
     if (otherErrors.length) add('warn', `${otherErrors.length} error${otherErrors.length > 1 ? 's' : ''} logged in the last day`, otherErrors[0].msg.split('\n')[0]);
@@ -207,7 +206,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         if (!backups) throw userError('Backups aren’t available.', 409);
         audit(op, 'backup requested');
         const st = await backups.run('admin dashboard');
-        return { ok: st.ok, message: st.ok ? `Backup ${st.name} saved (${Math.round(st.size / 1024)} KB)${st.offsite ? ' and sent offsite' : ' on this server'}.` : `Backup problem: ${st.error || st.shipped.filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; ')}` };
+        return { ok: st.ok, message: st.ok ? `Backup sent to ${backups.destinations.join(' + ')}: ${st.newFiles} new receipt file${st.newFiles === 1 ? '' : 's'} (${Math.round(st.newBytes / 1024)} KB), ${st.files} in all.` : `Backup problem: ${st.error || st.shipped.filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; ')}` };
       }
       case 'prune-signups': {
         const n = control.pruneSignups(30 * 864e5);

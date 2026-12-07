@@ -11,97 +11,130 @@ const { Control } = require('../src/control');
 const { WorkspacePool } = require('../src/workspace');
 
 const OWNER = { username: 'jerry', password: 'long enough password' };
+const tmp = t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-bk-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+const walk = d => fs.readdirSync(d, { recursive: true }).filter(f => fs.statSync(path.join(d, f)).isFile());
+async function receipt(web, bytes) {
+  const r = await web.raw('/api/files', { method: 'POST', body: bytes, headers: { 'Content-Type': 'image/webp', 'X-File-Name': 'r.webp' } });
+  return JSON.parse(r.text).id;
+}
 
-test('backup: encrypted, restorable with the master key, tamper-evident, pruned', async t => {
-  const s = await start({ BACKUP_KEEP: '2', CABOVER_NO_SCHEDULE: '1' });
+test('backups are off without an offsite destination', async t => {
+  const s = await start({ CABOVER_NO_SCHEDULE: '1' });
+  t.after(s.stop);
+  const st = await s.app.backups.run('test');
+  assert.equal(st.skipped, true);
+  assert.equal(s.app.backups.configured, false);
+  assert.ok(!fs.existsSync(path.join(s.dataDir, 'backups')), 'nothing written on the server');
+  assert.throws(() => require('../src/config').loadConfig({ DATA_DIR: s.dataDir, BACKUP_TO_DIR: path.join(s.dataDir, 'x') }), /can’t be inside DATA_DIR/);
+  assert.throws(() => require('../src/config').loadConfig({ BACKUP_DIR: '/tmp/x' }), /no longer used/);
+});
+
+test('backups: incremental receipts, encrypted, restorable, deleted receipts pruned later', async t => {
+  const off = tmp(t);
+  const s = await start({ CABOVER_NO_SCHEDULE: '1', BACKUP_TO_DIR: off, BACKUP_KEEP_REMOTE: '2' });
   t.after(s.stop);
   const web = s.client();
   await web.post('/api/setup', { ...OWNER, code: s.app.setupCodes.default });
   await web.put('/api/doc?p=years/2026/trips/t1', { trip: 'MARKER-TRIP-777', revenue: 1234 });
-  const st = await s.app.backups.run('test');
-  assert.equal(st.ok, true, JSON.stringify(st));
-  assert.equal(st.offsite, false);
-  const file = path.join(s.app.backups.dir, st.name);
-  const raw = fs.readFileSync(file);
-  assert.ok(raw.subarray(0, 11).equals(Buffer.from('CABOVERBK1\n')));
-  assert.ok(!raw.includes('MARKER-TRIP-777') && !raw.includes('jerry') && !raw.includes('SQLite format'), 'nothing readable in the file');
+  const photo = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.from('MARKER-PHOTO-BYTES'.repeat(50))]);
+  const f1 = await receipt(web, photo);
+  assert.match(f1 || '', /^[a-f0-9]{24}$/);
 
-  // Restore into a new folder and open it with the same master key.
-  const into = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-restore-'));
-  t.after(() => fs.rmSync(into, { recursive: true, force: true }));
-  const n = restore(file, into, { masterKey: s.app.control.masterKey });
-  assert.ok(n >= 2);
-  assert.ok(!fs.existsSync(path.join(into, 'master.key')), 'the master key is never in a backup');
+  let st = await s.app.backups.run('test');
+  assert.equal(st.ok, true, JSON.stringify(st));
+  assert.equal(st.newFiles, 1);
+  const files1 = walk(off);
+  assert.ok(files1.some(f => f.startsWith('snapshots/cabover-')));
+  assert.ok(files1.includes(`files/${s.app.control.bySlug('default').id}/${f1}`));
+  for (const f of files1) {
+    const raw = fs.readFileSync(path.join(off, f));
+    assert.ok(!raw.includes('MARKER') && !raw.includes('jerry') && !raw.includes('SQLite format'), `${f} is unreadable`);
+  }
+
+  // Second run: no new receipts sent; a new receipt is sent alone.
+  await new Promise(r => setTimeout(r, 1100));
+  st = await s.app.backups.run('test');
+  assert.equal(st.newFiles, 0);
+  const f2 = await receipt(web, Buffer.from('second receipt'));
+  await new Promise(r => setTimeout(r, 1100));
+  st = await s.app.backups.run('test');
+  assert.equal(st.newFiles, 1);
+  assert.equal(st.files, 2);
+  assert.equal(walk(path.join(off, 'snapshots')).length, 2, 'BACKUP_KEEP_REMOTE snapshots kept');
+
+  // Restore the latest into a new folder; the data and the receipt photo come back.
+  const into = path.join(tmp(t), 'restored');
+  const r = await restore({ from: off, intoDir: into, masterKey: s.app.control.masterKey });
+  assert.equal(r.files, 2); assert.deepEqual(r.missing, []);
+  assert.ok(!walk(into).some(f => /master\.key/.test(f)), 'the master key is never in a backup');
   const c = new Control(into, s.app.control.masterKey);
   const pool = new WorkspacePool(c);
   const ws = pool.get(c.bySlug('default'));
   assert.equal(ws.getDoc('years/2026/trips/t1').trip, 'MARKER-TRIP-777');
+  assert.ok(ws.getFile(f1).bytes.equals(photo));
   pool.closeAll(); c.close();
 
-  // Wrong key, damage and truncation are caught.
-  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-restore-'));
-  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
-  assert.throws(() => restore(file, other, { masterKey: Buffer.alloc(32, 7) }), /wrong master key/);
-  const cut = file + '.cut'; fs.writeFileSync(cut, raw.subarray(0, raw.length - 40));
-  assert.throws(() => restore(cut, other, { masterKey: s.app.control.masterKey }), /incomplete|wrong master key/);
-  fs.rmSync(cut);
-  assert.throws(() => restore(file, into, { masterKey: s.app.control.masterKey }), /isn’t empty/);
+  // Wrong key and damage are caught.
+  await assert.rejects(restore({ from: off, intoDir: path.join(tmp(t), 'x'), masterKey: Buffer.alloc(32, 7) }), /wrong master key/);
+  const snap = walk(path.join(off, 'snapshots')).sort().pop(), sp = path.join(off, 'snapshots', snap);
+  const good = fs.readFileSync(sp); fs.writeFileSync(sp, good.subarray(0, good.length - 40));
+  await assert.rejects(restore({ from: off, intoDir: path.join(tmp(t), 'y'), masterKey: s.app.control.masterKey }), /incomplete|damaged/);
+  fs.writeFileSync(sp, good);
 
-  // Only BACKUP_KEEP files stay.
-  await s.app.backups.run('test'); await new Promise(r => setTimeout(r, 1100)); await s.app.backups.run('test');
-  await new Promise(r => setTimeout(r, 1100)); await s.app.backups.run('test');
-  assert.equal(s.app.backups.listLocal().length, 2);
-  assert.equal(s.app.control.getKV('backup_last').ok, true);
+  // A deleted receipt stays offsite while older snapshots may need it, then goes.
+  await web.raw(`/api/files/${f2}`, { method: 'DELETE' });
+  await s.app.backups.run('test');
+  const wsId = s.app.control.bySlug('default').id;
+  assert.ok(fs.existsSync(path.join(off, 'files', wsId, f2)), 'kept for now');
+  s.app.control.db.prepare('UPDATE backup_gone SET since=0').run();
+  await new Promise(r2 => setTimeout(r2, 1100));
+  await s.app.backups.run('test');
+  assert.ok(!fs.existsSync(path.join(off, 'files', wsId, f2)), 'removed once no snapshot needs it');
+  assert.ok(fs.existsSync(path.join(off, 'files', wsId, f1)));
 });
 
-test('backup: passphrase mode, offsite bucket and command, failures reported', async t => {
-  const puts = [], deletes = [];
+test('backups: S3 bucket destination, passphrase, failures reported', async t => {
+  const store = new Map();
   const bucket = http.createServer((req, res) => {
-    let size = 0; req.on('data', d => { size += d.length; }); req.on('end', () => {
-      assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKID\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=content-length;host;x-amz-content-sha256;x-amz-date|^AWS4-HMAC-SHA256 Credential=AKID\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date/);
-      if (req.method === 'PUT') { puts.push({ url: req.url, size }); return res.end(); }
-      if (req.method === 'GET') { res.setHeader('Content-Type', 'application/xml'); return res.end(`<ListBucketResult>${['cabover/cabover-2020-01-01T00-00-00.cbk', ...puts.map(p => decodeURIComponent(p.url.replace('/bk/', '')))].map(k => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>`); }
-      if (req.method === 'DELETE') { deletes.push(req.url); return res.end(); }
-      res.statusCode = 400; res.end();
+    const chunks = []; req.on('data', d => chunks.push(d)); req.on('end', () => {
+      assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKID\/\d{8}\/auto\/s3\/aws4_request, SignedHeaders=[a-z0-9;-]+, Signature=[a-f0-9]{64}$/);
+      const u = new URL(req.url, 'http://x'), key = decodeURIComponent(u.pathname.replace(/^\/bk\//, ''));
+      if (req.method === 'PUT') { store.set(key, Buffer.concat(chunks)); return res.end(); }
+      if (req.method === 'DELETE') { store.delete(key); res.statusCode = 204; return res.end(); }
+      if (req.method === 'GET' && u.searchParams.get('list-type')) {
+        const keys = [...store.keys()].filter(k => k.startsWith(u.searchParams.get('prefix'))).sort();
+        // Two pages, to check continuation.
+        const startAt = Number(u.searchParams.get('continuation-token') || 0), page = keys.slice(startAt, startAt + 1), more = startAt + 1 < keys.length;
+        return res.end(`<ListBucketResult>${page.map(k => `<Contents><Key>${k.replace(/&/g, '&amp;')}</Key></Contents>`).join('')}<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${startAt + 1}</NextContinuationToken>` : ''}</ListBucketResult>`);
+      }
+      if (req.method === 'GET' && store.has(key)) return res.end(store.get(key));
+      res.statusCode = 404; res.end('<Error>NoSuchKey</Error>');
     });
   });
   await new Promise(r => bucket.listen(0, '127.0.0.1', r));
   t.after(() => new Promise(r => bucket.close(r)));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-bkcmd-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const got = path.join(dir, 'got.txt'), cmd = path.join(dir, 'ship.sh');
-  fs.writeFileSync(cmd, `#!/bin/sh\necho "$1" > ${got}\n`, { mode: 0o755 });
-
-  const s = await start({
-    CABOVER_NO_SCHEDULE: '1', BACKUP_PASSPHRASE: 'correct horse battery staple', BACKUP_CMD: cmd, BACKUP_KEEP_REMOTE: '1',
-    BACKUP_S3_ENDPOINT: `http://127.0.0.1:${bucket.address().port}`, BACKUP_S3_REGION: 'auto', BACKUP_S3_BUCKET: 'bk', BACKUP_S3_ACCESS_KEY: 'AKID', BACKUP_S3_SECRET_KEY: 'secret',
-  });
+  const env = { CABOVER_NO_SCHEDULE: '1', BACKUP_PASSPHRASE: 'correct horse battery staple',
+    BACKUP_S3_ENDPOINT: `http://127.0.0.1:${bucket.address().port}`, BACKUP_S3_REGION: 'auto', BACKUP_S3_BUCKET: 'bk', BACKUP_S3_ACCESS_KEY: 'AKID', BACKUP_S3_SECRET_KEY: 'secret' };
+  const s = await start(env);
   t.after(s.stop);
-  const st = await s.app.backups.run('test');
+  const web = s.client();
+  await web.post('/api/setup', { ...OWNER, code: s.app.setupCodes.default });
+  await receipt(web, Buffer.from('a')); await receipt(web, Buffer.from('b'));
+  let st = await s.app.backups.run('test');
   assert.equal(st.ok, true, JSON.stringify(st));
-  assert.equal(st.offsite, true);
-  assert.equal(puts.length, 1);
-  assert.match(puts[0].url, /^\/bk\/cabover\/cabover-.*\.cbk$/);
-  assert.equal(puts[0].size, st.size);
-  assert.ok(deletes.some(u => /2020-01-01/.test(u)), 'old remote backups are removed (keep 1)');
-  assert.equal(fs.readFileSync(got, 'utf8').trim(), path.join(s.app.backups.dir, st.name));
+  assert.equal(st.newFiles, 2);
+  st = await s.app.backups.run('test');
+  assert.equal(st.newFiles, 0, 'paged listing finds what is already there');
+  assert.ok([...store.keys()].every(k => k.startsWith('cabover/')));
 
-  // Needs the passphrase to restore, not just the master key.
-  const into = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-restore-'));
-  t.after(() => fs.rmSync(into, { recursive: true, force: true }));
-  const file = path.join(s.app.backups.dir, st.name);
-  assert.throws(() => restore(file, into, { masterKey: s.app.control.masterKey }), /BACKUP_PASSPHRASE/);
-  assert.ok(restore(file, into, { masterKey: s.app.control.masterKey, passphrase: 'correct horse battery staple' }) >= 2);
+  const s3 = s3Client(s.app.config.backup.s3);
+  await assert.rejects(restore({ from: s3, intoDir: path.join(tmp(t), 'a'), masterKey: s.app.control.masterKey }), /BACKUP_PASSPHRASE/);
+  const r = await restore({ from: s3, intoDir: path.join(tmp(t), 'b'), masterKey: s.app.control.masterKey, passphrase: env.BACKUP_PASSPHRASE });
+  assert.equal(r.files, 2);
 
-  // A failing destination is reported, and the local copy is still made.
-  fs.writeFileSync(cmd, '#!/bin/sh\necho "no route to host" >&2\nexit 3\n', { mode: 0o755 });
+  // A bucket that refuses is reported as a failure and logged for the dashboard.
+  await new Promise(r2 => bucket.close(r2));
   const bad = await s.app.backups.run('test');
   assert.equal(bad.ok, false);
-  assert.match(bad.shipped.find(x => x.where === 'command').error, /no route to host/);
-  assert.ok(fs.existsSync(path.join(s.app.backups.dir, bad.name)));
-  assert.ok(s.app.control.logs(20).some(l => l.level === 'error' && /sending it failed/.test(l.msg)));
-});
-
-test('S3 signing builds a valid-looking request', () => {
-  assert.equal(typeof s3Client({ endpoint: 'https://s3.example.com', region: 'us-east-1', bucket: 'b', accessKey: 'a', secretKey: 's' }).put, 'function');
+  assert.ok(s.app.control.logs(20).some(l => l.level === 'error' && /backup .* failed/.test(l.msg)));
 });

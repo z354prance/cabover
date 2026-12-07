@@ -1,0 +1,18 @@
+services:
+  cabover:
+    build: .
+    container_name: cabover
+    ports:
+      - "8080:8080"
+    environment:
+      # Unraid: 99 and 100
+      PUID: "1000"
+      PGID: "1000"
+      # Set to 1 behind a reverse proxy, and set PUBLIC_URL to your https address.
+      TRUST_PROXY: "0"
+      # PUBLIC_URL: "https://books.example.com"
+      # SMTP_URL: "smtps://user:password@mail.example.com:465"
+      # MAIL_FROM: "Cabover <books@example.com>"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

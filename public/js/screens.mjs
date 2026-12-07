@@ -247,13 +247,41 @@ export function settings(ctx) {
     h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of your reports.'), co),
   ];
   const bill = cards.billingCard(); if (bill) sections.push(bill);
-  if (ctx.isOwner) sections.push(importCard(ctx));
+  if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
   sections.push(cards.emailCard(), cards.passwordCard());
   sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
     h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out')));
   const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
   if (ctx.isAdmin) cards.brandingCard().then(b => root.insertBefore(b, root.children[2] || null));
   return root;
+}
+
+function yourDataCard(ctx) {
+  const hosted = ctx.session.workspace.mode === 'hosted';
+  const out = h('p', { 'aria-live': 'polite', style: 'margin:0' });
+  const input = h('input', { type: 'file', accept: 'application/zip,.zip', style: 'min-height:0;padding:8px' });
+  const btn = h('button', { type: 'button', class: 'quiet', disabled: !ctx.canWrite, onclick: async () => {
+    const f = input.files[0];
+    if (!f) { out.textContent = 'Choose a Cabover backup (.zip) first.'; return; }
+    btn.disabled = true; out.textContent = 'Restoring…';
+    try {
+      const r = await fetch('/api/import/backup', { method: 'POST', body: f, headers: { 'Content-Type': 'application/zip' }, credentials: 'same-origin' });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || 'That backup couldn’t be restored.');
+      out.textContent = `Restored ${num(body.records)} records and ${num(body.receipts)} receipt files.`;
+      await load(store.year);
+    } catch (x) { out.textContent = x.message; }
+    finally { btn.disabled = false; }
+  } }, 'Restore');
+  const dl = (href, label, primary) => h('a', { class: `button${primary ? '' : ' quiet'}`, href, download: '', onclick: () => { out.textContent = 'Preparing your download. Large ones take a minute…'; } }, label);
+  return h('section', { class: 'card' }, h('h2', {}, 'Your data'),
+    h('p', { class: 'muted' }, 'A backup is one zip with every record and your receipt photos, readable on any computer. It isn’t encrypted, so keep it somewhere private.'),
+    h('div', { class: 'row' }, dl('/api/export/data', 'Download a backup', true)),
+    h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Restore puts a backup back. Records with the same ID are replaced; nothing else is removed.'),
+    h('div', { class: 'row' }, input, btn),
+    hosted ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Prefer to run Cabover yourself? The self-host package is your own copy of the app with all your records, receipts and logins, plus step-by-step instructions for a computer or a home server. It’s free to run.') : null,
+    hosted ? h('div', { class: 'row' }, dl('/api/export/selfhost', 'Download self-host package')) : null,
+    out);
 }
 
 function importCard(ctx) {

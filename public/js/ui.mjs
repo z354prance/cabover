@@ -94,16 +94,29 @@ export function field(label, input, hint) {
   return h('label', {}, label, input, hint ? h('span', { class: 'hint', style: 'margin:0' }, hint) : null);
 }
 
-/** Shrinks a photo to at most 1600 px and saves it as WebP; other files pass through. */
+/**
+ * Shrinks a photo to at most 1600 px on the long side and saves it as WebP (about a tenth of a phone photo).
+ * Safari can't write WebP, so there it becomes a shrunk JPEG instead. HEIC photos are converted where the browser
+ * can read them. PDFs and anything unreadable pass through unchanged.
+ */
 export async function shrinkImage(file) {
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  if (!String(file.type || '').startsWith('image/') && !/\.(heic|heif)$/i.test(file.name || '')) return file;
   try {
-    const bmp = await createImageBitmap(file);
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
     const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas');
     c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise(r => c.toBlob(r, 'image/webp', 0.82));
-    return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.webp', { type: 'image/webp' }) : file;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // transparent PNGs turn white, not black
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const encode = (type, q) => new Promise(r => c.toBlob(r, type, q));
+    let blob = await encode('image/webp', 0.8);
+    if (!blob || blob.type !== 'image/webp') blob = await encode('image/jpeg', 0.8);
+    if (!blob) return file;
+    const keepOriginal = blob.size >= file.size && /^image\/(jpeg|webp)$/.test(file.type);
+    if (keepOriginal) return file;
+    const ext = blob.type === 'image/webp' ? '.webp' : '.jpg';
+    return new File([blob], (file.name || 'receipt').replace(/\.\w+$/, '') + ext, { type: blob.type });
   } catch { return file; }
 }

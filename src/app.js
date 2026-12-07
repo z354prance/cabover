@@ -7,11 +7,10 @@ const { DEFAULT_THEME, TOKENS, FONTS, validateTheme, themeCss, contrastWarnings 
 const { splitPath } = require('./paths');
 const crypto = require('node:crypto');
 const { sha256 } = require('./crypto');
-const { createStripe } = require('./stripe');
 const { createMailer } = require('./mailer');
-const { createSite } = require('./signup');
-const { createProxyHook } = require('./proxy');
-const { createAdmin } = require('./admin');
+const fs = require('node:fs');
+const os = require('node:os');
+const exporter = require('./export');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
@@ -32,14 +31,16 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   const forgotLimit = new Limiter({ max: 5, windowMs: 60 * 60e3 });
   const accounts = new WeakMap();
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
-  if (stripe === undefined) stripe = config.stripe ? createStripe(config.stripe) : null;
+  // Sign-up, payments, routing and the admin dashboard exist only in hosted mode (and aren't in a single-business package).
+  const hosted = config.mode === 'hosted';
+  if (stripe === undefined) stripe = hosted && config.stripe ? require('./stripe').createStripe(config.stripe) : null;
   if (mailer === undefined) mailer = createMailer({ url: config.smtpUrl, from: config.mailFrom, log });
-  if (proxy === undefined) proxy = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log });
-  const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) : null;
+  if (proxy === undefined) proxy = !hosted ? { enabled: false, add: async () => ({ ok: true }), remove: async () => ({ ok: true }) } : require('./proxy').createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log });
+  const site = hosted ? require('./signup').createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) : null;
   // Links in emails are built only from configured addresses, never from the request's Host header.
   const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
   const mail = (to, subject, body) => mailer.send({ to, subject, text: body }).catch(e => log.error('email failed:', e.message));
-  const admin = config.mode === 'hosted' ? createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log, backups }) : null;
+  const admin = hosted ? require('./admin').createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log, backups }) : null;
   const isAdminHost = req => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '') === 'admin.' + config.baseDomain;
   const isRoot = req => { const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''); return h === config.baseDomain || h === 'www.' + config.baseDomain; };
   const streams = new Set();
@@ -276,6 +277,32 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     }
 
     /* ---- import a the previous app backup (same record layout) ---- */
+    /* ---- taking your data with you (owner only; works while read-only too) ---- */
+    if (method === 'GET' && (route === '/api/export/data' || route === '/api/export/selfhost')) {
+      need('owner');
+      const selfhost = route === '/api/export/selfhost';
+      if (selfhost && config.mode !== 'hosted') return send(res, 404, { error: 'You’re already running your own copy.' });
+      const tmpFile = path.join(os.tmpdir(), `cabover-export-${crypto.randomBytes(8).toString('hex')}.zip`);
+      const fd = fs.openSync(tmpFile, 'w', 0o600);
+      let made;
+      try { made = (selfhost ? exporter.selfHostPackage : exporter.dataBackup)(ws, record, b => fs.writeSync(fd, b)); }
+      catch (e) { fs.closeSync(fd); fs.rmSync(tmpFile, { force: true }); throw e; }
+      fs.closeSync(fd);
+      const name = `${selfhost ? 'cabover-selfhost' : 'cabover-backup'}-${exporter.safeName(record.name)}-${exporter.stamp()}.zip`;
+      control.addLog('info', `${record.slug}: ${user.username} downloaded ${selfhost ? 'a self-host package' : 'a data backup'} (${made.files ?? made.receipts} receipt files)`);
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(tmpFile).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      const stream = fs.createReadStream(tmpFile);
+      const done = () => fs.rm(tmpFile, { force: true }, () => {});
+      stream.on('close', done); res.on('close', () => { stream.destroy(); done(); });
+      stream.pipe(res);
+      return;
+    }
+    if (method === 'POST' && route === '/api/import/backup') {
+      need('owner'); writable();
+      const body = await readBody(req, 1024 * 1024 * 1024);
+      const r = exporter.restoreBackup(ws, body);
+      return send(res, 200, r);
+    }
     if (method === 'POST' && route === '/api/import/the previous app') {
       need('owner'); writable();
       const backup = await readJSON(req, 60 * 1024 * 1024);

@@ -1,37 +1,49 @@
 'use strict';
-// Encrypted backups of everything Cabover stores, except the master key (keep that somewhere else, on purpose).
+// Encrypted, incremental, offsite backups. Nothing is backed up until there's somewhere offsite to send it:
+// a copy that lives only on the same server doesn't survive losing the server.
 //
-// A backup is one file: a tar archive (consistent copies of control.db and every workspace.db, plus receipt files),
-// gzipped, then encrypted in 1 MB chunks with AES-256-GCM. Each chunk is bound to its position and the last one is
-// marked, so a cut-off or reordered file fails to restore instead of restoring silently wrong.
+// Each run sends:
+//   snapshots/cabover-<time>.cbk   every database (small): the customer list and each workspace, plus a manifest
+//                                  of which receipt files each workspace had. Gzipped, encrypted in chunks.
+//   files/<workspace>/<file>       each receipt file, once. Receipts never change, so later runs only send new ones.
+// A receipt deleted in Cabover stays offsite until every snapshot that could still list it has been pruned.
 //
-// Key: BACKUP_PASSPHRASE if set (scrypt), otherwise derived from the master key. Either way, restoring also needs
-// the master key, because the workspaces inside are encrypted with it.
+// Encryption: AES-256-GCM, key from BACKUP_PASSPHRASE (scrypt) if set, otherwise derived from the master key.
+// The master key itself is never sent. Restoring always needs it, because the workspaces are encrypted with it.
 //
-// Where backups go (any combination):
-//   BACKUP_DIR            a local folder (default: DATA_DIR/backups); keeps BACKUP_KEEP files (default 7)
-//   BACKUP_S3_*           an S3-compatible bucket (Backblaze B2, Cloudflare R2, Wasabi, AWS…)
-//   BACKUP_CMD            an executable run as <cmd> <file> (e.g. a script calling rclone or rsync)
+// Destinations (one or both):
+//   BACKUP_S3_*      an S3-compatible bucket (Backblaze B2, Cloudflare R2, Wasabi, AWS…)
+//   BACKUP_TO_DIR    a folder that is really somewhere else: a mounted network share, sshfs, rclone mount, NAS
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const zlib = require('node:zlib');
 const https = require('node:https');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 const { Readable, Transform } = require('node:stream');
-const { execFile } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { seal, open } = require('./crypto');
 
-const MAGIC = Buffer.from('CABOVERBK1\n');
+const MAGIC = Buffer.from('CABOVERBK1\n');      // snapshot
+const FMAGIC = Buffer.from('CABOVERBF1\n');     // one receipt file
 const CHUNK = 1024 * 1024;
+const PARALLEL = 4;
 
 /* ---------------- keys ---------------- */
 function backupKey(salt, { passphrase, masterKey }) {
   if (passphrase) return crypto.scryptSync(String(passphrase).normalize('NFKC'), salt, 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
   return Buffer.from(crypto.hkdfSync('sha256', masterKey, salt, 'cabover-backup', 32));
+}
+/** Remembers keys by salt, so a restore of thousands of files derives each key once. */
+function keyCache(secrets) {
+  const m = new Map();
+  return (mode, salt) => {
+    if (mode === 2 && !secrets.passphrase) throw new Error('These backups were made with BACKUP_PASSPHRASE. Set it to restore.');
+    const id = mode + salt.toString('hex');
+    if (!m.has(id)) m.set(id, backupKey(salt, mode === 2 ? secrets : { masterKey: secrets.masterKey }));
+    return m.get(id);
+  };
 }
 
 /* ---------------- tar (ustar), enough for regular files ---------------- */
@@ -49,10 +61,10 @@ function tarHeader(name, size, mtime) {
 async function* tarEntries(entries) {
   for (const e of entries) {
     if (Buffer.byteLength(e.name) > 99) throw new Error('path too long for backup: ' + e.name);
-    const st = fs.statSync(e.file);
-    yield tarHeader(e.name, st.size, st.mtimeMs);
-    for await (const chunk of fs.createReadStream(e.file)) yield chunk;
-    const pad = (512 - (st.size % 512)) % 512;
+    const size = e.data ? e.data.length : fs.statSync(e.file).size;
+    yield tarHeader(e.name, size, Date.now());
+    if (e.data) yield e.data; else for await (const chunk of fs.createReadStream(e.file)) yield chunk;
+    const pad = (512 - (size % 512)) % 512;
     if (pad) yield Buffer.alloc(pad);
   }
   yield Buffer.alloc(1024);
@@ -70,9 +82,10 @@ function untar(buf, onFile) {
   }
 }
 
-/* ---------------- chunked encryption ---------------- */
+/* ---------------- encryption ---------------- */
 function encryptStream(key, salt, mode) {
   let pending = Buffer.alloc(0), index = 0, started = false;
+  const head = () => Buffer.concat([MAGIC, Buffer.from([mode]), salt]);
   const frame = (t, chunk, last) => {
     const sealed = seal(key, chunk, `chunk:${index++}:${last ? 'last' : 'more'}`);
     const len = Buffer.alloc(4); len.writeUInt32BE(sealed.length);
@@ -80,51 +93,59 @@ function encryptStream(key, salt, mode) {
   };
   return new Transform({
     transform(data, _enc, cb) {
-      if (!started) { this.push(Buffer.concat([MAGIC, Buffer.from([mode]), salt])); started = true; }
+      if (!started) { this.push(head()); started = true; }
       pending = Buffer.concat([pending, data]);
       while (pending.length > CHUNK) { frame(this, pending.subarray(0, CHUNK), false); pending = pending.subarray(CHUNK); }
       cb();
     },
-    flush(cb) {
-      if (!started) this.push(Buffer.concat([MAGIC, Buffer.from([mode]), salt]));
-      frame(this, pending, true); cb();
-    },
+    flush(cb) { if (!started) this.push(head()); frame(this, pending, true); cb(); },
   });
 }
-/** Decrypts a whole backup file into the gzipped tar. */
-function decryptFile(file, secrets) {
-  const b = fs.readFileSync(file);
-  if (!b.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('That isn’t a Cabover backup file.');
+/** Decrypts a snapshot (a Buffer) into its tar. */
+function decryptSnapshot(b, keys) {
+  if (!b.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('That isn’t a Cabover backup snapshot.');
   const mode = b[MAGIC.length], salt = b.subarray(MAGIC.length + 1, MAGIC.length + 17);
-  if (mode === 2 && !secrets.passphrase) throw new Error('This backup was made with BACKUP_PASSPHRASE. Set it to restore.');
-  const key = backupKey(salt, mode === 2 ? secrets : { masterKey: secrets.masterKey });
+  const key = keys(mode, salt);
   const parts = [];
   let at = MAGIC.length + 17, index = 0, sawLast = false;
-  while (at < b.length) {
-    const len = b.readUInt32BE(at); at += 4;
-    const sealed = b.subarray(at, at + len); at += len;
-    let plain;
-    try { plain = open(key, sealed, `chunk:${index}:last`); sawLast = true; } catch { plain = open(key, sealed, `chunk:${index}:more`); }
-    parts.push(plain); index++;
-    if (sawLast) break;
-  }
-  if (!sawLast || at !== b.length) throw new Error('This backup file is incomplete or damaged.');
+  try {
+    while (at + 4 <= b.length) {
+      const len = b.readUInt32BE(at); at += 4;
+      if (at + len > b.length) throw Object.assign(new Error('This backup snapshot is incomplete or damaged.'), { cut: true });
+      const sealed = b.subarray(at, at + len); at += len;
+      let plain;
+      try { plain = open(key, sealed, `chunk:${index}:last`); sawLast = true; } catch { plain = open(key, sealed, `chunk:${index}:more`); }
+      parts.push(plain); index++;
+      if (sawLast) break;
+    }
+  } catch (e) { throw e.cut ? e : new Error(index ? 'This backup snapshot is damaged.' : 'Couldn’t unlock this backup: wrong master key or BACKUP_PASSPHRASE.'); }
+  if (!sawLast || at !== b.length) throw new Error('This backup snapshot is incomplete or damaged.');
   return zlib.gunzipSync(Buffer.concat(parts));
 }
+function sealFile(key, mode, salt, wsId, id, bytes) {
+  return Buffer.concat([FMAGIC, Buffer.from([mode]), salt, seal(key, bytes, `file:${wsId}:${id}`)]);
+}
+function openFile(b, keys, wsId, id) {
+  if (!b.subarray(0, FMAGIC.length).equals(FMAGIC)) throw new Error('not a Cabover backup file');
+  const mode = b[FMAGIC.length], salt = b.subarray(FMAGIC.length + 1, FMAGIC.length + 17);
+  return open(keys(mode, salt), b.subarray(FMAGIC.length + 17), `file:${wsId}:${id}`);
+}
 
-/* ---------------- S3-compatible upload (Signature V4, no SDK) ---------------- */
+/* ---------------- destinations ---------------- */
+/** An S3-compatible bucket, signed with AWS Signature V4 (no SDK). */
 function s3Client({ endpoint, region, bucket, accessKey, secretKey, prefix = 'cabover/' }) {
   const base = new URL(endpoint);
   const hmac = (k, s) => crypto.createHmac('sha256', k).update(s).digest();
   const hash = s => crypto.createHash('sha256').update(s).digest('hex');
   const enc = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  function request(method, key, { query = {}, body, size } = {}) {
-    const p = '/' + [bucket, ...String(key || '').split('/').filter(Boolean)].map(enc).join('/') + (key === '' ? '/' : '');
+  const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  function request(method, key, { query = {}, body } = {}) {
+    const p = '/' + [bucket, ...String(key).split('/').filter(Boolean)].map(enc).join('/') + (key === '' ? '/' : '');
     const qs = Object.keys(query).sort().map(k => `${enc(k)}=${enc(query[k])}`).join('&');
-    const now = new Date(), amz = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''), day = amz.slice(0, 8);
+    const amz = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''), day = amz.slice(0, 8);
     const payload = 'UNSIGNED-PAYLOAD';
     const headers = { host: base.host, 'x-amz-content-sha256': payload, 'x-amz-date': amz };
-    if (size != null) headers['content-length'] = String(size);
+    if (body) headers['content-length'] = String(body.length);
     const names = Object.keys(headers).sort();
     const canonical = [method, p, qs, names.map(n => `${n}:${headers[n]}\n`).join(''), names.join(';'), payload].join('\n');
     const scope = `${day}/${region}/s3/aws4_request`;
@@ -133,144 +154,252 @@ function s3Client({ endpoint, region, bucket, accessKey, secretKey, prefix = 'ca
     headers.authorization = `AWS4-HMAC-SHA256 Credential=${accessKey}/${scope}, SignedHeaders=${names.join(';')}, Signature=${hmac(kSig, toSign).toString('hex')}`;
     return new Promise((resolve, reject) => {
       const lib = base.protocol === 'http:' ? http : https;
-      const req = lib.request({ method, host: base.hostname, port: base.port || undefined, path: p + (qs ? '?' + qs : ''), headers, timeout: 600e3 }, res => {
+      const req = lib.request({ method, host: base.hostname, port: base.port || undefined, path: p + (qs ? '?' + qs : ''), headers, timeout: 300e3 }, res => {
         const chunks = []; res.on('data', c => chunks.push(c));
-        res.on('end', () => { const text = Buffer.concat(chunks).toString(); res.statusCode < 300 ? resolve(text) : reject(new Error(`bucket answered HTTP ${res.statusCode}: ${text.slice(0, 200)}`)); });
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          if (res.statusCode < 300) return resolve(buf);
+          const e = new Error(`bucket answered HTTP ${res.statusCode}: ${buf.toString().slice(0, 200)}`); e.status = res.statusCode; reject(e);
+        });
       });
       req.on('timeout', () => req.destroy(new Error('bucket timed out')));
       req.on('error', reject);
-      if (body) body.pipe(req); else req.end();
+      req.end(body);
     });
   }
   return {
-    put: (file, name) => request('PUT', prefix + name, { body: fs.createReadStream(file), size: fs.statSync(file).size }),
-    async list() {
-      const xml = await request('GET', '', { query: { 'list-type': '2', prefix } });
-      return [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map(m => m[1].replace(/&amp;/g, '&'));
+    where: 'bucket',
+    id: `s3:${base.host}/${bucket}/${prefix}`,
+    put: (key, body) => request('PUT', prefix + key, { body }),
+    get: key => request('GET', prefix + key),
+    remove: key => request('DELETE', prefix + key),
+    async list(sub) {
+      const out = []; let token;
+      do {
+        const query = { 'list-type': '2', prefix: prefix + sub };
+        if (token) query['continuation-token'] = token;
+        const xml = (await request('GET', '', { query })).toString();
+        for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) out.push(unxml(m[1]).slice(prefix.length));
+        token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unxml((xml.match(/<NextContinuationToken>([^<]+)</) || [])[1] || '') || null : null;
+      } while (token);
+      return out;
     },
-    remove: key => request('DELETE', key),
   };
+}
+/** A folder that's really elsewhere (a mounted share), or a downloaded copy of the bucket. Same layout. */
+function folderDest(root) {
+  const base = path.resolve(root);
+  const full = key => {
+    const p = path.resolve(base, key);
+    if (p !== base && !p.startsWith(base + path.sep)) throw new Error('bad backup path');
+    return p;
+  };
+  return {
+    where: 'folder',
+    id: `dir:${base}`,
+    async put(key, body) { const p = full(key); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p + '.part', body); fs.renameSync(p + '.part', p); },
+    async get(key) { return fs.readFileSync(full(key)); },
+    async remove(key) { fs.rmSync(full(key), { force: true }); },
+    async list(sub) {
+      const out = [];
+      const walk = (dir, rel) => {
+        let names; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const d of names) {
+          const r = `${rel}/${d.name}`;
+          if (d.isDirectory()) walk(path.join(dir, d.name), r); else if (!d.name.endsWith('.part')) out.push(r);
+        }
+      };
+      const s = sub.replace(/\/$/, '');
+      walk(full(s), s);
+      return out;
+    },
+  };
+}
+function destinations(b) {
+  const out = [];
+  if (b.s3) out.push(s3Client(b.s3));
+  if (b.toDir) out.push(folderDest(b.toDir));
+  return out;
+}
+
+async function inParallel(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
 }
 
 /* ---------------- the backup job ---------------- */
 function createBackups({ config, control, pool, log = console.log }) {
-  const dir = config.backup.dir;
+  const b = config.backup;
+  const dests = destinations(b);
+  const work = path.join(config.dataDir, '.backup-work');
+  control.db.exec('CREATE TABLE IF NOT EXISTS backup_gone(dest TEXT NOT NULL, key TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(dest, key))');
   let running = null;
 
-  const status = () => control.getKV('backup_last') || null;
-  const listLocal = () => {
-    try { return fs.readdirSync(dir).filter(f => /^cabover-.*\.cbk$/.test(f)).sort().reverse().map(f => ({ name: f, size: fs.statSync(path.join(dir, f)).size })); } catch { return []; }
-  };
-
-  async function make() {
-    const now = new Date();
-    const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const name = `cabover-${stamp}.cbk`;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-bk-'));
+  /** Consistent copies of every database plus the manifest, as one encrypted snapshot file. */
+  async function makeSnapshot(stamp, key, salt, mode) {
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.mkdirSync(work, { recursive: true, mode: 0o700 });
     const sq = s => s.replace(/'/g, "''");
-    try {
-      // Consistent copies of the databases (VACUUM INTO works while they're in use).
-      const entries = [];
-      const ctl = path.join(tmp, 'control.db');
-      control.db.exec(`VACUUM INTO '${sq(ctl)}'`);
-      entries.push({ name: 'control.db', file: ctl });
-      for (const w of control.list()) {
-        const wsDir = control.workspaceDir(w.id), src = path.join(wsDir, 'workspace.db');
-        if (!fs.existsSync(src)) continue;
-        const copy = path.join(tmp, `${w.id}.db`);
-        const open1 = pool.open.get(w.id);
-        if (open1) open1.db.exec(`VACUUM INTO '${sq(copy)}'`);
-        else { const d = new DatabaseSync(src); try { d.exec(`VACUUM INTO '${sq(copy)}'`); } finally { d.close(); } }
-        entries.push({ name: `workspaces/${w.id}/workspace.db`, file: copy });
-        const files = path.join(wsDir, 'files');
-        if (fs.existsSync(files)) for (const f of fs.readdirSync(files)) entries.push({ name: `workspaces/${w.id}/files/${f}`, file: path.join(files, f) });
-      }
-      fs.mkdirSync(dir, { recursive: true });
-      const out = path.join(dir, name), part = out + '.part';
-      const salt = crypto.randomBytes(16), mode = config.backup.passphrase ? 2 : 1;
-      const key = backupKey(salt, { passphrase: config.backup.passphrase, masterKey: control.masterKey });
-      await pipeline(Readable.from(tarEntries(entries)), zlib.createGzip({ level: 6 }), encryptStream(key, salt, mode), fs.createWriteStream(part, { mode: 0o600 }));
-      fs.renameSync(part, out);
-      return { file: out, name, size: fs.statSync(out).size, workspaces: control.list().length, files: entries.length };
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  }
-
-  async function ship(made) {
-    const results = [];
-    const b = config.backup;
-    if (b.s3) {
-      try {
-        const s3 = s3Client(b.s3);
-        await s3.put(made.file, made.name);
-        const keys = (await s3.list()).filter(k => /cabover-.*\.cbk$/.test(k)).sort();
-        for (const k of keys.slice(0, Math.max(0, keys.length - b.keepRemote))) await s3.remove(k).catch(() => {});
-        results.push({ where: 'bucket', ok: true });
-      } catch (e) { results.push({ where: 'bucket', ok: false, error: e.message }); }
+    const entries = [], manifest = { version: 1, at: Date.now(), workspaces: {} };
+    const ctl = path.join(work, 'control.db');
+    control.db.exec(`VACUUM INTO '${sq(ctl)}'`);
+    entries.push({ name: 'control.db', file: ctl });
+    for (const w of control.list()) {
+      const wsDir = control.workspaceDir(w.id), src = path.join(wsDir, 'workspace.db');
+      if (!fs.existsSync(src)) continue;
+      const copy = path.join(work, `${w.id}.db`);
+      const live = pool.open.get(w.id);
+      if (live) live.db.exec(`VACUUM INTO '${sq(copy)}'`);
+      else { const d = new DatabaseSync(src); try { d.exec(`VACUUM INTO '${sq(copy)}'`); } finally { d.close(); } }
+      entries.push({ name: `workspaces/${w.id}/workspace.db`, file: copy });
+      let files = [];
+      try { files = fs.readdirSync(path.join(wsDir, 'files')).filter(f => /^[a-f0-9]{24}$/.test(f)); } catch {}
+      manifest.workspaces[w.id] = files;
     }
-    if (b.cmd) {
-      const r = await new Promise(res => execFile(b.cmd, [made.file], { timeout: 30 * 60e3 }, (err, _o, se) => res(err ? { where: 'command', ok: false, error: String(se || err.message).trim().slice(0, 300) } : { where: 'command', ok: true })));
-      results.push(r);
+    entries.push({ name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) });
+    const out = path.join(work, `cabover-${stamp}.cbk`);
+    await pipeline(Readable.from(tarEntries(entries)), zlib.createGzip({ level: 6 }), encryptStream(key, salt, mode), fs.createWriteStream(out, { mode: 0o600 }));
+    return { file: out, manifest };
+  }
+
+  /** Sends the snapshot and any receipt files the destination doesn't have yet, then prunes old ones. */
+  async function sendTo(dest, snap, name, key, salt, mode) {
+    const r = { where: dest.where, ok: false, newFiles: 0, newBytes: 0, removed: 0 };
+    const snapBody = fs.readFileSync(snap.file);
+    await dest.put(`snapshots/${name}`, snapBody);
+    r.snapshotSize = snapBody.length;
+
+    const have = new Set(await dest.list('files/'));
+    const local = new Set(), todo = [];
+    for (const [wsId, ids] of Object.entries(snap.manifest.workspaces)) for (const id of ids) {
+      const k = `files/${wsId}/${id}`; local.add(k);
+      if (!have.has(k)) todo.push({ wsId, id, k });
     }
-    return results;
+    await inParallel(todo, PARALLEL, async t => {
+      let bytes;
+      try { bytes = fs.readFileSync(path.join(control.workspaceDir(t.wsId), 'files', t.id)); } catch { return; } // deleted meanwhile
+      const body = sealFile(key, mode, salt, t.wsId, t.id, bytes);
+      await dest.put(t.k, body);
+      r.newFiles++; r.newBytes += body.length;
+    });
+    r.totalFiles = local.size;
+
+    // Old snapshots: keep the newest BACKUP_KEEP_REMOTE.
+    const snaps = (await dest.list('snapshots/')).filter(k => /cabover-.*\.cbk$/.test(k)).sort();
+    for (const k of snaps.slice(0, Math.max(0, snaps.length - b.keepRemote))) { await dest.remove(k).catch(() => {}); r.removed++; }
+
+    // Receipts deleted in Cabover: remove once no kept snapshot can still need them.
+    const now = Date.now(), keepFor = b.keepRemote * Math.max(b.everyHours, 1) * 3600e3 + 86400e3;
+    const q = {
+      add: control.db.prepare('INSERT OR IGNORE INTO backup_gone(dest,key,since) VALUES(?,?,?)'),
+      del: control.db.prepare('DELETE FROM backup_gone WHERE dest=? AND key=?'),
+      all: control.db.prepare('SELECT key, since FROM backup_gone WHERE dest=?'),
+    };
+    for (const k of have) if (!local.has(k)) q.add.run(dest.id, k, now);
+    for (const row of q.all.all(dest.id)) {
+      if (local.has(row.key) || !have.has(row.key)) { q.del.run(dest.id, row.key); continue; }
+      if (now - row.since > keepFor) { await dest.remove(row.key).catch(() => {}); q.del.run(dest.id, row.key); r.removed++; }
+    }
+    r.ok = true;
+    return r;
   }
 
-  function prune() {
-    const all = listLocal();
-    for (const f of all.slice(config.backup.keep)) fs.rmSync(path.join(dir, f.name), { force: true });
-  }
-
-  /** Makes a backup now and sends it wherever it's set up to go. Only one runs at a time. */
+  /** Makes a backup now and sends it offsite. Only one runs at a time. Does nothing without a destination. */
   function run(reason = 'scheduled') {
+    if (!dests.length) return Promise.resolve({ skipped: true, ok: false, error: 'Backups are off: no offsite destination is set up (BACKUP_S3_* or BACKUP_TO_DIR).' });
     if (running) return running;
     running = (async () => {
       const started = Date.now();
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19), name = `cabover-${stamp}.cbk`;
       try {
-        const made = await make();
-        const shipped = await ship(made);
-        prune();
-        const failed = shipped.filter(r => !r.ok);
-        const st = { at: Date.now(), ok: !failed.length, took: Date.now() - started, size: made.size, name: made.name, reason, offsite: shipped.length > 0, shipped };
+        const salt = crypto.randomBytes(16), mode = b.passphrase ? 2 : 1;
+        const key = backupKey(salt, { passphrase: b.passphrase, masterKey: control.masterKey });
+        const snap = await makeSnapshot(stamp, key, salt, mode);
+        const shipped = [];
+        for (const d of dests) {
+          try { shipped.push(await sendTo(d, snap, name, key, salt, mode)); }
+          catch (e) { shipped.push({ where: d.where, ok: false, error: e.message }); }
+        }
+        const failed = shipped.filter(x => !x.ok), good = shipped.find(x => x.ok) || {};
+        const st = { at: Date.now(), ok: !failed.length, took: Date.now() - started, name, reason, size: good.snapshotSize || 0,
+          files: good.totalFiles || 0, newFiles: good.newFiles || 0, newBytes: good.newBytes || 0, shipped };
         control.setKV('backup_last', st);
-        if (st.ok) { control.setKV('backup_last_ok', st); (log.note || log)(`backup ${made.name} (${Math.round(made.size / 1024)} KB)${shipped.length ? ' sent offsite' : ' kept on this server'}`); }
-        else (log.error || log)(`backup ${made.name} made, but sending it failed: ${failed.map(f => `${f.where}: ${f.error}`).join('; ')}`);
+        if (st.ok) {
+          control.setKV('backup_last_ok', st);
+          (log.note || log)(`backup ${name} sent to ${shipped.map(x => x.where).join(' + ')}: ${st.newFiles} new receipt files (${Math.round(st.newBytes / 1024)} KB)`);
+        } else (log.error || log)(`backup ${name} failed for ${failed.map(f => `${f.where}: ${f.error}`).join('; ')}`);
         return st;
       } catch (e) {
-        const st = { at: Date.now(), ok: false, error: e.message, reason };
+        const st = { at: Date.now(), ok: false, error: e.message, reason, name };
         control.setKV('backup_last', st);
         (log.error || log)('backup failed:', e.message);
         return st;
-      } finally { running = null; }
+      } finally {
+        fs.rmSync(work, { recursive: true, force: true });
+        running = null;
+      }
     })();
     return running;
   }
 
-  /** Runs every BACKUP_EVERY_HOURS (first run 10 minutes after starting). */
+  /** Runs every BACKUP_EVERY_HOURS (the first one 10 minutes after starting), only with a destination. */
   function schedule() {
-    const every = config.backup.everyHours;
-    if (!every) return () => {};
+    if (!dests.length || !b.everyHours) return () => {};
     const first = setTimeout(() => run(), 10 * 60e3); first.unref();
-    const t = setInterval(() => run(), every * 3600e3); t.unref();
+    const t = setInterval(() => run(), b.everyHours * 3600e3); t.unref();
     return () => { clearTimeout(first); clearInterval(t); };
   }
 
-  return { run, schedule, status, lastOk: () => control.getKV('backup_last_ok'), listLocal, dir };
+  async function listSnapshots() {
+    if (!dests.length) return [];
+    return (await dests[0].list('snapshots/')).filter(k => /cabover-.*\.cbk$/.test(k)).map(k => k.slice('snapshots/'.length)).sort().reverse();
+  }
+
+  return {
+    run, schedule, listSnapshots,
+    status: () => control.getKV('backup_last') || null,
+    lastOk: () => control.getKV('backup_last_ok'),
+    destinations: dests.map(d => d.where),
+    firstDestination: dests[0] || null,
+    configured: dests.length > 0,
+  };
 }
 
-/** Restores a backup file into an empty folder (to use as DATA_DIR). Needs the master key, and the passphrase if one was used. */
-function restore(file, intoDir, secrets) {
+/**
+ * Restores a snapshot ('latest' or a name) and its receipt files into an empty folder, to use as DATA_DIR.
+ * `from` is a destination object, or a folder path holding a destination's layout (e.g. a downloaded bucket).
+ */
+async function restore({ from, snapshot = 'latest', intoDir, masterKey, passphrase }) {
+  const dest = typeof from === 'string' ? folderDest(from) : from;
   if (fs.existsSync(intoDir) && fs.readdirSync(intoDir).length) throw new Error(`${intoDir} isn’t empty. Restore into a new folder.`);
-  let tar;
-  try { tar = decryptFile(file, secrets); }
-  catch (e) { throw /isn’t a Cabover|incomplete|BACKUP_PASSPHRASE/.test(e.message) ? e : new Error('Couldn’t unlock this backup: wrong master key or BACKUP_PASSPHRASE.'); }
-  let n = 0;
-  untar(tar, (name, data) => {
-    const target = path.resolve(intoDir, name);
-    if (!target.startsWith(path.resolve(intoDir) + path.sep)) throw new Error('unsafe path in backup: ' + name);
+  let name = snapshot;
+  if (name === 'latest') {
+    const all = (await dest.list('snapshots/')).filter(k => /cabover-.*\.cbk$/.test(k)).sort();
+    if (!all.length) throw new Error('There are no backup snapshots there.');
+    name = all[all.length - 1].slice('snapshots/'.length);
+  }
+  const keys = keyCache({ masterKey, passphrase });
+  const tar = decryptSnapshot(await dest.get(`snapshots/${name}`), keys);
+  const root = path.resolve(intoDir);
+  const write = (rel, data) => {
+    const target = path.resolve(root, rel);
+    if (!target.startsWith(root + path.sep)) throw new Error('unsafe path in backup: ' + rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data, { mode: 0o600 });
-    n++;
+  };
+  let manifest = null, databases = 0;
+  untar(tar, (n, data) => { if (n === 'manifest.json') manifest = JSON.parse(data.toString()); else { write(n, data); databases++; } });
+  const todo = [];
+  for (const [wsId, ids] of Object.entries(manifest?.workspaces || {})) {
+    if (!/^[a-z0-9]+$/i.test(wsId)) throw new Error('unsafe workspace id in backup');
+    for (const id of ids) if (/^[a-f0-9]{24}$/.test(id)) todo.push({ wsId, id });
+  }
+  let files = 0; const missing = [];
+  await inParallel(todo, PARALLEL, async t => {
+    try { write(`workspaces/${t.wsId}/files/${t.id}`, openFile(await dest.get(`files/${t.wsId}/${t.id}`), keys, t.wsId, t.id)); files++; }
+    catch (e) { missing.push(`${t.wsId}/${t.id}: ${e.message}`); }
   });
-  return n;
+  return { snapshot: name, databases, files, missing };
 }
 
-module.exports = { createBackups, restore, s3Client, decryptFile };
+module.exports = { createBackups, restore, destinations, s3Client, folderDest };

@@ -19,10 +19,12 @@ async function start(env = {}) {
 function client(port, host) {
   let jar = '';
   const req = (method, url, body, headers = {}) => new Promise((resolve, reject) => {
-    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const isRaw = Buffer.isBuffer(body);
+    const data = body === undefined ? null : isRaw ? body : Buffer.from(JSON.stringify(body));
     const r = http.request({ host: '127.0.0.1', port, method, path: url, headers: {
       ...(host ? { Host: host } : {}), ...(jar ? { Cookie: jar } : {}),
       ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}), ...headers,
+      ...(isRaw ? { 'Content-Length': data.length } : {}),
     } }, res => {
       const chunks = []; res.on('data', c => chunks.push(c));
       res.on('end', () => {
@@ -40,6 +42,7 @@ function client(port, host) {
   return {
     get: (u, h) => req('GET', u, undefined, h), post: (u, b, h) => req('POST', u, b ?? {}, h),
     put: (u, b, h) => req('PUT', u, b, h), del: (u, h) => req('DELETE', u, undefined, h),
+    raw: (u, { method = 'GET', body, headers } = {}) => req(method, u, body, headers),
     get cookie() { return jar; }, set cookie(v) { jar = v; },
   };
 }
