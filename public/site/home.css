@@ -112,8 +112,8 @@ main > section { max-width: 1200px; margin: 0 auto; padding: clamp(56px, 8vw, 10
 .faq details p { padding: 0 0 18px; color: var(--ink-2); max-width: 36em; }
 
 /* ---- footer: the cab again, a thin band of livery on top ---- */
-.foot { background: var(--cab); color: var(--on-cab-2); padding: 36px clamp(20px, 4vw, 40px) 44px; display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center;
-  border-top: 18px solid; border-image: linear-gradient(var(--orange) 0 33.3%, var(--gold) 33.3% 66.6%, var(--rust) 66.6%) 1; font-size: 16px; }
+.foot { color: var(--on-cab-2); padding: 54px clamp(20px, 4vw, 40px) 44px; display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center; font-size: 16px;
+  background: linear-gradient(var(--orange) 0 6px, var(--gold) 6px 12px, var(--rust) 12px 18px, var(--cab) 18px); }
 .foot a { color: var(--on-cab); }
 .foot .fine { display: flex; gap: 20px; margin-left: auto; }
 

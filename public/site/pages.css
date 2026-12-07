@@ -1,0 +1,99 @@
+/* cabover.cc pages other than the home page: sign-up, welcome, self-hosting, terms, privacy.
+   Built on home.css (fonts, colors, buttons, footer): a thin cab bar on top, paper slips for forms and documents. */
+
+/* thin cab bar with the three stripes under it */
+.cab.thin { padding-bottom: 0; overflow: visible; }
+.cab.thin::after { content: ''; display: block; height: 10px; background: linear-gradient(var(--orange) 0 33.3%, var(--gold) 33.3% 66.6%, var(--rust) 66.6%); }
+.cab.thin .bar { padding-top: 14px; padding-bottom: 14px; }
+.cab.thin .back { color: var(--on-cab); font-weight: 600; font-size: 16px; text-decoration: none; }
+.cab.thin .back:hover { color: #fff; text-decoration: underline; }
+
+.page > section:not(.paper) { max-width: none; margin: 0; padding: 0; }
+.page { max-width: 1200px; margin: 0 auto; padding: clamp(32px, 5vw, 64px) clamp(20px, 4vw, 40px) clamp(56px, 8vw, 96px); }
+.page h1 { font-size: clamp(42px, 5.6vw, 72px); }
+.page .lede { font-size: clamp(18px, 1.6vw, 20px); color: var(--ink-2); max-width: 36em; }
+.paper { background: var(--paper); box-shadow: 0 1px 0 var(--line), 0 18px 40px -26px rgba(35, 23, 15, .5); padding: clamp(22px, 3vw, 36px); }
+.paper.torn { padding-top: clamp(30px, 3.4vw, 40px);
+  -webkit-mask: radial-gradient(circle 7px at 9px 0, transparent 6.5px, #000 7px) 0 0 / 18px 100% repeat-x;
+  mask: radial-gradient(circle 7px at 9px 0, transparent 6.5px, #000 7px) 0 0 / 18px 100% repeat-x; }
+
+/* ---- forms (sign-up and welcome) ---- */
+.formcard form { display: flex; flex-direction: column; gap: 18px; }
+.formcard h2 { font-size: 30px; }
+.formcard label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 16px; color: var(--ink); }
+.formcard input:not([type=checkbox]) { font: inherit; font-size: 18px; font-weight: 500; min-height: 54px; padding: 10px 14px; border: 1.5px solid #c9c1b6; border-radius: 10px; background: #fff; color: var(--ink); width: 100%; }
+.formcard input:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; border-color: var(--ink-2); }
+.formcard label.check { flex-direction: row; align-items: flex-start; gap: 12px; font-weight: 500; line-height: 1.45; }
+.formcard label.check input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--btn); flex: none; }
+.formcard button { font: inherit; font-weight: 700; font-size: 18px; min-height: 56px; border: 0; border-radius: 10px; background: var(--btn); color: #fff; cursor: pointer; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .18); }
+.formcard button:hover { background: #9e3d10; }
+.formcard button:disabled { opacity: .55; cursor: not-allowed; }
+.formcard .error { color: var(--rust); font-weight: 600; margin: 0; }
+.formcard .error:empty { display: none; }
+.formcard .fine { font-size: 15px; color: var(--ink-2); }
+.hint { font-weight: 400; font-size: 14px; color: var(--ink-2); }
+.hint.bad { color: var(--rust); font-weight: 600; }
+.hint.good { color: #2e6b45; font-weight: 600; }
+.address { display: flex; align-items: stretch; }
+.address input { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; min-width: 0; }
+.suffix { display: flex; align-items: center; padding: 0 14px; border: 1.5px solid #c9c1b6; border-left: 0; border-radius: 0 10px 10px 0; color: var(--ink-2); font-weight: 600; background: #f3efe9; white-space: nowrap; }
+.formcard a { font-weight: 600; }
+.muted { color: var(--ink-2); }
+
+/* ---- sign-up: what happens, then the form ---- */
+.signup { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: 28px clamp(32px, 6vw, 88px); align-items: start; }
+.signup .intro { display: flex; flex-direction: column; gap: 22px; grid-column: 1; grid-row: 1; }
+.signup .how { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 22px; }
+.signup .formcard { grid-column: 2; grid-row: 1 / span 2; }
+.steps { list-style: none; margin: 8px 0 0; padding: 0; counter-reset: step; display: flex; flex-direction: column; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 16px; padding: 16px 0; border-top: 1px solid var(--line); }
+.steps li::before { content: counter(step); grid-row: span 2; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-stretch: 75%; font-size: 22px; background: var(--cab); color: var(--on-cab); }
+.steps li.here::before { background: var(--btn); color: #fff; }
+.steps b { font-size: 18px; }
+.steps span { color: var(--ink-2); font-size: 16px; }
+.promise { font-size: 15px; color: var(--ink-2); }
+
+/* ---- welcome: one slip in the middle ---- */
+.welcome { display: flex; justify-content: center; }
+.welcome .formcard { width: min(560px, 100%); }
+.welcome h1 { font-size: clamp(34px, 4.4vw, 52px); margin-bottom: 10px; }
+
+/* ---- self-hosting guide ---- */
+.guide-head { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: clamp(24px, 5vw, 72px); align-items: end; margin-bottom: clamp(32px, 5vw, 56px); }
+.guide-head .lede + .ctas { margin-top: 22px; }
+.guide-head .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.guide-head .ctas span { color: var(--ink-2); font-size: 15px; }
+.guide-head .key { border-left: 6px solid var(--gold); }
+.guide-head .key h2 { font-size: 26px; margin-bottom: 10px; }
+.guide-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.guide-body section { display: flex; flex-direction: column; gap: 12px; }
+.guide-body section.wide { grid-column: 1 / -1; }
+.guide-body h2 { font-size: 30px; }
+.guide-body p { color: var(--ink-2); }
+.guide-body ol { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; }
+.guide-body li::marker { font-weight: 800; color: var(--btn); }
+code { font-size: .9em; background: #f1ede6; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+.page p.small, .page .small { font-size: 15px; }
+.hosted { background: var(--cab); color: var(--on-cab); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; padding: clamp(22px, 3vw, 32px); }
+.hosted h2 { font-size: 32px; color: var(--on-cab); }
+.hosted p { color: var(--on-cab-2); }
+
+/* ---- terms and privacy ---- */
+.doc { max-width: 820px; margin: 0 auto; }
+.doc article { line-height: 1.65; }
+.doc article h1 { margin-bottom: 8px; }
+.doc article h2 { font-size: 28px; margin: 34px 0 8px; }
+.doc article p, .doc article li { color: #3a2b20; }
+.doc article p + p { margin-top: 12px; }
+.doc article ul { padding-left: 1.2em; display: grid; gap: 8px; margin: 10px 0; }
+.doc .stamp { color: var(--ink-2); font-size: 15px; margin-bottom: 20px; }
+
+@media (max-width: 900px) {
+  .signup, .guide-head, .guide-body { grid-template-columns: 1fr; }
+  .signup .intro, .signup .how, .signup .formcard { grid-column: 1; grid-row: auto; }
+}
+@media (max-width: 520px) {
+  .suffix { padding: 0 10px; font-size: 15px; }
+}
+.hosted > div { flex: 1 1 380px; display: flex; flex-direction: column; gap: 6px; }
+.guide-head h1 { margin-bottom: 18px; }

@@ -6,6 +6,7 @@ import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
 
 import { serviceAlerts } from './tools.mjs';
+import * as Dash from './dash.mjs';
 export { loadcheck, maintenance } from './tools.mjs';
 
 const D = () => store.data;
@@ -44,8 +45,6 @@ export function home(ctx) {
   const loose = P.homeShows('receipts') ? d.receipts.filter(r => !r.expense) : [];
   const recent = [...d.fuel.map(r => ['fuel', r]), ...d.trips.map(r => ['trips', r]), ...d.expenses.map(r => ['expenses', r]), ...d.fixed.map(r => ['fixed', r])]
     .sort((a, b) => String(b[1].date || '').localeCompare(String(a[1].date || ''))).slice(0, 8);
-  const m = C.monthly(d), max = Math.max(1, ...m.map(x => Math.abs(x.net)));
-  const lastMonth = isThisYear ? +today().slice(5, 7) - 1 : 11;
   const nothing = !d.trips.length && !d.fuel.length && !d.expenses.length && !d.fixed.length;
   const service = P.homeShows('service') ? serviceAlerts() : [];
   const wk = isThisYear && P.homeShows('week') && !nothing ? C.weekSummary(d, today()) : null;
@@ -61,23 +60,14 @@ export function home(ctx) {
         T.keptPerMile != null ? h('span', {}, h('b', {}, money(T.keptPerMile, true)), ' kept per mile') : null,
         T.miles ? h('span', {}, h('b', {}, num(T.miles)), ' miles') : null,
         T.mpg ? h('span', {}, h('b', {}, num(T.mpg, 1)), ' mpg') : null),
+      P.homeShows('dollar') ? Dash.dollarSplit(T) : null,
       h('span', { class: 'bar', 'aria-hidden': 'true' })),
     wk ? weekCard(ctx, wk) : null,
-    !P.homeShows('kpis') ? null : h('section', { class: 'kpis' },
-      kpi('Revenue', moneyK(T.rev), T.revPerMile ? money(T.revPerMile, true) + '/mi' : ''),
-      kpi('Fuel', moneyK(T.fuel), T.ppg ? money(T.ppg, true) + '/gal' : ''),
-      kpi('Costs', moneyK(T.exp + T.fixed + T.stud), T.breakEven ? 'break-even ' + money(T.breakEven, true) + '/mi' : '')),
+    !P.homeShows('kpis') || nothing ? null : Dash.minis(d, T, store.year, today()),
     h('div', { class: 'cols' },
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        !P.homeShows('chart') ? null : h('section', { class: 'panel' },
-          h('h2', {}, 'What you kept, by month'),
-          h('div', { class: 'chart', role: 'img', 'aria-label': 'Amount kept each month' }, m.map((x, i) => {
-            const hgt = Math.round(Math.abs(x.net) / max * 120);
-            return h('button', { type: 'button', title: `${MONTHS[i]}: ${money(x.net)}`, 'aria-label': `${MONTHS[i]}: ${money(x.net)}`, onclick: () => ctx.go(`money?m=${i}`), disabled: i > lastMonth },
-              h('em', {}, x.net ? moneyK(x.net).replace('.0k', 'k') : ''),
-              h('i', { class: x.net < 0 ? 'neg' : '', style: `height:${hgt}px;opacity:${i > lastMonth ? .3 : 1}` }),
-              h('small', {}, MONTHS[i]));
-          }))),
+        !P.homeShows('chart') || nothing ? null : Dash.inOut(d, store.year, today()),
+        P.homeShows('trips') ? Dash.bestWorst(ctx, d) : null,
         !P.homeShows('latest') ? null : h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
           h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
           h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
@@ -90,7 +80,9 @@ export function home(ctx) {
         (losing.length || loose.length || service.length) ? h('section', { class: 'panel' }, h('h2', {}, 'Needs a look'),
           service.map(({ i, s }) => h('a', { href: '#/maintenance' }, `${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`)),
           loose.length ? h('a', { href: '#/receipts' }, `${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`) : null,
-          losing.length ? h('a', { href: '#/trips?sort=worst' }, `${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`) : null) : null)));
+          losing.length ? h('a', { href: '#/trips?sort=worst' }, `${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`) : null) : null,
+        P.homeShows('diesel') ? Dash.dieselPrice(d) : null,
+        P.homeShows('cats') ? Dash.expenseBars(ctx, d) : null)));
 }
 /** This week so far, next to last week. */
 function weekCard(ctx, w) {

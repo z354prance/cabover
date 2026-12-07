@@ -92,7 +92,7 @@ async function welcome() {
     try { location.href = (await api('/api/signup/claim', { ...key, ...Object.fromEntries(new FormData(form)) })).url; }
     catch (x) { err.textContent = x.message; btn.disabled = false; }
   });
-  show(h('h1', {}, 'Payment received. Let’s set you up'),
+  show(h('h1', {}, 'Payment received. Let’s set you up.'),
     h('p', { class: 'muted' }, `Pick the web address for ${s.businessName} and how you’ll sign in. You can change the business name later; the address stays.`),
     form);
 }

@@ -5,20 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Welcome · Cabover</title>
+<meta name="theme-color" content="#3b2416">
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="stylesheet" href="/theme.css">
-<link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/site/site.css">
+<link rel="icon" href="/brand/cabover-icon.svg" type="image/svg+xml">
+<link rel="preload" href="/site/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site/home.css">
+<link rel="stylesheet" href="/site/pages.css">
 <script src="/site/site.js" defer></script>
 </head>
-<body data-page="welcome">
-<header class="top"><a href="/"><img class="logo" src="/brand/cabover-logo.svg" alt="Cabover" width="216" height="72"></a></header>
-<main>
-  <section class="card narrow" id="welcome" aria-live="polite">
+<body data-page="welcome" class="home">
+<header class="cab thin"><div class="bar"><a href="/" class="mark"><img src="/brand/cabover-logo.svg" alt="Cabover home" width="180" height="60"></a></div></header>
+
+<main class="page welcome">
+  <section class="paper torn formcard" id="welcome" aria-live="polite">
     <h1>Confirming your payment…</h1>
     <p class="muted">This usually takes a few seconds.</p>
   </section>
 </main>
-<footer class="site-foot"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/selfhost">Self-hosting</a> · <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></footer>
+
+<footer class="foot">
+  <img src="/brand/cabover-logo.svg" alt="Cabover" width="150" height="50">
+  <p>Bookkeeping for owner-operators. <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></p>
+  <p class="fine"><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/selfhost">Run it yourself, free</a></p>
+</footer>
 </body>
 </html>

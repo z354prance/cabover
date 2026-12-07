@@ -11,9 +11,13 @@ export const FEATURES = [
   { id: 'perDiem', name: 'Per diem', note: 'Days on the road and the meal deduction in tax estimates', on: true },
 ];
 export const HOME_CARDS = [
+  { id: 'dollar', name: 'Where each dollar went' },
   { id: 'week', name: 'This week' },
-  { id: 'kpis', name: 'Revenue, fuel and costs' },
-  { id: 'chart', name: 'What you kept, by month' },
+  { id: 'kpis', name: 'Per mile, this month and fuel' },
+  { id: 'chart', name: 'Money in and out, by month' },
+  { id: 'trips', name: 'Trips: best and worst' },
+  { id: 'diesel', name: 'Diesel price paid, by month' },
+  { id: 'cats', name: 'Where expenses went' },
   { id: 'latest', name: 'Latest entries' },
   { id: 'tax', name: 'Tax set-aside' },
   { id: 'receipts', name: 'Receipts to sort' },

@@ -7,65 +7,72 @@
 <meta name="description" content="Run Cabover yourself, free: one business on your own computer or server.">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/brand/cabover-icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/theme.css">
-<link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/site/site.css">
+<meta name="theme-color" content="#3b2416">
+<link rel="preload" href="/site/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site/home.css">
+<link rel="stylesheet" href="/site/pages.css">
 <script src="/site/site.js" defer></script>
 </head>
-<body data-page="selfhost">
-<header class="top"><a href="/"><img class="logo" src="/brand/cabover-logo.svg" alt="Cabover" width="216" height="72"></a><nav class="row"><a class="btn" href="/signup">Start free trial</a></nav></header>
-<main class="site guide">
-  <section class="hero">
-    <h1>Run Cabover yourself.</h1>
-    <p class="lede">Every feature, for one business, on your own computer or server. Free, with no account and no monthly bill. You look after it: updates, backups and keeping it running are up to you.</p>
-    <div class="row"><a class="btn big" href="/selfhost/cabover-selfhost.zip" download>Download Cabover</a><span class="muted">One zip with the app and these instructions.</span></div>
-  </section>
+<body data-page="selfhost" class="home">
+<header class="cab thin"><div class="bar"><a href="/" class="mark"><img src="/brand/cabover-logo.svg" alt="Cabover home" width="180" height="60"></a><a class="back" href="/signup">Start a free trial</a></div></header>
+<main class="page">
+  <div class="guide-head">
+    <div>
+      <h1>Run Cabover yourself.</h1>
+      <p class="lede">Every feature, for one business, on your own computer or server. Free, with no account and no monthly bill. You look after it: updates, backups and keeping it running are up to you.</p>
+      <p class="ctas"><a class="btn" href="/selfhost/cabover-selfhost.zip" download>Download Cabover</a><span>One zip with the app and these instructions.</span></p>
+    </div>
+    <section class="paper key">
+      <h2>Before you start</h2>
+      <p>The first time Cabover starts, it creates <code>data/master.key</code>, the key that unlocks everything it stores. <strong>Put a copy in your password manager.</strong> Without it your records can’t be read, and anyone with both the key and the data folder can read them.</p>
+    </section>
+  </div>
 
-  <section class="card">
-    <h2>Before you start</h2>
-    <p>The first time Cabover starts, it creates <code>data/master.key</code>, the key that unlocks everything it stores. <strong>Put a copy in your password manager.</strong> Without it your records can’t be read, and anyone with both the key and the data folder can read them.</p>
-  </section>
+  <div class="guide-body">
+    <section class="paper torn">
+      <h2>On a computer</h2>
+      <p>Simplest. Cabover runs while that computer is on, and your phone can use it on the same Wi-Fi.</p>
+      <ol>
+        <li>Install <strong>Node.js 22 or newer</strong> from <a href="https://nodejs.org">nodejs.org</a> (the “LTS” download). Accept the defaults.</li>
+        <li>Unzip the download somewhere it can stay, for example <code>Documents\Cabover</code>.</li>
+        <li>Start it. <strong>Windows:</strong> double-click <code>start.cmd</code>. <strong>Mac or Linux:</strong> open Terminal in the folder and run <code>./start.sh</code>.</li>
+        <li>Open <strong>http://localhost:8080</strong>. Enter the <strong>setup code</strong> shown in the start window, then choose your username and password.</li>
+      </ol>
+      <p class="small">Leave the start window open while you use Cabover; closing it stops Cabover. From your phone on the same Wi-Fi, open the address the start window prints.</p>
+    </section>
 
-  <section class="card">
-    <h2>A. On a computer</h2>
-    <p class="muted">Simplest. Cabover runs while that computer is on, and your phone can use it on the same Wi-Fi.</p>
-    <ol>
-      <li>Install <strong>Node.js 22 or newer</strong> from <a href="https://nodejs.org">nodejs.org</a> (the “LTS” download). Accept the defaults.</li>
-      <li>Unzip the download somewhere it can stay, for example <code>Documents\Cabover</code>.</li>
-      <li>Start it. <strong>Windows:</strong> double-click <code>start.cmd</code>. <strong>Mac or Linux:</strong> open Terminal in the folder and run <code>./start.sh</code>.</li>
-      <li>Open <strong>http://localhost:8080</strong>. Enter the <strong>setup code</strong> shown in the start window, then choose your username and password.</li>
-    </ol>
-    <p class="muted">Leave the start window open while you use Cabover; closing it stops Cabover. From your phone on the same Wi-Fi, open the address the start window prints.</p>
-  </section>
+    <section class="paper torn">
+      <h2>On an always-on machine with Docker</h2>
+      <p>For a home server, NAS, Unraid box or a small rented server, so your phone can reach it on the road.</p>
+      <ol>
+        <li>Copy the unzipped folder to that machine.</li>
+        <li>In the folder, run <code>docker compose up -d --build</code>.</li>
+        <li>Get the setup code with <code>docker compose logs cabover</code>, open <strong>http://&lt;machine address&gt;:8080</strong>, enter it, and choose your username and password.</li>
+      </ol>
+      <p class="small">On Unraid, install the Docker Compose Manager plugin, copy the folder to <code>/mnt/user/appdata/cabover</code>, set <code>PUID=99</code> and <code>PGID=100</code> in <code>docker-compose.yml</code>, and add it as a stack. The instructions in the download walk through it. To reach it away from home, put it behind HTTPS (Caddy, Nginx Proxy Manager, Cloudflare Tunnel or Tailscale), then set <code>TRUST_PROXY=1</code> and <code>PUBLIC_URL</code>.</p>
+    </section>
 
-  <section class="card">
-    <h2>B. On an always-on machine with Docker</h2>
-    <p class="muted">For a home server, NAS, Unraid box or a small rented server, so your phone can reach it on the road.</p>
-    <ol>
-      <li>Copy the unzipped folder to that machine.</li>
-      <li>In the folder, run <code>docker compose up -d --build</code>.</li>
-      <li>Get the setup code with <code>docker compose logs cabover</code>, open <strong>http://&lt;machine address&gt;:8080</strong>, enter it, and choose your username and password.</li>
-    </ol>
-    <p class="muted">On Unraid, install the Docker Compose Manager plugin, copy the folder to <code>/mnt/user/appdata/cabover</code>, set <code>PUID=99</code> and <code>PGID=100</code> in <code>docker-compose.yml</code>, and add it as a stack. The instructions in the download walk through it. To reach it away from home, put it behind HTTPS (Caddy, Nginx Proxy Manager, Cloudflare Tunnel or Tailscale), then set <code>TRUST_PROXY=1</code> and <code>PUBLIC_URL</code>. HTTPS also lets you add Cabover to your phone’s home screen.</p>
-  </section>
+    <section class="paper">
+      <h2>Moving between hosted and your own copy</h2>
+      <p>From hosted Cabover, download a backup in <strong>Settings → Your data</strong>, then <strong>Restore from a backup</strong> in your own copy. Going the other way works the same: back up your copy, start a trial, and restore it there.</p>
+    </section>
 
-  <section class="card">
-    <h2>Moving between hosted and your own copy</h2>
-    <p>From hosted Cabover, download a backup in <strong>Settings → Your data</strong>, then <strong>Restore from a backup</strong> in your own copy. Going the other way works the same: back up your copy, start a trial, and restore it there.</p>
-  </section>
+    <section class="paper">
+      <h2>Backups and updates</h2>
+      <p>The <code>data</code> folder is all of your data. Back it up, keeping <code>master.key</code> somewhere separate, or use <strong>Settings → Download a backup</strong> for a readable copy. To update, download Cabover again and replace everything except the <code>data</code> folder.</p>
+      <p class="small">Cabover is free software under the GNU Affero General Public License v3. The download is its complete source code.</p>
+    </section>
 
-  <section class="card">
-    <h2>Backups and updates</h2>
-    <p>The <code>data</code> folder is all of your data. Back it up, keeping <code>master.key</code> somewhere separate, or use <strong>Settings → Download a backup</strong> for a readable copy. To update, download Cabover again and replace everything except the <code>data</code> folder.</p>
-    <p class="muted small">Cabover is free software under the GNU Affero General Public License v3. The download is its complete source code.</p>
-  </section>
-
-  <section class="card selfhost">
-    <h2>Rather not run a server?</h2>
-    <p class="muted">We host it for you, with backups, updates and your own address.</p>
-    <p><a class="btn" href="/signup">Start your free trial</a></p>
-  </section>
+    <section class="wide hosted">
+      <div><h2>Rather not run a server?</h2><p>We host it for you, with backups, updates and your own web address. 14 days free.</p></div>
+      <a class="btn" href="/signup">Start your free trial</a>
+    </section>
+  </div>
 </main>
-<footer class="site-foot"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/selfhost">Self-hosting</a> · <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></footer>
+<footer class="foot">
+  <img src="/brand/cabover-logo.svg" alt="Cabover" width="150" height="50">
+  <p>Bookkeeping for owner-operators. <a href="mailto:notice@cabover.cc">notice@cabover.cc</a></p>
+  <p class="fine"><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/selfhost">Run it yourself, free</a></p>
+</footer>
 </body>
 </html>
