@@ -24,7 +24,30 @@ function createStripe({ secretKey, apiBase = 'https://api.stripe.com', fetchImpl
     if (!r.ok) throw Object.assign(new Error(`Stripe: ${body.error?.message || 'HTTP ' + r.status}`), { status: 502 });
     return body;
   }
+  async function get(path, query = {}) {
+    const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])).toString();
+    const r = await fetchImpl(apiBase + path + (qs ? '?' + qs : ''), { headers: { Authorization: `Bearer ${secretKey}` } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(`Stripe: ${body.error?.message || 'HTTP ' + r.status}`), { status: 502 });
+    return body;
+  }
   return {
+    /**
+     * Every balance transaction (payments, refunds, Stripe's fees…) created in [from, to), seconds since 1970.
+     * Read-only; pages through Stripe's list 100 at a time, up to `max`.
+     */
+    async balanceTransactions({ from, to, max = 5000 }) {
+      const out = [];
+      let after = null;
+      for (;;) {
+        const page = await get('/v1/balance_transactions', { limit: 100, 'created[gte]': from, 'created[lt]': to, starting_after: after });
+        out.push(...(page.data || []));
+        if (!page.has_more || !page.data?.length || out.length >= max) return out;
+        after = page.data.at(-1).id;
+      }
+    },
+    /** One price (for the monthly amount a subscription pays). */
+    price(id) { return get(`/v1/prices/${encodeURIComponent(id)}`); },
     /** A Stripe-hosted payment page for one subscription with a free trial. */
     checkoutSession({ priceId, trialDays, email, signupId, slug, successUrl, cancelUrl, expiresAt }) {
       return call('/v1/checkout/sessions', {

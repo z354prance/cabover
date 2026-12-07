@@ -13,6 +13,7 @@ const { DEFAULT_THEME, themeCss } = require('./theme');
 const { STATUSES } = require('./control');
 const { loadConfig } = require('./config');
 const { readSettings, writeSettings, merged, fingerprint, KEYS, SECRET } = require('./server-settings');
+const { summarize, validateCosts, monthlyCost, moneyView } = require('./money');
 
 const COOKIE = 'cabover_admin';
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -57,6 +58,31 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
   const secretOf = op => open(control.masterKey, toBuffer(op.totp), 'op-totp:' + op.id);
   const SESSION_MS = 12 * 3600e3;
   let sizeCache = { at: 0, sizes: {} };
+
+  /* ---- money: Stripe's payments and fees by month, less running costs (read-only from Stripe; cached 15 minutes) ---- */
+  let moneyCache = { at: 0, tz: '', summary: null, error: null, fetched: 0 }, priceCache = { at: 0, value: null };
+  const priceLabelAmount = () => { const m = String(config.priceLabel || '').match(/\$?\s*(\d+(?:\.\d+)?)/); return m ? +m[1] : null; };
+  async function monthlyPrice() {
+    if (stripe && config.stripe?.priceId && Date.now() - priceCache.at > 864e5) {
+      try { const p = await stripe.price(config.stripe.priceId); const a = p.unit_amount / 100; priceCache = { at: Date.now(), value: p.recurring?.interval === 'year' ? a / 12 : a }; } catch { priceCache = { at: Date.now() - 864e5 + 600e3, value: null }; }
+    }
+    return priceCache.value ?? priceLabelAmount();
+  }
+  async function money(tzIn, fresh) {
+    let tz = 'UTC';
+    try { if (tzIn) { new Intl.DateTimeFormat('en', { timeZone: tzIn }); tz = tzIn; } } catch {}
+    const now = Date.now();
+    if (stripe && (fresh || now - moneyCache.at > 15 * 60e3 || moneyCache.tz !== tz)) {
+      try {
+        const txns = await stripe.balanceTransactions({ from: Math.floor(now / 1000) - 400 * 86400, to: Math.floor(now / 1000) + 60 });
+        moneyCache = { at: now, tz, summary: summarize(txns, tz), error: null, fetched: now };
+      } catch (e) { moneyCache = { ...moneyCache, at: now, tz, error: e.message }; }
+    }
+    const costs = control.getKV('running_costs') || [];
+    const paying = control.list().filter(w => w.slug !== 'demo' && control.billing(w.id)?.sub_status === 'active').length;
+    const view = moneyView({ summary: moneyCache.summary, costs, paying, price: await monthlyPrice(), now, tz });
+    return { stripe: { connected: !!stripe, fetched: moneyCache.fetched || null, error: moneyCache.error, otherCurrencies: moneyCache.summary?.otherCurrencies || [] }, costs, tz, ...view };
+  }
 
   const isHttps = req => req.socket.encrypted || (config.trustProxy > 0 && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
   const setCookie = (req, res, value, maxAge) => res.setHeader('Set-Cookie',
@@ -215,6 +241,13 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         sizeCache.at = 0;
         audit(op, `removed workspace ${w.slug} (${w.name}) for good`);
         return { ok: true, message: `${w.name} (${w.slug}) is removed. Its address is free again.` };
+      }
+      case 'costs-save': {
+        const list = validateCosts(b.items);
+        control.setKV('running_costs', list);
+        moneyCache.at = 0;
+        audit(op, `running costs saved (${list.length}, ${monthlyCost(list).toFixed(2)} a month)`);
+        return { ok: true, message: `Running costs saved: $${monthlyCost(list).toFixed(2)} a month.` };
       }
       case 'owner-reset': {
         const w = ws(); const acc = accountsFor(pool.get(w));
@@ -383,6 +416,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
 
     if (!op) return send(res, 401, { error: 'Please sign in.' });
     if (method === 'GET' && route === '/api/overview') return send(res, 200, await overview());
+    if (method === 'GET' && route === '/api/money') return send(res, 200, await money(url.searchParams.get('tz'), url.searchParams.get('fresh') === '1'));
     if (method === 'POST' && route === '/api/action') return send(res, 200, await action(op, await readJSON(req)));
     // A backup kept on this server, as one .tar file (still encrypted; restore it with backup-restore --from).
     if (method === 'GET' && route === '/api/backup/download') {

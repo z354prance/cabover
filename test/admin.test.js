@@ -104,6 +104,16 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   r = await adm.get('/api/overview');
   assert.ok(r.json.log.some(l => /admin boss: acme status active -> readonly/.test(l.msg)), 'actions are logged');
 
+  // Money: running costs saved and taken off; without Stripe it still works on costs alone.
+  r = await adm.post('/api/action', { action: 'costs-save', items: [{ name: 'Server', amount: 4.54, every: 'month' }, { name: 'Domain', amount: 36, every: 'year' }] });
+  assert.equal(r.status, 200, r.text); assert.match(r.json.message, /\$7\.54 a month/);
+  assert.equal((await adm.post('/api/action', { action: 'costs-save', items: [{ name: '', amount: 3 }] })).status, 400);
+  r = await adm.get('/api/money?tz=America/Chicago');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.stripe.connected, false); assert.equal(r.json.monthlyCosts, 7.54);
+  assert.equal(r.json.months.length, 13); assert.equal(r.json.thisMonth.profit, -7.54); assert.equal(r.json.tz, 'America/Chicago');
+  assert.equal((await adm.get('/api/money?tz=Not/AZone')).json.tz, 'UTC');
+
   // Removing a customer for good: only once closed, not while Stripe can still charge them, and only with the address typed back.
   const gone = s.app.control.create({ slug: 'goner', name: 'Goner Freight' });
   const fs = require('node:fs');

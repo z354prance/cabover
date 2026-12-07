@@ -202,7 +202,7 @@ async function dashboard() {
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
   const settings = settingsSection(H);
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
@@ -305,4 +305,73 @@ function settingsSection(H) {
 
   return h('section', { class: 'sec' }, h('h2', {}, 'Settings', h('small', {}, S.pendingRestart ? 'saved changes wait for a restart' : 'saved encrypted; they win over the settings file')),
     h('div', { class: 'setwrap' }, h('div', { class: 'setgrid' }, stripeP, emailP, backupP)));
+}
+
+/* ---------- money: what customers paid, Stripe's fees, running costs and profit ---------- */
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthName = k => `${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
+let costDraft = null; // running costs being edited survive a dashboard refresh until saved
+function moneySection(fresh = false) {
+  const sec = h('section', { class: 'sec money' }, h('h2', {}, 'Money'), h('div', { class: 'box', style: 'padding:14px 16px' }, h('span', { class: 'muted' }, 'Adding up payments and fees…')));
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  api(`/api/money?tz=${encodeURIComponent(tz)}${fresh ? '&fresh=1' : ''}`).then(m => sec.replaceWith(moneyView(m))).catch(x => sec.replaceChildren(h('h2', {}, 'Money'), h('div', { class: 'box', style: 'padding:14px 16px' }, h('p', { class: 'error' }, x.message))));
+  return sec;
+}
+function moneyView(m) {
+  const S = m.stripe;
+  const sign = v => h('b', { class: v < 0 ? 'bad' : '' }, usd0.format(v));
+  const cell = (k, v, sub) => h('div', {}, h('span', {}, k), sign(v), sub ? h('small', {}, sub) : null);
+  const feePct = m.year.paid ? ` (${(m.year.fees / m.year.paid * 100).toFixed(1)}%)` : '';
+  const refreshBtn = S.connected ? h('button', { type: 'button', class: 'textbtn', onclick: e => { e.currentTarget.disabled = true; e.currentTarget.closest('.money').replaceWith(moneySection(true)); } }, 'Refresh from Stripe') : null;
+  const head = h('h2', {}, 'Money', h('small', {}, S.connected ? (S.error ? 'Stripe didn’t answer' : S.fetched ? `from Stripe, ${ago(S.fetched)}` : 'from Stripe') : 'running costs only'), refreshBtn);
+  const notes = [
+    !S.connected ? h('p', { class: 'muted small' }, 'Connect Stripe under Settings to see what customers paid and Stripe’s fees. Running costs below still count.') : null,
+    S.error ? h('p', { class: 'error small' }, `Couldn’t read Stripe: ${S.error}. Showing what was read last.`) : null,
+    S.otherCurrencies.length ? h('p', { class: 'muted small' }, `Payments in ${S.otherCurrencies.join(', ').toUpperCase()} aren’t included; these figures are US dollars.`) : null,
+  ].filter(Boolean);
+  const t = m.typical;
+  const strip = h('div', { class: 'box strip money-strip' },
+    cell('This month so far', m.thisMonth.profit, `paid ${usd0.format(m.thisMonth.paid)} · fees ${usd0.format(m.thisMonth.fees)} · running ${usd0.format(m.thisMonth.costs)}`),
+    cell(`Last month (${MONTHS[+m.lastMonth.month.slice(5) - 1]})`, m.lastMonth.profit, `paid ${usd0.format(m.lastMonth.paid)} · fees ${usd0.format(m.lastMonth.fees)}`),
+    cell('Last 12 months', m.year.profit, `paid ${usd0.format(m.year.paid)} · fees ${usd0.format(m.year.fees)}${feePct} · running ${usd0.format(m.year.costs)}`),
+    t ? cell('A typical month now', t.profit, `${t.paying} paying × ${usd0.format(t.price)}, less ${t.feeRateFromStripe ? 'fees at your Stripe rate' : 'usual Stripe fees'} and running costs`) : null);
+  const row = r => h('tr', {}, h('td', {}, monthName(r.month)), ...[r.paid, r.refunds, -r.fees, r.net, -r.costs].map(v => h('td', { class: 'num' }, v ? usd.format(v) : '—')),
+    h('td', { class: 'num' }, h('b', { class: r.profit < 0 ? 'bad' : '' }, usd.format(r.profit))));
+  const table = h('details', { class: 'box money-months' }, h('summary', {}, 'Month by month'),
+    h('div', { class: 'scroll' }, h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, ['Month', 'Paid', 'Refunds', 'Stripe fees', 'Landed', 'Running costs', 'Profit'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+      h('tbody', {}, m.months.map(row)))),
+    h('p', { class: 'muted small', style: 'margin:8px 16px 12px' }, 'Paid is what customers paid; Landed is what reached you after refunds and every Stripe fee (card processing and Billing). Profit is Landed less running costs.'));
+  return h('section', { class: 'sec money' }, head, ...notes, strip, table, costsEditor(m));
+}
+function costsEditor(m) {
+  const list = costDraft || m.costs.map(c => ({ ...c }));
+  const box = h('div', { class: 'box costs' });
+  const total = () => list.reduce((a, c) => a + (+c.amount || 0) / (c.every === 'year' ? 12 : 1), 0);
+  const paint = () => {
+    const rows = list.map((c, i) => h('div', { class: 'cost-row' },
+      h('input', { value: c.name, placeholder: i ? 'What it is' : 'Server (OVHcloud VPS)', maxlength: 60, 'aria-label': 'What it is', oninput: e => { c.name = e.target.value; costDraft = list; } }),
+      h('label', { class: 'cost-amt' }, '$', h('input', { type: 'number', step: '0.01', min: '0', inputmode: 'decimal', value: c.amount ?? '', placeholder: '0.00', 'aria-label': `Amount for ${c.name || 'this cost'}`, oninput: e => { c.amount = e.target.value; costDraft = list; sum.textContent = sumText(); } })),
+      h('select', { 'aria-label': 'How often', onchange: e => { c.every = e.target.value; costDraft = list; sum.textContent = sumText(); } }, [['month', 'a month'], ['year', 'a year']].map(([v, l]) => h('option', { value: v, selected: c.every === v }, l))),
+      h('button', { type: 'button', class: 'textbtn', 'aria-label': `Remove ${c.name || 'this cost'}`, onclick: () => { list.splice(i, 1); costDraft = list; paint(); } }, '✕')));
+    const sumText = () => `Comes to ${usd.format(total())} a month, ${usd0.format(total() * 12)} a year.`;
+    const sum = h('p', { class: 'cost-sum' }, sumText());
+    box.replaceChildren(
+      h('div', { class: 'costs-head' }, h('h3', {}, 'Running costs'), h('small', {}, 'Server, domain, email, anything you pay to run Cabover. Yearly ones are spread over twelve months.')),
+      ...rows,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'quietbtn', onclick: () => { list.push({ name: '', amount: '', every: 'month' }); costDraft = list; paint(); box.querySelector('.cost-row:last-of-type input')?.focus(); } }, '+ Add a cost'),
+        h('button', { type: 'button', onclick: e => {
+          const items = list.filter(c => String(c.name).trim() || c.amount !== '').map(c => ({ name: c.name, amount: +c.amount || 0, every: c.every }));
+          const btn = e.currentTarget; btn.disabled = true;
+          post('/api/action', { action: 'costs-save', items }).then(r => { costDraft = null; toast(r.message); dashboard(); })
+            .catch(x => { toast(x.message); btn.disabled = false; }); // a mistake keeps what was typed
+        } }, 'Save running costs')),
+      sum);
+  };
+  if (!list.length) list.push({ name: '', amount: '', every: 'month' });
+  paint();
+  return box;
 }
