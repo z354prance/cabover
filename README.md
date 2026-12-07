@@ -62,6 +62,7 @@ npm test
 | `DESKTOP_DIR` | `DATA_DIR/desktop` | Hosted: subscriber desktop app builds, one folder per system (`windows`, `mac`, `linux`) |
 | `BACKUP_PASSPHRASE` | (none) | Lock backups with a passphrase instead of the master key (restoring needs both) |
 | `WORKSPACE_IDLE_MINUTES` | `15` | Close a workspace's database after this long unused (it reopens on the next visit) |
+| `UPDATE_CHECK` | `1` | Self-hosted: check cabover.cc once a day for a newer version (`0` turns it off) |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
 Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.

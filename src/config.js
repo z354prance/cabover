@@ -36,6 +36,9 @@ function loadConfig(env = process.env) {
   if (backup.toDir && (backup.toDir === dataDir || backup.toDir.startsWith(dataDir + path.sep))) throw new Error('BACKUP_TO_DIR can’t be inside DATA_DIR: it should be a folder on another machine (a mounted share).');
   return {
     host: env.HOST || '',
+    // Self-hosted: check once a day for a newer version (UPDATE_CHECK=0 turns it off).
+    updateCheck: env.UPDATE_CHECK !== '0' && (env.CABOVER_MODE || 'selfhost') !== 'hosted',
+    updateUrl: env.UPDATE_URL || 'https://cabover.cc/api/version',
     backup,
     publicUrl,
     stripe,

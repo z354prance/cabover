@@ -128,6 +128,11 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
     }
 
     if (method === 'GET' && route === '/theme.css') { send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' }); return true; }
+    // What self-hosted copies compare themselves with.
+    if (method === 'GET' && route === '/api/version') {
+      const { VERSION } = require('./version');
+      send(res, 200, { version: VERSION, download: `${config.publicUrl}/selfhost` }, 'application/json', { 'Cache-Control': 'public, max-age=3600' }); return true;
+    }
     if (method === 'GET' && route === '/api/site') {
       send(res, 200, { open: !!stripe, price: config.priceLabel, trialDays: config.trialDays, baseDomain: config.baseDomain });
       return true;

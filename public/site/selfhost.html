@@ -46,12 +46,12 @@
       <li>In the folder, run <code>docker compose up -d --build</code>.</li>
       <li>Get the setup code with <code>docker compose logs cabover</code>, open <strong>http://&lt;machine address&gt;:8080</strong>, enter it, and choose your username and password.</li>
     </ol>
-    <p class="muted">On Unraid, set <code>PUID=99</code> and <code>PGID=100</code> in <code>docker-compose.yml</code> first. To reach it away from home, put it behind HTTPS (Caddy, Nginx Proxy Manager, Cloudflare Tunnel or Tailscale), then set <code>TRUST_PROXY=1</code> and <code>PUBLIC_URL</code>. HTTPS also lets you add Cabover to your phone’s home screen.</p>
+    <p class="muted">On Unraid, install the Docker Compose Manager plugin, copy the folder to <code>/mnt/user/appdata/cabover</code>, set <code>PUID=99</code> and <code>PGID=100</code> in <code>docker-compose.yml</code>, and add it as a stack. The instructions in the download walk through it. To reach it away from home, put it behind HTTPS (Caddy, Nginx Proxy Manager, Cloudflare Tunnel or Tailscale), then set <code>TRUST_PROXY=1</code> and <code>PUBLIC_URL</code>. HTTPS also lets you add Cabover to your phone’s home screen.</p>
   </section>
 
   <section class="card">
-    <h2>Moving from hosted Cabover?</h2>
-    <p> download a backup in <strong>Settings → Your data</strong>, then <strong>Restore from a backup</strong> in your own copy.</p>
+    <h2>Moving between hosted and your own copy</h2>
+    <p>From hosted Cabover, download a backup in <strong>Settings → Your data</strong>, then <strong>Restore from a backup</strong> in your own copy. Going the other way works the same: back up your copy, start a trial, and restore it there.</p>
   </section>
 
   <section class="card">

@@ -91,7 +91,7 @@ function restoreBackup(ws, zipBuf) {
 /* ---------------- self-host package ---------------- */
 const APP_ROOT = path.join(__dirname, '..');
 // Only what one business needs. Sign-up, billing, routing, the admin dashboard and offsite backups stay behind.
-const APP_SRC = ['index.js', 'boot.js', 'config.js', 'keys.js', 'control.js', 'workspace.js', 'auth.js', 'theme.js', 'http.js', 'paths.js', 'crypto.js', 'app.js', 'mailer.js', 'cli.js', 'zip.js', 'export.js', 'totp.js', 'passkeys.js'];
+const APP_SRC = ['index.js', 'boot.js', 'config.js', 'keys.js', 'control.js', 'workspace.js', 'auth.js', 'theme.js', 'http.js', 'paths.js', 'crypto.js', 'app.js', 'mailer.js', 'cli.js', 'zip.js', 'export.js', 'totp.js', 'passkeys.js', 'version.js', 'update.js'];
 const PUBLIC_SKIP = /^(site|admin)(\/|$)/;
 
 /** Copies one workspace into a fresh single-business data folder, encrypted under a brand-new master key. */

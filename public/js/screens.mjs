@@ -325,6 +325,7 @@ export function settings(ctx) {
   const bill = cards.billingCard(); if (bill) sections.push(bill);
   if (ctx.isAdmin) sections.push(howYouRunCard(ctx), peopleCard(ctx));
   if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
+  if (ctx.isAdmin && ctx.session.workspace.mode === 'selfhost') sections.push(updatesCard());
   sections.push(cards.emailCard(), cards.passwordCard());
   const secSlot = h('div'); sections.push(secSlot);
   cards.securityCard().then(c => secSlot.replaceWith(c)).catch(() => secSlot.remove());
@@ -456,6 +457,26 @@ function peopleCard(ctx) {
   });
   card.append(out, form);
   refresh();
+  return card;
+}
+
+/** Self-hosted: which version this is, whether a newer one is out, and the daily check's switch. */
+function updatesCard() {
+  const card = h('section', { class: 'card' }, h('h2', {}, 'Updates'), h('p', { class: 'muted' }, 'Checking…'));
+  const paint = s => {
+    const lines = [h('p', { style: 'margin:0' }, `You’re running Cabover ${s.current}.`)];
+    if (s.off || !s.enabled) lines.push(h('p', { class: 'muted', style: 'margin:0' }, s.enabled ? 'The daily update check is off.' : 'Update checks are turned off on this server (UPDATE_CHECK=0).'));
+    else if (s.newer) lines.push(h('p', { class: 'warn', style: 'margin:0' }, `Cabover ${s.latest} is out. `, s.download ? h('a', { href: s.download, target: '_blank', rel: 'noopener' }, 'Download it') : null,
+      '. To update: stop Cabover, replace everything except the data folder with the new download, and start it again.'));
+    else if (s.latest) lines.push(h('p', { class: 'ok', style: 'margin:0' }, '✓ Up to date.'));
+    else if (s.error) lines.push(h('p', { class: 'muted', style: 'margin:0' }, 'Couldn’t reach cabover.cc to check. It will try again tomorrow.'));
+    const sw = h('label', { class: 'switch-row' }, h('span', {}, h('b', {}, 'Check for updates once a day'), h('small', {}, 'Asks cabover.cc for the newest version number. Nothing about you or your records is sent.')),
+      h('input', { type: 'checkbox', checked: !s.off, disabled: !s.enabled, onchange: async e => { await post('/api/update', { check: e.target.checked }, 'PUT'); load2(); } }));
+    card.replaceChildren(h('h2', {}, 'Updates'), ...lines, sw,
+      s.enabled && !s.off ? h('button', { type: 'button', class: 'quiet', onclick: async () => paint(await post('/api/update', {})) }, 'Check now') : null);
+  };
+  const load2 = () => api('/api/update').then(paint).catch(() => card.remove());
+  load2();
   return card;
 }
 

@@ -62,6 +62,9 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   const clearSession = (req, res) => res.setHeader('Set-Cookie', cookie(COOKIE, '', { maxAge: 0, secure: isHttps(req) }));
   const slow = () => new Promise(r => setTimeout(r, 400));
   const passkeys = createPasskeys();
+  const updates = config.mode === 'selfhost' ? require('./update').createUpdateCheck({ url: config.updateUrl, enabled: config.updateCheck, log,
+    skip: () => { const r = control.bySlug('default'); return !!r && pool.peek(r, w => !!w.getSetting('update_check_off')); } }) : null;
+  const stopUpdates = updates && !config.quiet ? updates.start() : () => {};
   // After a right password, people with an authenticator app get a short-lived ticket to enter their code with.
   const tickets = new Map();
   const ticketFor = (wsId, userId) => {
@@ -274,6 +277,13 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
 
     /* ---- sign-in security: authenticator codes, recovery codes, passkeys (each person's own) ---- */
     const passwordOk = async b => { if (!acc.verify(user.username, b.password)) { await slow(); throw userError('Your password isn’t right.', 401); } };
+    if (route === '/api/update' && updates) {
+      need('admin');
+      const off = !!ws.getSetting('update_check_off');
+      if (method === 'PUT') { const b = await readJSON(req); if (b.check === false) ws.setSetting('update_check_off', true); else ws.deleteSetting('update_check_off'); return send(res, 200, { ok: true }); }
+      if (method === 'POST') { if (!off) await updates.check(); }
+      return send(res, 200, { ...updates.status(), off });
+    }
     if (method === 'GET' && route === '/api/security') {
       return send(res, 200, { twoFactor: acc.hasTotp(user.id), recoveryLeft: acc.recoveryLeft(user.id), passkeys: passkeys.list(ws, user.id), secure: rpOf(req, record).origin.startsWith('https:') || ['localhost', '127.0.0.1'].includes(rpOf(req, record).rp.id) });
     }
@@ -528,7 +538,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (!res.headersSent) send(res, e.status || 500, { error: e.expose ? e.message : 'Something went wrong on the server.' });
     else res.end();
   });
-  handler.close = () => { clearInterval(ping); clearInterval(purge); for (const s of streams) s.end(); streams.clear(); };
+  handler.close = () => { stopUpdates(); clearInterval(ping); clearInterval(purge); for (const s of streams) s.end(); streams.clear(); };
   return handler;
 }
 
