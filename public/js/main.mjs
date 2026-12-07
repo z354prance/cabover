@@ -194,39 +194,28 @@ export function render() {
 const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
-function recentRepeats() {
-  const seen = new Set(), out = [];
-  for (const e of store.data.expenses) {
-    const key = `${e.cat}|${e.cost}`;
-    if (!e.cat || !e.cost || seen.has(key)) continue;
-    seen.add(key); out.push(e);
-    if (out.length === 4) break;
-  }
-  return out;
-}
-
+/**
+ * The add menu: the three everyday entries as big buttons, then the paperwork (a statement, a receipt photo),
+ * then entries made by hand only when there's no statement.
+ */
 function openAdd() {
   if (!ctx.canWrite) return;
   sheet('Add', close => {
     const go = r => { close(); ctx.go(r); };
-    const card = (route, ic, tone, title, sub) => h('button', { type: 'button', onclick: () => go(route) },
-      h('span', { class: `ic ${tone}`, style: 'width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c-accent) 14%,var(--c-panel));color:var(--c-accent)' }, icon(ic)),
-      h('b', {}, title), h('small', {}, sub));
-    const repeats = recentRepeats();
-    return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-      h('button', { type: 'button', class: 'addbig', onclick: () => { close(); snapReceipt(); } },
-        h('span', { style: 'width:48px;height:48px;flex:none;border-radius:12px;background:color-mix(in srgb,var(--c-accent-ink) 18%,transparent);display:flex;align-items:center;justify-content:center' }, icon('camera', 26)),
-        h('span', {}, h('b', {}, 'Snap a receipt'), h('span', { style: 'font-size:13px;opacity:.9' }, 'Saved to Receipts; turn it into an entry any time'))),
-      h('div', { class: 'addgrid' },
-        card('new/fuel', 'fuel', '', 'Fuel', 'Diesel, reefer or DEF'),
-        card('new/expenses', 'receipt', '', 'Expense', 'Lumper, tolls, repairs…'),
-        card('new/trips', 'truck', '', 'Trip', 'Load, customer, pay'),
-        card('new/fixed', 'week', '', 'Settlement week', 'Fixed costs from your template'),
-        card('statements', 'doc', '', 'Read statements', P.on('prime') ? 'Prime or any carrier’s PDF' : 'Your carrier’s PDF'),
-        P.on('students') ? card('new/studentpay', 'user', '', 'Student pay', 'Wages, taxes, training pay') : null),
-      repeats.length ? h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
-        h('span', { class: 'kicker' }, 'Repeat a recent one'),
-        h('div', { class: 'pills' }, repeats.map(e => h('button', { type: 'button', class: 'pill', onclick: () => go(`new/expenses?from=${e.id}`) }, `${e.cat} $${+e.cost}`)))) : null);
+    const big = (route, ic, title) => h('button', { type: 'button', onclick: () => go(route) }, h('span', { class: 'am-ic' }, icon(ic, 26)), h('b', {}, title));
+    const row = (onclick, ic, title, sub) => h('button', { type: 'button', class: 'am-row', onclick }, h('span', { class: 'am-ic' }, icon(ic, 20)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
+    const small = (route, ic, title, sub) => h('button', { type: 'button', onclick: () => go(route) }, h('span', { class: 'am-ic' }, icon(ic, 18)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
+    const st = P.on('students');
+    return h('div', { class: 'addmenu' },
+      h('div', { class: 'am-big' }, big('new/fuel', 'fuel', 'Fuel'), big('new/trips', 'truck', 'Trip'), big('new/expenses', 'receipt', 'Expense')),
+      h('div', { class: 'am-list' },
+        row(() => go('statements'), 'doc', P.on('prime') ? 'Read a Prime statement' : 'Read a settlement statement', st ? 'PDF · fills in the week, fuel discounts and student pay' : 'PDF · fills in the week and fuel discounts'),
+        row(() => { close(); snapReceipt(); }, 'camera', 'Snap a receipt', 'The photo goes to Receipts; turn it into an entry any time')),
+      h('span', { class: 'am-head' }, 'Without a statement'),
+      h('div', { class: 'am-two' },
+        small('new/fixed', 'week', 'Settlement week', 'Typed in'),
+        st ? small('new/studentpay', 'user', 'Student pay', 'Typed in') : null),
+      st ? h('div', { class: 'am-list' }, row(() => go('new/students'), 'user', 'New student', 'Someone you’re training')) : null);
   });
 }
 

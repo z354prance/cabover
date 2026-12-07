@@ -53,14 +53,32 @@ function entryRow(ctx, kind, r) {
   const T = {
     fuel: () => ({ tag: r.type in C.FUEL_TYPES ? r.type : 'other', tagText: C.FUEL_TYPES[r.type] || 'Fuel', title: r.loc || 'Fuel stop', sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
     trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
-    expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
+    expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', r.student ? D().students.find(x => x.id === r.student)?.name : ''], amt: -C.n(r.cost) }),
     fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : r.source === 'statement' ? (r.note || 'Settlement').replace(/ \(from PDF\)$/, '') : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
   }[kind]();
   return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
     T.tag ? h('span', { class: `ftag ${T.tag}` }, T.tagText) : h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
     h('span', { class: 't' }, h('b', {}, T.title), h('small', {}, T.sub.filter(Boolean).join(' · '))),
-    h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)));
+    h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)),
+    // Every row keeps a slot after the amount, so amounts line up down the page; a paperclip means a receipt is attached.
+    h('span', { class: 'rc' }, (kind === 'fuel' || kind === 'expenses') && hasReceipt(r.id) ? h('span', { title: 'Receipt attached', 'aria-label': 'Receipt attached', role: 'img' }, icon('clip', 17)) : null));
 }
+
+/**
+ * The top of a list page: one dark card with the main figure, a line under it and a split bar with its legend,
+ * beside up to three small figure cards.
+ */
+function listHead({ k, big, meta, split = [], total, stats = [] }) {
+  const sum = total || split.reduce((a, x) => a + x[1], 0) || 1;
+  return h('section', { class: 'fuelhead' + (stats.filter(Boolean).length ? '' : ' solo') },
+    h('div', { class: 'fh-main' },
+      h('span', { class: 'fh-k' }, k), h('b', { class: 'fh-big' }, big), meta ? h('span', { class: 'fh-meta' }, meta) : null,
+      split.length ? h('div', { class: 'split', role: 'img', 'aria-label': split.map(([l, v]) => `${l} ${money(v)}`).join(', ') },
+        split.map(([, v, c]) => h('i', { style: `width:${(v / sum * 100).toFixed(2)}%;background:${c}` }))) : null,
+      split.length ? h('ul', { class: 'dleg' }, split.map(([l, v, c]) => h('li', {}, h('i', { style: `background:${c}` }), h('span', {}, l), h('b', {}, money(v))))) : null),
+    h('div', { class: 'fh-stats' }, stats.filter(Boolean).map(([kk, v, sub, cls]) => h('div', { class: 'fh-stat' }, h('span', {}, kk), h('b', {}, v), sub ? h('small', { class: cls || '' }, sub) : null))));
+}
+const SPLIT_COLORS = ['var(--c-chart1)', 'var(--c-chart2)', 'var(--c-chart3)', 'var(--c-chart4)', 'color-mix(in srgb,var(--c-chart2) 45%,var(--c-bg))', 'color-mix(in srgb,var(--c-muted) 60%,var(--c-bg))'];
 const hasReceipt = id => D().receipts.some(r => r.expense === id);
 
 /* ---------------- Home ---------------- */
@@ -150,7 +168,18 @@ export function trips(ctx, q) {
   else if (sort === 'worst') list.sort((a, b) => (a.c.kept) - (b.c.kept));
   const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(sort === k), onclick: () => ctx.go(`trips?sort=${k}`, { replace: true }) }, label);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Trips', `${d.trips.length} in ${store.year}${T.breakEven ? ` · break-even ${money(T.breakEven, true)}/mi` : ''}`, yearPicker(), addBtn(ctx, 'trips', 'Trip')),
+    head('Trips', store.year),
+    d.trips.length ? (() => {
+      const kept = list.reduce((a, x) => a + x.c.kept, 0), fuel = list.reduce((a, x) => a + x.c.fuel, 0), exp = list.reduce((a, x) => a + x.c.exp, 0);
+      const best = [...list].filter(x => x.c.rpm != null).sort((a, b) => b.c.rpm - a.c.rpm)[0];
+      const below = T.breakEven ? list.filter(x => x.c.rpm != null && x.c.rpm < T.breakEven).length : 0;
+      return listHead({ k: `Pay from ${d.trips.length} loads in ${store.year}`, big: money(T.freight), meta: T.miles ? `${money(T.freight / T.miles, true)} a mile · ${num(T.miles)} miles · ${money(T.freight / d.trips.length)} a load` : '',
+        split: [['Kept after the trip’s fuel and expenses', Math.max(0, kept), 'var(--c-positive)'], ['Fuel', fuel, 'var(--c-chart1)'], ['Expenses', exp, 'var(--c-chart4)']], total: Math.max(T.freight, 1),
+        stats: [
+          T.breakEven ? ['Break-even', money(T.breakEven, true) + '/mi', 'every cost divided by your miles'] : null,
+          best ? ['Best rate', money(best.c.rpm, true) + '/mi', `${[best.t.pickup, best.t.delivery].filter(Boolean).join(' → ')} · ${fmtDate(best.t.date)}`] : null,
+          ['Below break-even', String(below), below ? 'loads that paid less than your costs a mile' : 'none this year', below ? 'up' : 'down']] });
+    })() : null,
     h('div', { class: 'pills' }, pill('new', 'Newest'), pill('best', 'Best rate'), pill('worst', 'Least kept')),
     sort === 'new'
       ? monthList({ items: list.map(x => ({ ...x, date: x.t.date })), noun: 'trips', wrap: 'trips', row: ({ t, c }) => tripCard(ctx, t, c, T.breakEven), amount: x => x.c.pay, text: ({ t }) => [t.trip, t.customer, t.pickup, t.delivery, t.trailer, t.revenue].join(' ') })
@@ -230,27 +259,25 @@ export function expenses(ctx, q) {
   const list = d.expenses.filter(e => !cat || e.cat === cat);
   const by = {};
   for (const e of d.expenses) by[e.cat || 'Other'] = (by[e.cat || 'Other'] || 0) + C.n(e.cost);
-  const total = d.expenses.reduce((a, e) => a + C.n(e.cost), 0);
+  const total = d.expenses.reduce((a, e) => a + C.n(e.cost), 0), T = C.totals(d);
+  const ranked = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  const top = ranked.slice(0, 5), rest = ranked.slice(5).reduce((a, x) => a + x[1], 0);
+  const split = [...top.map(([c, v], i) => [P.catLabel(c), v, SPLIT_COLORS[i]]), ...(rest ? [['Everything else', rest, SPLIT_COLORS[5]]] : [])];
+  const withReceipt = d.expenses.filter(e => hasReceipt(e.id)).length;
+  const big = d.expenses.reduce((a, e) => (C.n(e.cost) > C.n(a?.cost) ? e : a), null);
+  const chip = (c, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(cat === c), onclick: () => ctx.go(c ? `expenses?cat=${encodeURIComponent(c)}` : 'expenses', { replace: true }) }, label);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Expenses', `${money(total)} in ${store.year}`, yearPicker(), addBtn(ctx, 'expenses', 'Expense')),
-    h('select', { class: 'pill', 'aria-label': 'Category', style: 'align-self:flex-start', onchange: e => ctx.go(`expenses?cat=${encodeURIComponent(e.target.value)}`, { replace: true }) },
-      h('option', { value: '' }, 'All categories'), [...new Set([...P.catList(), ...Object.keys(by)])].map(c => h('option', { value: c, selected: c === cat }, `${P.catLabel(c)}${by[c] ? ' · ' + money(by[c]) : ''}`))),
-    monthList({ items: list, noun: 'expenses', row: r => expenseRow(ctx, r, q), amount: r => C.n(r.cost), text: r => [P.catLabel(r.cat), r.desc, r.trip, r.cost].join(' ') }));
+    head('Expenses', store.year),
+    d.expenses.length ? listHead({ k: `Expenses in ${store.year}`, big: money(total), meta: [T.miles ? `${money(total / T.miles, true)} a mile · ` : '', `${d.expenses.length} expenses`].join(''), split, total,
+      stats: [
+        ['Biggest category', ranked[0] ? P.catLabel(ranked[0][0]) : '—', ranked[0] ? `${money(ranked[0][1])}, ${Math.round(ranked[0][1] / total * 100)}% of expenses` : ''],
+        ['Receipts', `${withReceipt} of ${d.expenses.length}`, withReceipt === d.expenses.length ? 'every expense has one' : 'expenses with a receipt attached'],
+        big ? ['Largest', money(big.cost), `${P.catLabel(big.cat)}${big.desc ? ' · ' + big.desc : ''} · ${fmtDate(big.date)}`] : null] }) : null,
+    h('div', { class: 'pills scrollx' }, chip('', 'All'), ranked.map(([c, v]) => chip(c, `${P.catLabel(c)} ${moneyK(v)}`))),
+    monthList({ items: list, noun: 'expenses', row: r => entryRow(ctx, 'expenses', r), amount: r => C.n(r.cost), text: r => [P.catLabel(r.cat), r.desc, r.trip, r.cost].join(' ') }));
 }
 
 /** An expense, with its receipt: take a photo or upload one right from the list, or open the one attached. */
-function expenseRow(ctx, r, q) {
-  const attached = D().receipts.filter(x => x.expense === r.id);
-  const what = r.desc || P.catLabel(r.cat);
-  const add = from => () => ctx.snapReceipt({ id: r.id, kind: 'expenses', date: r.date, from,
-    onSaved: () => ctx.go(`expenses${q.cat ? `?cat=${encodeURIComponent(q.cat)}` : ''}`, { replace: true }) });
-  return h('div', { class: 'erow' }, entryRow(ctx, 'expenses', r),
-    h('span', { class: 'racts' },
-      attached.length ? h('button', { type: 'button', class: 'rbtn seen', title: 'See the receipt', 'aria-label': `See the receipt for ${what}`, onclick: () => ctx.go(`edit/receipts/${attached[0].id}`) }, icon('receipt', 18), h('span', { class: 'rlab' }, 'Receipt')) : null,
-      ctx.canWrite ? h('button', { type: 'button', class: 'rbtn', title: 'Take a receipt photo', 'aria-label': `Take a receipt photo for ${what}`, onclick: add('camera') }, icon('camera', 18)) : null,
-      ctx.canWrite ? h('button', { type: 'button', class: 'rbtn', title: 'Upload a receipt', 'aria-label': `Upload a receipt for ${what}`, onclick: add('file') }, icon('upload', 18)) : null));
-}
-
 /* ---------------- Search ---------------- */
 let lastQuery = '';
 export function search(ctx, q) {
@@ -290,31 +317,53 @@ export function search(ctx, q) {
 }
 
 /* ---------------- Students (trainer) ---------------- */
+const SC = { w: 'var(--c-chart1)', t: 'var(--c-chart2)', e: 'var(--c-chart4)', p: 'var(--c-positive)' };
+/** Students: what training cost after training pay, a card for each student, then the pay weeks and expenses. */
 export function students(ctx) {
   const d = D();
-  const pay = d.studentpay, tagged = d.expenses.filter(e => e.student);
-  const rows = d.students.map(s => {
-    const p = pay.filter(x => x.student === s.id), e = tagged.filter(x => x.student === s.id);
-    const cost = p.reduce((a, x) => a + C.spCost(x), 0) + e.reduce((a, x) => a + C.n(x.cost), 0);
-    const income = p.reduce((a, x) => a + C.n(x.trainingPay), 0);
-    return { s, weeks: p.length, cost, income, net: income - cost };
-  });
-  const T = rows.reduce((a, r) => ({ cost: a.cost + r.cost, income: a.income + r.income }), { cost: 0, income: 0 });
-  const recent = [...pay].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
+  const isStu = e => e.student || e.cat === 'Students';
+  const se = d.expenses.filter(isStu), seT = se.reduce((a, e) => a + C.n(e.cost), 0);
+  const wages = d.studentpay.reduce((a, p) => a + C.n(p.wages), 0), cost = d.studentpay.reduce((a, p) => a + C.spCost(p), 0);
+  const taxes = cost - wages, train = d.studentpay.reduce((a, p) => a + C.n(p.trainingPay), 0);
+  const net = cost + seT - train;
   const name = id => d.students.find(s => s.id === id)?.name || 'Student';
+  const t0 = today();
+  const card = s => {
+    const p = d.studentpay.filter(x => x.student === s.id);
+    const w = p.reduce((a, x) => a + C.n(x.wages), 0), tx = p.reduce((a, x) => a + C.spCost(x), 0) - w;
+    const ex = d.expenses.filter(e => e.student === s.id).reduce((a, e) => a + C.n(e.cost), 0), tp = p.reduce((a, x) => a + C.n(x.trainingPay), 0);
+    const g = w + tx + ex || 1, n = w + tx + ex - tp, on = !s.end || s.end >= t0;
+    const ini = (s.name || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+    const dl = (c, label, v) => [h('dt', {}, h('i', { style: `background:${c}` }), label), h('dd', {}, money(v, true))];
+    return h('button', { type: 'button', class: 'stu', onclick: () => ctx.go(`edit/students/${s.id}`) },
+      h('div', { class: 'stu-hd' }, h('span', { class: 'stu-av', 'aria-hidden': 'true' }, ini),
+        h('span', { class: 'stu-nm' }, h('b', {}, s.name), h('small', {}, `${s.start ? fmtDate(s.start) : 'Start ?'} – ${s.end ? fmtDate(s.end) : 'now'} · ${p.length} week${p.length === 1 ? '' : 's'}`)),
+        h('span', { class: 'stu-pill' + (on ? ' on' : '') }, on ? 'Training' : 'Done')),
+      h('div', { class: 'stu-net' }, h('span', {}, n > 0 ? 'Net cost' : 'Training paid you'), h('b', { class: n > 0 ? 'out' : 'in' }, money(Math.abs(n)))),
+      h('div', { class: 'split' }, [[w, SC.w], [tx, SC.t], [ex, SC.e]].map(([v, c]) => (v > 0 ? h('i', { style: `width:${v / g * 100}%;background:${c}` }) : null))),
+      h('dl', {}, ...dl(SC.w, 'Wages', w), ...dl(SC.t, 'Taxes, comp & fees', tx), ...dl(SC.e, 'Tagged expenses', ex), ...(tp ? dl(SC.p, 'Training pay', -tp) : [])),
+      s.notes ? h('small', { class: 'stu-note' }, s.notes) : null);
+  };
+  const list = [...d.students].sort((a, b) => String(b.start || '').localeCompare(String(a.start || '')));
+  const payRows = [...d.studentpay].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const spRow = p => {
+    const v = C.n(p.trainingPay) - C.spCost(p);
+    return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/studentpay/${p.id}`) },
+      h('span', { class: 'ic m' }, icon('user', 18)),
+      h('span', { class: 't' }, h('b', {}, name(p.student)), h('small', {}, [fmtDate(p.date), `wages ${money(p.wages, true)}`, `taxes & comp ${money(C.spCost(p) - C.n(p.wages), true)}`, p.trainingPay ? `training pay ${money(p.trainingPay, true)}` : '', String(p.id).startsWith('prime-') ? 'from statement' : ''].filter(Boolean).join(' · '))),
+      h('span', { class: 'amt ' + (v >= 0 ? 'in' : 'out') }, signed(v)), h('span', { class: 'rc' }));
+  };
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Students', store.year, yearPicker(), addBtn(ctx, 'students', 'Student'), ctx.canWrite && d.students.length ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/studentpay') }, '+ Student pay') : null),
-    h('section', { class: 'kpis' }, kpi('Cost of students', money(T.cost), 'wages, payroll, expenses'), kpi('Training pay', money(T.income), 'paid to you'),
-      kpi('Net', money(T.income - T.cost), T.income >= T.cost ? 'training paid for itself' : 'training cost you')),
-    h('div', { class: 'list' }, rows.length ? rows.map(r => h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/students/${r.s.id}`) },
-      h('span', { class: 'ic g' }, icon('user', 18)),
-      h('span', { class: 't' }, h('b', {}, r.s.name), h('small', {}, [r.s.start ? 'since ' + fmtDate(r.s.start) : '', r.s.end ? 'finished ' + fmtDate(r.s.end) : '', `${r.weeks} week${r.weeks === 1 ? '' : 's'} of pay`].filter(Boolean).join(' · '))),
-      h('span', { class: 'amt ' + (r.net >= 0 ? 'in' : 'out') }, signed(r.net)))) : empty('No students this year. Add one, or read a Prime statement with student pay.')),
-    recent.length ? h('section', { style: 'display:flex;flex-direction:column;gap:6px' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Student pay'),
-      h('div', { class: 'list' }, recent.map(p => h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/studentpay/${p.id}`) },
-        h('span', { class: 'ic m' }, icon('week', 18)),
-        h('span', { class: 't' }, h('b', {}, name(p.student)), h('small', {}, [fmtDate(p.date), p.trainingPay ? 'training pay ' + money(p.trainingPay) : '', p.note || ''].filter(Boolean).join(' · '))),
-        h('span', { class: 'amt ' + (C.n(p.trainingPay) - C.spCost(p) >= 0 ? 'in' : 'out') }, signed(C.n(p.trainingPay) - C.spCost(p))))))) : null);
+    head('Students', store.year, ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/students') }, '+ Student') : null,
+      ctx.canWrite && d.students.length ? h('button', { type: 'button', onclick: () => ctx.go('new/studentpay') }, '+ Student pay') : null),
+    cost + seT || train ? listHead({ k: `${net > 0 ? 'Net cost of training' : 'Training paid you'} · ${store.year}`, big: money(Math.abs(net)),
+      meta: `${d.students.length} student${d.students.length === 1 ? '' : 's'} · ${money(cost + seT)} spent${train ? ` · ${money(train)} back in training pay` : ''}`,
+      split: [['Wages', wages, SC.w], ['Payroll taxes, comp & fees', taxes, SC.t], ['Student expenses', seT, SC.e]].filter(x => x[1] > 0) }) : null,
+    list.length ? h('div', { class: 'stu-grid' }, list.map(card)) : empty('No students this year. Add one, or read a Prime statement with student pay and they’re added for you.'),
+    payRows.length ? h('section', { class: 'mgroup' }, h('div', { class: 'mhead' }, h('span', {}, 'Student pay'), h('span', {}, `${payRows.length} weeks`)),
+      h('div', { class: 'list' }, payRows.map(spRow))) : null,
+    se.length ? h('section', { class: 'mgroup' }, h('div', { class: 'mhead' }, h('span', {}, 'Student expenses'), h('span', {}, money(seT))),
+      h('div', { class: 'list' }, [...se].sort((a, b) => String(b.date).localeCompare(String(a.date))).map(e => entryRow(ctx, 'expenses', e)))) : null);
 }
 
 /* ---------------- Settlement statements (loaded when opened) ---------------- */
