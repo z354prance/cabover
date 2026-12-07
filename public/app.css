@@ -100,8 +100,9 @@ select.pill{padding:0 12px}
 .trip .r{align-items:flex-end;flex:none}
 .split{display:flex;height:10px;border-radius:5px;overflow:hidden;background:color-mix(in srgb,var(--c-line) 70%,transparent)}
 .split i{display:block}
-.trip .nums{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:13px;color:var(--c-muted)}
-.trips{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.trip .nums{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:13px;color:var(--c-muted)}
+.trip .nums > :last-child{margin-left:auto}
+.trips{display:flex;flex-direction:column;gap:10px}
 .chart{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;align-items:end;height:170px}
 .chart button{all:unset;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%;cursor:pointer;min-width:0}
 .chart i{display:block;width:100%;max-width:34px;border-radius:6px 6px 0 0;background:var(--c-chart1)}
@@ -297,3 +298,55 @@ table.ledger tr.sub td{font-weight:600;color:var(--c-muted)}
 .card.signin h1{font-size:clamp(26px,4vw,32px);margin-bottom:2px}
 main:has(> .card.signin){padding-top:clamp(24px,6vh,72px)}
 .card form .error:empty{display:none}
+/* Reports: pick on the left, read the page on the right, download it as a PDF */
+.reports .rbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.reports .rbar > button{display:inline-flex;align-items:center;gap:8px}
+.reports .rsel{display:none}
+.rlayout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:18px;align-items:start}
+.rlist{display:flex;flex-direction:column;gap:2px;position:sticky;top:14px}
+.rlist a{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;color:var(--c-ink);text-decoration:none;border-left:4px solid transparent}
+.rlist a small{color:var(--c-muted);font-size:12px;line-height:1.35}
+.rlist a:hover{background:color-mix(in srgb,var(--c-ink) 5%,transparent)}
+.rlist a.on{background:var(--c-panel);border-left-color:var(--c-accent);box-shadow:0 0 0 1px var(--c-line)}
+.rdesc{display:none}
+.rsheet{color-scheme:light;background:#fff;color:#22160e;border:1px solid var(--c-line);border-radius:6px;box-shadow:0 14px 34px -24px rgba(0,0,0,.45);padding:clamp(18px,4vw,48px);display:flex;flex-direction:column;gap:6px;max-width:900px}
+.rhead{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+.rhead > div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rlogo{max-height:52px;max-width:150px;object-fit:contain}
+.rbiz{font-size:17px}
+.rhead small{color:#6b5444;font-size:12px}
+.rtitle{margin:0;font-size:clamp(24px,3vw,30px);color:var(--c-accent)}
+.rperiod{margin:0;font-size:15px}
+.rperiod span{color:#6b5444;font-size:13px}
+.rstripes{display:flex;flex-direction:column;margin:10px 0 14px}
+.rstripes i{display:block;height:4px}
+.rstripes i:nth-child(1){background:var(--c-chart1)}.rstripes i:nth-child(2){background:var(--c-chart2)}.rstripes i:nth-child(3){background:var(--c-chart3)}
+.rsec{display:flex;flex-direction:column;gap:8px;margin:10px 0 14px}
+.rsec h3{margin:0;font-size:17px}
+.rsec p{margin:0;line-height:1.5}
+.rnote{font-size:13px;color:#6b5444}
+.rkv{width:100%;border-collapse:collapse;font-size:15px}
+.rkv td{padding:8px 4px;border-bottom:1px solid #e6ddd0}
+.rkv tr.tot td{font-weight:800;border-top:1.5px solid #22160e;border-bottom:0}
+.rtable{overflow-x:auto;border:1px solid #e6ddd0;border-radius:6px}
+.rtable table{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.rtable th{text-align:left;font-size:12px;font-weight:700;color:#6b5444;background:#f6f1ea;padding:8px 10px;white-space:nowrap;position:sticky;top:0}
+.rtable td{padding:7px 10px;border-top:1px solid #efe7dc;white-space:nowrap}
+.rtable tfoot td{font-weight:800;border-top:1.5px solid #22160e;background:#fbf8f3}
+.rsheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.rpics{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.rpics figure{margin:0;display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;border:1px solid #e6ddd0;border-radius:6px;padding:6px;min-height:120px}
+.rpics img{max-width:100%;max-height:160px;object-fit:contain}
+.rpics figcaption{font-size:12px;color:#6b5444}
+@media (max-width:900px){
+  .rlayout{grid-template-columns:1fr}
+  .rlist{display:none}
+  .reports .rsel{display:inline-block}
+  .rdesc{display:block}
+}
+/* Fuel entries: what kind of fuel, as a tag on the left */
+.ftag{flex:none;width:62px;min-height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font-size:12px;font-weight:800;letter-spacing:.01em;color:var(--c-ink);border:1.5px solid}
+.ftag.diesel{background:color-mix(in srgb,var(--c-chart1) 16%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart1) 55%,var(--c-panel))}
+.ftag.reefer{background:color-mix(in srgb,var(--c-chart4) 18%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart4) 60%,var(--c-panel))}
+.ftag.def{background:color-mix(in srgb,var(--c-chart2) 22%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart2) 65%,var(--c-panel))}
+.ftag.other{background:var(--c-panel);border-color:var(--c-line)}

@@ -20,7 +20,7 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Receipts: encrypted files, camera upload (shrunk to WebP), vault, attach to entries
 - [x] Money & taxes: where each dollar went, per diem, self-employment tax, quarterly set-asides
 - [x] Import records from a JSON backup (`years/<year>/<kind>/<id>` layout)
-- [x] Reports as PDF (and CSV): P&L, trips, customers, fuel by month and state, expenses, fixed costs, students,
+- [x] Reports shown on screen and downloaded as PDF: P&L, trips, customers, fuel by month and state, expenses, fixed costs, students,
       tax worksheet, and a tax package with every receipt printed inside
 - [x] Feature switches (Prime, trainer & students, reefer, fuel by state, per diem), own expense categories, Home cards
 - [x] Settlement statements: Prime read automatically and checked against its totals; any other carrier learned after the first week

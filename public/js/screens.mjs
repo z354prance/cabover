@@ -23,13 +23,13 @@ const empty = msg => h('div', { class: 'empty' }, msg);
 
 function entryRow(ctx, kind, r) {
   const T = {
-    fuel: () => ({ ic: 'fuel', tone: '', title: `${C.FUEL_TYPES[r.type] || 'Fuel'}${r.loc ? ' · ' + r.loc : ''}`, sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
+    fuel: () => ({ tag: r.type in C.FUEL_TYPES ? r.type : 'other', tagText: C.FUEL_TYPES[r.type] || 'Fuel', title: r.loc || 'Fuel stop', sub: [fmtDate(r.date), r.gal ? num(r.gal, 1) + ' gal' : '', r.gal && r.cost ? money(r.cost / r.gal, true) + '/gal' : '', r.trip ? 'Trip ' + r.trip : ''], amt: -C.n(r.cost) }),
     trips: () => ({ ic: 'truck', tone: 'g', title: `Trip ${r.trip || ''}${r.customer ? ' · ' + r.customer : ''}`, sub: [fmtDate(r.date), [r.pickup, r.delivery].filter(Boolean).join(' → '), r.actual ? num(r.actual) + ' mi' : ''], amt: C.tripRevenue(r) }),
     expenses: () => ({ ic: 'receipt', tone: 'm', title: r.desc ? `${P.catLabel(r.cat)} · ${r.desc}` : P.catLabel(r.cat), sub: [fmtDate(r.date), r.trip ? 'Trip ' + r.trip : '', hasReceipt(r.id) ? 'receipt attached' : ''], amt: -C.n(r.cost) }),
     fixed: () => ({ ic: 'week', tone: 'm', title: r.source === 'prime' ? 'Prime settlement' : r.source === 'statement' ? (r.note || 'Settlement').replace(/ \(from PDF\)$/, '') : 'Settlement week', sub: ['Week of ' + fmtDate(r.date), `${(r.items || []).length} fixed costs`], amt: -C.fxSum(r) }),
   }[kind]();
   return h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
-    h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
+    T.tag ? h('span', { class: `ftag ${T.tag}` }, T.tagText) : h('span', { class: `ic ${T.tone}` }, icon(T.ic, 18)),
     h('span', { class: 't' }, h('b', {}, T.title), h('small', {}, T.sub.filter(Boolean).join(' · '))),
     h('span', { class: 'amt ' + (T.amt >= 0 ? 'in' : 'out') }, signed(T.amt)));
 }
@@ -546,42 +546,90 @@ function importCard(ctx) {
     h('div', { class: 'row' }, input, btn), out);
 }
 
-/* ---------------- Reports (PDF) ---------------- */
+/* ---------------- Reports: read it here, download it as a PDF ---------------- */
 export function reports(ctx, q) {
+  const list = ctx.reportList || [];
+  const id = list.some(r => r.id === q.r) ? q.r : 'pl';
   const kind = q.p || 'year';
   const cust = { from: q.from || `${store.year}-01-01`, to: q.to || `${store.year}-12-31` };
-  const setP = (p, extra = '') => ctx.go(`reports?p=${p}${extra}`, { replace: true });
-  const status = h('p', { class: 'muted', 'aria-live': 'polite', style: 'margin:0;min-height:1.5em' });
-  const periodSel = h('select', { class: 'pill', 'aria-label': 'Period', onchange: e => setP(e.target.value) },
-    [['year', 'Whole year'], ['q1', 'Q1 (Jan–Mar)'], ['q2', 'Q2 (Apr–Jun)'], ['q3', 'Q3 (Jul–Sep)'], ['q4', 'Q4 (Oct–Dec)'],
+  const go = (r, p, extra = '') => ctx.go(`reports?r=${r}&p=${p}${extra}`, { replace: true });
+  const status = h('p', { class: 'muted', 'aria-live': 'polite', style: 'margin:0;min-height:1.4em;font-size:14px' });
+
+  const reportSel = h('select', { class: 'pill rsel', 'aria-label': 'Report', onchange: e => go(e.target.value, kind) },
+    list.map(r => h('option', { value: r.id, selected: r.id === id }, r.title)));
+  const periodSel = h('select', { class: 'pill', 'aria-label': 'Period', onchange: e => go(id, e.target.value) },
+    [['year', `All of ${store.year}`], ['q1', 'Q1 (Jan–Mar)'], ['q2', 'Q2 (Apr–Jun)'], ['q3', 'Q3 (Jul–Sep)'], ['q4', 'Q4 (Oct–Dec)'],
       ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m]), ['custom', 'Custom dates']].map(([v, l]) => h('option', { value: v, selected: v === kind }, l)));
   const dates = kind === 'custom' ? h('div', { class: 'row' },
-    h('input', { type: 'date', 'aria-label': 'From', value: cust.from, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => setP('custom', `&from=${e.target.value}&to=${cust.to}`) }),
+    h('input', { type: 'date', 'aria-label': 'From', value: cust.from, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => go(id, 'custom', `&from=${e.target.value}&to=${cust.to}`) }),
     h('span', { class: 'muted' }, 'to'),
-    h('input', { type: 'date', 'aria-label': 'To', value: cust.to, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => setP('custom', `&from=${cust.from}&to=${e.target.value}`) })) : null;
+    h('input', { type: 'date', 'aria-label': 'To', value: cust.to, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => go(id, 'custom', `&from=${cust.from}&to=${e.target.value}`) })) : null;
 
-  async function make(id, format) {
-    const [R, P] = await Promise.all([import('./reports.mjs'), import('./pdf.mjs')]);
+  const sheetBox = h('div', { class: 'rsheet-wrap' }, h('p', { class: 'muted' }, 'Putting the report together…'));
+  let built = null; // { spec, base }
+  const build = async () => {
+    const [R, Pf] = await Promise.all([import('./reports.mjs'), import('./prefs.mjs')]);
     const p = R.period(store.year, kind, cust.from, cust.to);
-    const spec = R.build(id, { data: store.data, settings: P.taxSettings(), catLabel: P.catLabel, byState: P.on('byState'), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
+    const spec = R.build(id, { data: store.data, settings: Pf.taxSettings(), catLabel: Pf.catLabel, byState: Pf.on('byState'), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
     const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
-    if (format === 'csv') return download(new Blob([R.toCSV(spec)], { type: 'text/csv' }), base + '.csv');
-    if (spec.receipts) spec.images = await receiptImages(spec.receipts, status);
-    spec.brand = await reportBrand(ctx);
-    status.textContent = 'Building the PDF…';
-    download(new Blob([P.renderReport(spec)], { type: 'application/pdf' }), base + '.pdf');
-    status.textContent = `Downloaded ${spec.title}.`;
-  }
-  const run = (id, format) => async e => {
-    const b = e.currentTarget; b.disabled = true; status.textContent = 'Working…';
-    try { await make(id, format); } catch (x) { console.error(x); status.textContent = 'That didn’t work: ' + x.message; } finally { b.disabled = false; }
+    return { spec, base };
   };
-  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Reports', 'Download as PDF to print or send, or as CSV for a spreadsheet.', yearPicker()),
-    h('div', { class: 'row' }, periodSel, dates), status,
-    h('div', { class: 'trips' }, (ctx.reportList || []).map(r => h('section', { class: 'panel' },
-      h('h2', {}, r.title), h('p', { class: 'muted', style: 'margin:0;font-size:14px;flex:1' }, r.desc),
-      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: run(r.id, 'pdf') }, 'PDF'), h('button', { type: 'button', class: 'quiet', onclick: run(r.id, 'csv') }, 'CSV'))))));
+  build().then(b => { built = b; sheetBox.replaceChildren(reportSheet(b.spec, ctx.session.logo)); })
+    .catch(x => { console.error(x); sheetBox.replaceChildren(h('p', { class: 'error' }, 'This report couldn’t be put together: ' + x.message)); });
+
+  const pdfBtn = h('button', { type: 'button', onclick: async e => {
+    const btn = e.currentTarget; btn.disabled = true; status.textContent = 'Building the PDF…';
+    try {
+      const b = built || await build();
+      const spec = { ...b.spec };
+      if (spec.receipts) spec.images = await receiptImages(spec.receipts, status);
+      spec.brand = await reportBrand(ctx);
+      status.textContent = 'Building the PDF…';
+      const P2 = await import('./pdf.mjs');
+      download(new Blob([P2.renderReport(spec)], { type: 'application/pdf' }), b.base + '.pdf');
+      status.textContent = `Downloaded ${spec.title} as a PDF.`;
+    } catch (x) { console.error(x); status.textContent = 'The PDF didn’t work: ' + x.message; } finally { btn.disabled = false; }
+  } }, icon('doc', 18), 'Download PDF');
+
+  const meta = list.find(r => r.id === id);
+  return h('div', { class: 'reports', style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Reports', 'Read any report here, and download it as a PDF to print or send.', yearPicker()),
+    h('div', { class: 'rbar' }, h('div', { class: 'row' }, reportSel, periodSel, dates), pdfBtn),
+    h('div', { class: 'rlayout' },
+      h('nav', { class: 'rlist', 'aria-label': 'Reports' }, list.map(r => h('a', { href: `#/reports?r=${r.id}&p=${kind}${kind === 'custom' ? `&from=${cust.from}&to=${cust.to}` : ''}`, class: r.id === id ? 'on' : '', 'aria-current': r.id === id ? 'page' : null },
+        h('b', {}, r.title), h('small', {}, r.desc)))),
+      h('div', { style: 'display:flex;flex-direction:column;gap:8px;min-width:0' },
+        meta ? h('p', { class: 'muted rdesc', style: 'margin:0' }, meta.desc) : null, status, sheetBox)));
+}
+
+/** A report laid out on the page the way the PDF lays it out: header, stripes, sections, tables. */
+function reportSheet(spec, logoVersion) {
+  const logo = logoVersion ? h('img', { src: `/brand-logo?v=${logoVersion}`, alt: '', class: 'rlogo', onerror: e => e.currentTarget.remove() }) : null;
+  const right = c => (c?.align === 'right' ? 'num' : '');
+  const secs = (spec.sections || []).map(sec => h('section', { class: 'rsec' },
+    sec.h ? h('h3', {}, sec.h) : null,
+    sec.text ? h('p', {}, sec.text) : null,
+    sec.kv ? h('table', { class: 'rkv' }, h('tbody', {}, sec.kv.map(([k, v, kind]) => h('tr', { class: kind || '' }, h('td', {}, k), h('td', { class: 'num' }, v))))) : null,
+    sec.cols ? h('div', { class: 'rtable' }, h('table', {},
+      h('thead', {}, h('tr', {}, sec.cols.map(c => h('th', { class: right(c), scope: 'col' }, c.label)))),
+      h('tbody', {}, sec.rows.length ? sec.rows.map(r => h('tr', {}, r.map((v, i) => h('td', { class: right(sec.cols[i]) }, v ?? ''))))
+        : h('tr', {}, h('td', { colspan: sec.cols.length, class: 'muted' }, 'Nothing in this period.'))),
+      sec.totals ? h('tfoot', {}, h('tr', {}, sec.totals.map((v, i) => h('td', { class: right(sec.cols[i]) }, v ?? '')))) : null)) : null,
+    sec.note ? h('p', { class: 'rnote' }, sec.note) : null));
+  const receipts = spec.receipts?.length ? h('section', { class: 'rsec' }, h('h3', {}, 'Receipt pictures'),
+    h('p', { class: 'rnote' }, 'Each receipt gets its own page at the end of the PDF.'),
+    h('div', { class: 'rpics' }, spec.receipts.map(r => h('figure', {},
+      String(r.type).startsWith('image/') ? h('img', { src: `/api/files/${r.asset}`, alt: `Receipt ${r.no}`, loading: 'lazy', onerror: e => e.currentTarget.replaceWith(h('span', { class: 'muted' }, 'Picture not stored')) })
+        : h('span', { class: 'muted' }, 'PDF file'),
+      h('figcaption', {}, `${r.no} · ${fmtDate(r.date)}`))))) : null;
+  return h('article', { class: 'rsheet', 'aria-label': `${spec.title}, ${spec.period}` },
+    h('header', { class: 'rhead' }, logo,
+      h('div', {}, h('b', { class: 'rbiz' }, spec.business?.name || ''),
+        [spec.business?.ids, spec.business?.address].filter(Boolean).length ? h('small', {}, [spec.business.ids, spec.business.address].filter(Boolean).join(' · ')) : null)),
+    h('h2', { class: 'rtitle' }, spec.title),
+    h('p', { class: 'rperiod' }, spec.period, spec.generated ? h('span', {}, ` · made ${spec.generated}`) : null),
+    h('div', { class: 'rstripes', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+    secs, receipts);
 }
 
 function download(blob, name) {
@@ -598,7 +646,7 @@ async function reportBrand(ctx) {
   document.body.append(probe);
   const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g); probe.remove();
   let res = null;
-  try { res = await fetch(`/brand-logo?v=${Date.now()}`); } catch {}
+  if (ctx.session.logo) try { res = await fetch(`/brand-logo?v=${ctx.session.logo}`); } catch {}
   const hasLogo = !!res?.ok;
   const looksCustom = hasLogo || (m && `${m.slice(0, 3)}` !== '184,74,20');
   if (looksCustom && m) brand.accent = m.slice(0, 3).map(Number);

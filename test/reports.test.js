@@ -35,9 +35,9 @@ test('every report builds, filters by period, and numbers receipts', async () =>
   const pkg = R.build('taxpkg', { data, period: R.period('2026', 'year') });
   assert.deepEqual(pkg.receipts.map(r => r.no), ['R1', 'R2']);
   assert.equal(data.receipts[0].no, undefined, 'records are not changed');
-  const csv = R.toCSV(R.build('trips', { data, period: R.period('2026', 'year') }));
-  assert.match(csv, /,1200\.00,/);
-  assert.match(csv, /"Joplin, MO → Dallas, TX"/);
+  const trips = R.build('trips', { data, period: R.period('2026', 'year') });
+  assert.equal(R.toCSV, undefined, 'reports are PDF only');
+  assert.ok(trips.sections[0].rows.some(r => r.includes('Joplin, MO → Dallas, TX')));
 });
 
 test('the PDF writer makes a valid file with tables across pages', async () => {

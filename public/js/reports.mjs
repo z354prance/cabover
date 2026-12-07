@@ -1,5 +1,5 @@
 // Report builders: each turns one year's records and a date range into a report spec that pdf.mjs prints
-// (and toCSV() turns into a spreadsheet). Pure functions, testable in Node.
+// Pure functions, testable in Node.
 import * as C from './calc.mjs';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
@@ -206,22 +206,3 @@ function attachedTo(r, Dp) {
   return 'An entry outside this period';
 }
 
-/** All of a report's tables as CSV, one block per table. */
-export function toCSV(spec) {
-  // Money goes out as plain numbers so spreadsheets can add them up.
-  const q = v => {
-    let s = String(v ?? '');
-    if (/^[−-]?\$[\d,]+\.\d{2}$/.test(s)) s = (s.startsWith('−') || s.startsWith('-') ? '-' : '') + s.replace(/[^\d.]/g, '');
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = [[spec.business.name, spec.title, spec.period].filter(Boolean).map(q).join(',')];
-  for (const sec of spec.sections) {
-    if (sec.kv) { lines.push('', q(sec.h)); for (const [k, v] of sec.kv) lines.push([q(k), q(v)].join(',')); }
-    if (sec.cols) {
-      lines.push('', q(sec.h), sec.cols.map(c => q(c.label)).join(','));
-      for (const r of sec.rows) lines.push(r.map(q).join(','));
-      if (sec.totals) lines.push(sec.totals.map(q).join(','));
-    }
-  }
-  return lines.join('\r\n') + '\r\n';
-}
