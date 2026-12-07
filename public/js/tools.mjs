@@ -10,61 +10,68 @@ const numIn = (name, value, attrs = {}) => h('input', { name, type: 'number', in
 export function loadcheck(ctx) {
   const r = C.costRates(store.data);
   const has = r.year.miles > 0;
-  const form = h('form', { class: 'form', style: 'max-width:none', onsubmit: e => e.preventDefault() },
-    h('div', { class: 'two' },
-      field('What it pays', numIn('pay', '', { class: 'huge', placeholder: '$0', autofocus: true })),
-      field('Loaded miles', numIn('loaded', '', { class: 'huge', placeholder: '0', step: '1' }))),
-    h('div', { class: 'two' },
-      field('Empty miles to get to it', numIn('deadhead', '', { placeholder: '0', step: '1' })),
-      field('Lumper, tolls, other', numIn('extra', '', { placeholder: '$0' }))),
-    h('details', { open: !has },
-      h('summary', {}, has ? `Your costs (from your ${store.year} numbers; change any of them)` : 'Your costs (fill these in: there’s nothing logged yet to work them out from)'),
-      h('div', { class: 'two', style: 'margin-top:10px' },
-        field('Miles per gallon', numIn('mpg', r.mpg ?? 6.5, { step: '0.1' })),
-        field('Diesel price per gallon', numIn('price', r.price ?? '', { step: '0.001' }), 'after fuel discounts')),
+  const grp = (title, ...kids) => h('fieldset', { class: 'fgroup' }, title ? h('legend', {}, title) : null, ...kids);
+  const costs = [
+    ['mpg', 'Miles per gallon', r.mpg ?? 6.5, '0.1', 'your full fills'],
+    ['price', 'Diesel per gallon', r.price ?? '', '0.001', 'after fuel discounts'],
+    ['running', 'Running costs a mile', r.running ?? 0, '0.001', 'road expenses, reefer fuel, DEF'],
+    ['fixed', 'Fixed costs a mile', r.fixed ?? '', '0.001', 'truck, insurance and weekly costs over your miles'],
+  ];
+  const side = h('aside', { class: 'entry-side lc-side', 'aria-live': 'polite' });
+  // One form whose parts sit in a grid: the load, then the answer (beside it on a computer, under it on a phone),
+  // then the costs it uses.
+  const form = h('form', { class: 'form entry-form lc-grid', onsubmit: e => e.preventDefault() },
+    grp('The load',
       h('div', { class: 'two' },
-        field('Running costs per mile', numIn('running', r.running ?? 0, { step: '0.001' }), 'road expenses, reefer fuel and DEF'),
-        field('Fixed costs per mile', numIn('fixed', r.fixed ?? '', { step: '0.001' }), 'truck, insurance and other weekly costs, spread over your miles'))));
-  const out = h('div', { 'aria-live': 'polite', style: 'display:flex;flex-direction:column;gap:14px' });
+        field('What it pays', numIn('pay', '', { class: 'big', placeholder: '0.00', autofocus: true })),
+        field('Loaded miles', numIn('loaded', '', { class: 'big', placeholder: '0', step: '1' }))),
+      h('div', { class: 'two' },
+        field('Empty miles to get to it', numIn('deadhead', '', { placeholder: '0', step: '1' })),
+        field('Lumper, tolls, other', numIn('extra', '', { placeholder: '0.00' })))),
+    side,
+    grp(has ? `Your costs, from ${store.year}` : 'Your costs',
+      h('p', { class: 'hint' }, has ? `Worked out from ${num(r.year.miles)} miles you’ve logged this year. Change any of them to try another case.` : 'Nothing logged yet to work these out from, so fill them in.'),
+      h('div', { class: 'two' }, costs.slice(0, 2).map(([n, l, v, st, sub]) => field(l, numIn(n, v, { step: st }), sub))),
+      h('div', { class: 'two' }, costs.slice(2).map(([n, l, v, st, sub]) => field(l, numIn(n, v, { step: st }), sub)))));
   const paint = () => {
     const d = Object.fromEntries(new FormData(form));
     const L = C.loadCheck(d, d);
+    const be = C.n(d.price) / (C.n(d.mpg) || 1) + C.n(d.running) + C.n(d.fixed);
     if (!C.n(d.pay) || !L.miles) {
-      out.replaceChildren(h('p', { class: 'muted', style: 'margin:0' }, 'Enter what the load pays and its miles to see what you’d keep.'));
+      side.replaceChildren(h('section', { class: 'sumcard full' },
+        h('span', { class: 'sum-k' }, 'Break-even on your numbers'),
+        h('b', { class: 'sum-big' }, money(be, true) + '/mi'),
+        h('span', { class: 'sum-bl' }, 'the least a load has to pay for every mile you drive, empty miles included'),
+        h('p', { class: 'sum-note' }, 'Enter what the load pays and its miles to see what you’d keep.')));
       return;
     }
     const good = L.kept >= 0;
-    const line = (label, v, k) => h('tr', { class: k || '' }, h('td', {}, label), h('td', {}, money(v, true)));
-    out.replaceChildren(
-      h('section', { class: 'hero' + (good ? '' : ' neg') },
-        h('span', { class: 'k' }, good ? 'You’d keep, after every cost' : 'You’d lose, after every cost'),
-        h('span', { class: 'big' }, money(Math.abs(L.kept))),
-        h('span', { class: 'meta' },
-          h('span', {}, h('b', {}, money(L.perMile, true)), ' per mile'),
-          L.perLoaded != null && C.n(d.deadhead) ? h('span', {}, h('b', {}, money(L.perLoaded, true)), ' per loaded mile') : null,
-          h('span', {}, h('b', {}, money(L.breakEvenRate, true)), ' break-even')),
-        h('span', { class: 'bar', 'aria-hidden': 'true' })),
-      h('section', { class: 'panel' + (good ? '' : ' note') },
-        h('b', { style: 'font-size:16px' }, good
-          ? (L.beforeFixed > 0 && L.kept < L.beforeFixed * 0.15 ? 'It pays its way, just barely.' : 'Worth it on your numbers.')
-          : L.beforeFixed > 0 ? 'It covers fuel and road costs but not its share of the truck.' : 'It doesn’t even cover fuel and road costs.'),
-        h('span', { class: 'muted', style: 'font-size:14px' }, `To break even it needs to pay at least ${money(L.breakEvenPay)}.`)),
-      h('section', { class: 'panel' }, h('h2', {}, 'How it’s worked out'),
-        h('table', { class: 'ledger' }, h('tbody', {},
-          line('Pays', C.n(d.pay)),
-          line(`− Fuel${L.gal ? ` (about ${num(L.gal)} gal for ${num(L.miles)} mi)` : ''}`, -L.fuel),
-          line('− Running costs', -L.running),
-          L.extra ? line('− Lumper, tolls, other', -L.extra) : null,
-          line('= Before fixed costs', L.beforeFixed, 'sub'),
-          line('− Share of fixed costs', -L.fixed),
-          line('= Kept', L.kept, 'tot')))),
-      ...(ctx.canWrite ? [h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('new/trips') }, 'Took it? Log the trip')] : []));
+    const verdict = good ? (L.beforeFixed > 0 && L.kept < L.beforeFixed * 0.15 ? 'It pays its way, just barely.' : 'Worth it on your numbers.')
+      : L.beforeFixed > 0 ? 'Covers fuel and road costs, not its share of the truck.' : 'Doesn’t cover fuel and road costs.';
+    const row = (k, v, cls) => h('div', { class: cls || '' }, h('dt', {}, k), h('dd', {}, money(v, true)));
+    side.replaceChildren(h('section', { class: 'sumcard full' + (good ? '' : ' bad') },
+      h('span', { class: 'sum-k' }, good ? 'You’d keep, after every cost' : 'You’d lose, after every cost'),
+      h('b', { class: 'sum-big' }, money(Math.abs(L.kept), true)),
+      h('span', { class: 'sum-bl' }, verdict),
+      h('dl', {},
+        row('Pays', C.n(d.pay)),
+        row(`Fuel${L.gal ? `, about ${num(L.gal)} gal` : ''}`, -L.fuel),
+        row('Running costs', -L.running),
+        L.extra ? row('Lumper, tolls, other', -L.extra) : null,
+        row('Before fixed costs', L.beforeFixed, 'hi'),
+        row('Share of fixed costs', -L.fixed),
+        h('div', { class: 'tot' }, h('dt', {}, 'Kept'), h('dd', {}, money(L.kept, true)))),
+      h('dl', { class: 'sum-rates' },
+        h('div', {}, h('dt', {}, 'Per mile'), h('dd', {}, money(L.perMile, true))),
+        L.perLoaded != null && C.n(d.deadhead) ? h('div', {}, h('dt', {}, 'Per loaded mile'), h('dd', {}, money(L.perLoaded, true))) : null,
+        h('div', {}, h('dt', {}, 'Needs at least'), h('dd', {}, money(L.breakEvenPay)))),
+      ctx.canWrite ? h('button', { type: 'button', class: 'sum-act', onclick: () => ctx.go('new/trips') }, 'Took it? Log the trip') : null));
   };
   form.addEventListener('input', paint);
   paint();
-  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Is this load worth it?', has ? `Using your ${store.year} costs: ${num(r.year.miles)} miles so far` : 'Using the costs you enter below'),
-    h('div', { class: 'cols', style: 'align-items:start' }, h('div', { class: 'panel' }, form), out));
+  return h('div', { class: 'entry' },
+    head('Is this load worth it?', 'Before you take it: what it covers and what you’d keep.'),
+    form);
 }
 
 /* ---------------- Maintenance ---------------- */
@@ -102,15 +109,33 @@ export function maintenance(ctx) {
     try { await saveItems(items().map(x => (x.id === i.id ? { ...x, lastOdo: odo || x.lastOdo || null, lastDate: t } : x))); toast(`${i.name}: marked done today${odo ? ` at ${num(odo)} mi` : ''}.`); ctx.go('maintenance', { replace: true }); }
     catch (x) { toast(x.message); b.disabled = false; }
   };
+  const count = st => list.filter(x => x.s.state === st).length;
+  // How far through its interval each item is: miles or months, whichever is further along.
+  const used = ({ i, s }) => {
+    const f = [];
+    if (s.miles != null && C.n(i.everyMiles)) f.push(1 - s.miles / C.n(i.everyMiles));
+    if (s.days != null && C.n(i.everyMonths)) f.push(1 - s.days / (C.n(i.everyMonths) * 30.44));
+    return f.length ? Math.max(0, Math.min(1, Math.max(...f))) : null;
+  };
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
   view.append(
-    head('Maintenance', odo ? `Odometer ${num(odo)} mi, from your latest fuel stop` : 'Add the odometer to fuel stops and Cabover counts down the miles'),
-    list.length ? h('div', { class: 'list' }, list.map(({ i, s }) => h('div', { class: 'item', style: 'cursor:default' },
-      h('span', { class: 'ic ' + (s.state === 'over' ? 'bad' : s.state === 'ok' ? 'g' : 'm') }, icon('gear', 18)),
-      h('button', { type: 'button', class: 't', style: 'background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;min-height:0;cursor:pointer', onclick: () => ctx.go('maintenance?edit=' + i.id) },
+    head('Maintenance', 'What’s coming due, counted down from your odometer.'),
+    list.length ? h('section', { class: 'fuelhead' },
+      h('div', { class: 'fh-main' }, h('span', { class: 'fh-k' }, 'Odometer, from your latest fuel stop'),
+        h('b', { class: 'fh-big' }, odo ? `${num(odo)} mi` : '—'),
+        h('span', { class: 'fh-meta' }, odo ? `${list.length} item${list.length === 1 ? '' : 's'} tracked` : 'Add the odometer to fuel stops and Cabover counts down the miles.')),
+      h('div', { class: 'fh-stats' },
+        h('div', { class: 'fh-stat' }, h('span', {}, 'Overdue'), h('b', { class: count('over') ? 'neg' : '' }, String(count('over'))), h('small', {}, count('over') ? 'do these first' : 'nothing overdue')),
+        h('div', { class: 'fh-stat' }, h('span', {}, 'Due soon'), h('b', {}, String(count('soon'))), h('small', {}, 'within 14 days or the last tenth of the miles')),
+        h('div', { class: 'fh-stat' }, h('span', {}, 'All good'), h('b', {}, String(count('ok'))), h('small', {}, count('unknown') ? `${count('unknown')} with no history yet` : 'up to date')))) : null,
+    list.length ? h('div', { class: 'list mlist-svc' }, list.map(x => { const { i, s } = x, u = used(x); return h('div', { class: 'item svc ' + s.state },
+      h('span', { class: 'ic ' + (s.state === 'over' ? 'bad' : s.state === 'ok' ? 'g' : 'm') }, icon('wrench', 18)),
+      h('button', { type: 'button', class: 't svc-t', onclick: () => ctx.go('maintenance?edit=' + i.id) },
         h('b', {}, i.name),
-        h('small', {}, [dueText(s), i.lastDate ? `last ${fmtLong(i.lastDate)}${i.lastOdo ? ` at ${num(i.lastOdo)} mi` : ''}` : ''].filter(Boolean).join(' · '))),
+        h('small', {}, [dueText(s), i.lastDate ? `last ${fmtLong(i.lastDate)}${i.lastOdo ? ` at ${num(i.lastOdo)} mi` : ''}` : ''].filter(Boolean).join(' · ')),
+        u != null ? h('span', { class: 'svc-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${(u * 100).toFixed(1)}%` })) : null),
       h('span', { class: 'chip ' + tone[s.state] }, label[s.state]),
-      ctx.canWrite ? h('button', { type: 'button', class: 'quiet small-btn', onclick: e => done(i, e.currentTarget) }, 'Done') : null)))
+      ctx.canWrite ? h('button', { type: 'button', class: 'quiet small-btn', title: `Mark ${i.name} done today`, onclick: e => done(i, e.currentTarget) }, 'Done today') : null); }))
       : h('section', { class: 'panel' }, h('h2', {}, 'Nothing tracked yet'),
         h('p', { style: 'margin:0' }, 'Add what you service and how often. Cabover counts down from your odometer and puts anything coming due on Home.'),
         ctx.canWrite ? h('button', { type: 'button', onclick: async e => {
@@ -119,7 +144,8 @@ export function maintenance(ctx) {
           catch (x) { toast(x.message); }
         } }, 'Start with the usual list') : null,
         h('p', { class: 'hint', style: 'margin:0' }, 'The usual list is a starting point for an over-the-road tractor. Check your truck’s manual and change the intervals to match.')),
-    ctx.canWrite ? editor(ctx, odo) : null);
+    ctx.canWrite ? (q.get('edit') || q.get('add') || !list.length ? editor(ctx, odo)
+      : h('button', { type: 'button', class: 'dashed', onclick: () => ctx.go('maintenance?add=1', { replace: true }) }, '+ Track something else')) : null);
   return view;
 }
 
@@ -127,8 +153,8 @@ function editor(ctx, odo) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const cur = items().find(i => i.id === q.get('edit')) || null;
   const err = h('p', { class: 'error', role: 'alert' });
-  const form = h('form', { class: 'form', style: 'max-width:none' },
-    field('What', h('input', { name: 'name', value: cur?.name || '', required: true, maxlength: 60, placeholder: 'Oil and filters' })),
+  const form = h('form', { class: 'form entry-form', style: 'max-width:none' },
+    field('What', h('input', { name: 'name', value: cur?.name || '', required: true, maxlength: 60, placeholder: 'Oil and filters', autofocus: true })),
     h('div', { class: 'two' },
       field('Every … miles', numIn('everyMiles', cur?.everyMiles, { step: '1', placeholder: '25000' })),
       field('or every … months (whichever first)', numIn('everyMonths', cur?.everyMonths, { step: '1', placeholder: '6' }))),
@@ -137,12 +163,12 @@ function editor(ctx, odo) {
       field('Last done on', h('input', { name: 'lastDate', type: 'date', value: cur?.lastDate || '' }))),
     err,
     h('div', { class: 'actions' },
-      h('button', { type: 'submit', class: 'grow' }, cur ? 'Save changes' : 'Add it'),
+      h('button', { type: 'submit' }, cur ? 'Save changes' : 'Add it'),
       cur ? h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (!confirm(`Stop tracking ${cur.name}?`)) return;
         try { await saveItems(items().filter(x => x.id !== cur.id)); toast('Removed.'); ctx.go('maintenance', { replace: true }); } catch (x) { err.textContent = x.message; }
       } }, 'Remove') : null,
-      cur ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('maintenance', { replace: true }) }, 'Cancel') : null));
+      items().length ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.go('maintenance', { replace: true }) }, 'Cancel') : null));
   form.addEventListener('submit', async e => {
     e.preventDefault(); err.textContent = '';
     const d = Object.fromEntries(new FormData(form));
@@ -152,5 +178,5 @@ function editor(ctx, odo) {
     try { await saveItems(cur ? items().map(x => (x.id === cur.id ? item : x)) : [...items(), item]); toast('Saved.'); ctx.go('maintenance', { replace: true }); }
     catch (x) { err.textContent = x.message; }
   });
-  return h('section', { class: 'panel' }, h('h2', {}, cur ? `Edit ${cur.name}` : 'Track something else'), form);
+  return h('fieldset', { class: 'fgroup' }, h('legend', {}, cur ? `Edit ${cur.name}` : 'Track something else'), form);
 }

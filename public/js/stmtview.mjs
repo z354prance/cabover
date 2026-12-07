@@ -1,5 +1,5 @@
 // The settlement statement screen: choose the carrier and PDFs, review what was read, import.
-import { h, money, fmtLong, toast, field } from './ui.mjs';
+import { h, icon, money, fmtLong, toast, field } from './ui.mjs';
 import { store, save, saveMeta } from './store.mjs';
 import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
@@ -61,15 +61,32 @@ function choose(ctx, rerender) {
     state.results = out; state.busy = '';
     rerender();
   });
-  return h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:760px' },
-    h('div', { class: 'pagehead' }, h('h1', {}, 'Read settlement statements')),
-    h('section', { class: 'card' },
-      h('p', { style: 'margin:0' }, 'Choose the company and one or more statement PDFs. They’re read here on your device, and you check everything before it’s saved.'),
-      h('label', {}, 'Company', sel), nameRow,
-      h('button', { type: 'button', onclick: () => { if (pick === 'new' && !nameIn.value.trim()) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; } input.click(); } }, 'Choose PDFs'), input, status,
-      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, P.on('prime')
-        ? 'Prime statements are read automatically and checked against Prime’s printed totals. For other companies, you say what each line is the first time; Cabover remembers it for next week. Scanned statements work too, more slowly.'
-        : 'You say what each line is the first time; Cabover remembers it for that company next week.')));
+  const pickFiles = () => { if (pick === 'new' && !nameIn.value.trim()) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; } input.click(); };
+  // Drop PDFs anywhere on the box, or click it.
+  const drop = h('button', { type: 'button', class: 'dropzone', onclick: pickFiles },
+    h('span', { class: 'dz-ic' }, icon('doc', 30)), h('b', {}, 'Choose statement PDFs'), h('small', {}, 'or drop them here · one or a whole year at once'));
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    const files = [...e.dataTransfer.files].filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+    if (!files.length) { status.textContent = 'Those aren’t PDFs.'; return; }
+    if (pick === 'new' && !nameIn.value.trim()) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; }
+    const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); input.files = dt.files; input.dispatchEvent(new Event('change'));
+  });
+  const step = (n, t, d) => h('li', {}, h('span', { class: 'st-n' }, String(n)), h('span', {}, h('b', {}, t), h('small', {}, d)));
+  return h('div', { class: 'entry' },
+    h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, 'Read settlement statements'), h('p', { class: 'sub' }, 'Your weekly deductions, fuel discounts and other pay, filled in from the PDF.'))),
+    h('div', { class: 'entry-grid' },
+      h('div', { class: 'form entry-form' },
+        h('fieldset', { class: 'fgroup' }, h('legend', {}, 'Whose statements'), h('label', {}, 'Company', sel), nameRow),
+        drop, input, status),
+      h('aside', { class: 'entry-side after' }, h('section', { class: 'sumcard full' },
+        h('span', { class: 'sum-k' }, 'How it works'),
+        h('ol', { class: 'steps' },
+          step(1, 'Read on this device', 'The PDF never leaves your browser. Scanned pages are read too, more slowly.'),
+          step(2, P.on('prime') ? 'Checked for you' : 'Teach it once', P.on('prime') ? 'Prime statements are matched to Prime’s printed totals. For another company, you say what each line is the first week.' : 'Say what each line is the first week; Cabover remembers that company’s lines.'),
+          step(3, 'You review, then save', 'Nothing is saved until you look it over. Reading the same week again replaces it.'))))));
 }
 
 /* ---------- step 2: review ---------- */

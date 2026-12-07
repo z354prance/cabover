@@ -68,14 +68,14 @@ function entryRow(ctx, kind, r) {
  * The top of a list page: one dark card with the main figure, a line under it and a split bar with its legend,
  * beside up to three small figure cards.
  */
-function listHead({ k, big, meta, split = [], total, stats = [] }) {
+function listHead({ k, big, meta, split = [], total, stats = [], fmt = v => money(v) }) {
   const sum = total || split.reduce((a, x) => a + x[1], 0) || 1;
   return h('section', { class: 'fuelhead' + (stats.filter(Boolean).length ? '' : ' solo') },
     h('div', { class: 'fh-main' },
       h('span', { class: 'fh-k' }, k), h('b', { class: 'fh-big' }, big), meta ? h('span', { class: 'fh-meta' }, meta) : null,
-      split.length ? h('div', { class: 'split', role: 'img', 'aria-label': split.map(([l, v]) => `${l} ${money(v)}`).join(', ') },
+      split.length ? h('div', { class: 'split', role: 'img', 'aria-label': split.map(([l, v]) => `${l} ${fmt(v)}`).join(', ') },
         split.map(([, v, c]) => h('i', { style: `width:${(v / sum * 100).toFixed(2)}%;background:${c}` }))) : null,
-      split.length ? h('ul', { class: 'dleg' }, split.map(([l, v, c]) => h('li', {}, h('i', { style: `background:${c}` }), h('span', {}, l), h('b', {}, money(v))))) : null),
+      split.length ? h('ul', { class: 'dleg' }, split.map(([l, v, c]) => h('li', {}, h('i', { style: `background:${c}` }), h('span', {}, l), h('b', {}, fmt(v))))) : null),
     h('div', { class: 'fh-stats' }, stats.filter(Boolean).map(([kk, v, sub, cls]) => h('div', { class: 'fh-stat' }, h('span', {}, kk), h('b', {}, v), sub ? h('small', { class: cls || '' }, sub) : null))));
 }
 const SPLIT_COLORS = ['var(--c-chart1)', 'var(--c-chart2)', 'var(--c-chart3)', 'var(--c-chart4)', 'color-mix(in srgb,var(--c-chart2) 45%,var(--c-bg))', 'color-mix(in srgb,var(--c-muted) 60%,var(--c-bg))'];
@@ -297,7 +297,14 @@ export function search(ctx, q) {
   const draw = text => {
     lastQuery = text;
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) { results.replaceChildren(h('p', { class: 'muted', style: 'margin:0' }, `Searches everything in ${store.year}: trips, fuel, expenses, settlement weeks, receipts and students. For another year, pick it first.`)); return; }
+    if (!words.length) {
+      // Something to tap: the latest trip number, a customer, a truck stop, a category, a student.
+      const ideas = [...new Set([d.trips[0]?.trip, d.trips.find(t => t.customer)?.customer, String(d.fuel[0]?.loc || '').split(', ')[0], P.catLabel(d.expenses[0]?.cat), d.students[0]?.name].filter(x => x && x !== 'Other'))].slice(0, 6);
+      results.replaceChildren(h('div', { class: 'search-empty' },
+        h('p', {}, `Looks through everything in ${store.year}: trips, fuel, expenses, settlement weeks, receipts and students, by any word or amount. For another year, pick it at the top first.`),
+        ideas.length ? h('div', { class: 'pills' }, h('span', { class: 'muted', style: 'font-size:13px;align-self:center' }, 'Try'), ideas.map(t => h('button', { type: 'button', class: 'pill', onclick: () => { input.value = t; draw(t); input.focus(); } }, t))) : null));
+      return;
+    }
     const groups = kinds.map(([title, kind, hay]) => {
       const hits = d[kind].filter(r => { const s = hay(r).filter(Boolean).join(' ').toLowerCase(); return words.every(w => s.includes(w)); }).slice(0, 30);
       if (!hits.length) return null;
@@ -305,15 +312,16 @@ export function search(ctx, q) {
         : h('button', { type: 'button', class: 'item', onclick: () => ctx.go(`edit/${kind}/${r.id}`) },
           h('span', { class: 'ic' }, icon(kind === 'receipts' ? 'camera' : 'user', 18)),
           h('span', { class: 't' }, h('b', {}, r.name || stu(r.student) || 'Receipt'), h('small', {}, [fmtDate(r.date || r.start), r.note || r.notes || ''].filter(Boolean).join(' · '))),
-          h('span', { class: 'amt' }, kind === 'studentpay' ? signed(C.n(r.trainingPay) - C.spCost(r)) : '')));
-      return h('section', { style: 'display:flex;flex-direction:column;gap:6px' }, h('h2', { style: 'font-size:16px;margin:0' }, `${title} · ${hits.length}`), h('div', { class: 'list' }, rows));
+          h('span', { class: 'amt' }, kind === 'studentpay' ? signed(C.n(r.trainingPay) - C.spCost(r)) : ''), h('span', { class: 'rc' })));
+      return h('section', { class: 'mgroup' }, h('div', { class: 'mhead' }, h('span', {}, title), h('span', {}, `${hits.length}${hits.length === 30 ? '+' : ''} found`)), h('div', { class: 'list' }, rows));
     }).filter(Boolean);
     results.replaceChildren(...(groups.length ? groups : [empty(`Nothing in ${store.year} matches “${text}”.`)]));
   };
-  const input = h('input', { type: 'search', value: q.q ?? lastQuery, placeholder: 'Trip #, place, customer, amount, note…', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Search', style: 'font-size:18px;min-height:52px', oninput: e => draw(e.target.value) });
+  const input = h('input', { type: 'search', class: 'big-search', value: q.q ?? lastQuery, placeholder: 'Trip #, place, customer, amount, note…', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Search', oninput: e => draw(e.target.value) });
   draw(input.value);
   setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0);
-  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, head('Search', store.year, yearPicker()), input, results);
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' }, head('Search everything', store.year),
+    h('label', { class: 'search-box' }, icon('search', 20), input), results);
 }
 
 /* ---------------- Students (trainer) ---------------- */
@@ -420,13 +428,24 @@ export function receipts(ctx, q) {
   const list = d.receipts.filter(r => show === 'all' || (show === 'loose' ? !r.expense : !!r.expense));
   const pill = (k, label) => h('button', { type: 'button', class: 'pill', 'aria-pressed': String(show === k), onclick: () => ctx.go(`receipts?show=${k}`, { replace: true }) }, label);
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Receipts', `${d.receipts.length} in ${store.year}`, yearPicker(), ctx.canWrite ? h('button', { type: 'button', onclick: () => ctx.snapReceipt() }, '+ Receipt') : null),
-    h('div', { class: 'pills' }, pill('all', 'All'), pill('loose', 'Not attached'), pill('linked', 'Attached')),
+    head('Receipts', store.year, ctx.canWrite ? h('button', { type: 'button', class: 'quiet', onclick: () => ctx.snapReceipt({ from: 'file' }) }, icon('upload', 18), ' Upload') : null,
+      ctx.canWrite ? h('button', { type: 'button', onclick: () => ctx.snapReceipt() }, icon('camera', 18), ' Snap a receipt') : null),
+    d.receipts.length ? (() => {
+      const loose = d.receipts.filter(r => !r.expense).length, size = d.receipts.reduce((a, r) => a + C.n(r.size), 0);
+      const withR = d.expenses.filter(e => hasReceipt(e.id)).length + d.fuel.filter(f => hasReceipt(f.id)).length;
+      return listHead({ k: `Receipts in ${store.year}`, big: String(d.receipts.length), meta: `${size >= 1e6 ? (size / 1e6).toFixed(1) + ' MB' : Math.round(size / 1e3) + ' KB'} · photos shrunk and stored encrypted`,
+        split: [['Attached to an entry', d.receipts.length - loose, 'var(--c-positive)'], ['Waiting to sort', loose, 'var(--c-chart2)']].filter(x => x[1]), fmt: v => String(v),
+        stats: [
+          ['Waiting to sort', String(loose), loose ? 'open one to turn it into a fuel stop or an expense' : 'everything is attached', loose ? 'up' : 'down'],
+          ['Entries with a receipt', String(withR), `of ${d.expenses.length + d.fuel.length} fuel stops and expenses`],
+          ['In the tax package', String(d.receipts.length), 'every receipt is printed inside it']] });
+    })() : null,
+    h('div', { class: 'pills' }, pill('all', 'All'), pill('loose', 'Waiting to sort'), pill('linked', 'Attached')),
     list.length ? h('div', { class: 'thumbs' }, list.map(r => h('button', { type: 'button', class: 'thumb', onclick: () => ctx.go(`edit/receipts/${r.id}`) },
       h('span', { class: 'img' }, String(r.type).startsWith('image/') ? h('img', { src: `/api/files/${r.asset}`, alt: '', loading: 'lazy', onerror: e => e.target.replaceWith(icon('doc', 32)) }) : icon('doc', 32)),
       h('b', { style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, r.name || 'Receipt'),
-      h('small', {}, fmtDate(r.date), ' · ', r.expense ? 'attached' : h('span', { class: 'badge' }, 'not attached')))))
-      : empty('No receipts yet. Use + to snap one.'));
+      h('small', {}, fmtDate(r.date), ' · ', r.expense ? 'attached' : h('span', { class: 'badge' }, 'to sort')))))
+      : empty(show === 'loose' ? 'Nothing waiting to sort.' : 'No receipts yet. Snap one, or add a photo inside any expense or fuel stop.'));
 }
 
 /* ---------------- Money & taxes ---------------- */
@@ -440,12 +459,16 @@ function moneyScreen(ctx) {
     await saveMeta(`years/${store.year}/meta/settings`, { ...store.settings, [k]: v === '' ? null : +v }).catch(e => toast(e.message));
   };
   const num_ = (label, k, attrs, hint) => field(label, h('input', { type: 'number', inputmode: 'decimal', value: store.settings[k] ?? '', placeholder: String(k === 'days' ? tx.est : s[k]), disabled: !ctx.canWrite, onchange: e => set(k, e.target.value), ...attrs }), hint);
+  const isThisYear = store.year === today().slice(0, 4);
+  const next = isThisYear ? C.nextPayment(tx, today()) : null;
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Money & taxes', 'Planning numbers, not tax advice. Check them with your tax preparer.', yearPicker()),
-    h('section', { class: 'panel' }, h('h2', {}, 'Where each dollar went'),
-      h('div', { class: 'split', style: 'height:22px;border-radius:8px', role: 'img', 'aria-label': parts.map(p => `${p[0]} ${Math.round(p[1] / rev * 100)}%`).join(', ') },
-        parts.map(p => h('i', { style: `width:${(p[1] / rev * 100).toFixed(1)}%;background:${p[2]}` }))),
-      h('div', { class: 'pills', style: 'gap:6px 16px;font-size:13px' }, parts.map(p => h('span', {}, h('i', { style: `display:inline-block;width:10px;height:10px;border-radius:3px;background:${p[2]};margin-right:6px` }), `${p[0]} ${Math.round(p[1] / rev * 100)}¢`)))),
+    head('Money & taxes', 'Planning numbers, not tax advice. Check them with your tax preparer.'),
+    listHead({ k: `Estimated profit in ${store.year}, after per diem`, big: money(tx.profit), meta: `${money(T.net)} kept before per diem · per diem takes off ${money(tx.perDiem)}`,
+      split: parts.map(p => [p[0], p[1], p[2]]), total: rev,
+      stats: [
+        next ? [`Q${next.q} payment`, next.aside > 0 ? money(next.aside) : 'Nothing', `set aside by ${fmtLong(next.due)} · ${daysUntil(next.due)} days`] : null,
+        ['Set aside for the year', money(tx.aside), `${s.set}% of profit`],
+        ['Self-employment tax', money(tx.se), 'part of the set-aside, estimated']] }),
     h('div', { class: 'cols' },
       h('section', { class: 'panel' }, h('h2', {}, 'Estimated profit'),
         h('div', { class: 'scroll' }, h('table', { class: 'ledger' }, h('tbody', {},
@@ -456,7 +479,7 @@ function moneyScreen(ctx) {
             .map(([l, v, c]) => h('tr', { class: c || '' }, h('td', {}, l), h('td', {}, money(v))))))),
         h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, 'Self-employment tax is 15.3% of 92.35% of profit. The set-aside covers that plus income tax at the rate you choose.')),
       h('section', { class: 'panel' }, h('h2', {}, 'Settings for ' + store.year),
-        h('div', { class: 'form', style: 'gap:10px' },
+        h('div', { class: 'form entry-form money-set' },
           num_('Days away from home', 'days', { min: 0, step: 1 }, `Estimated from your log: ${tx.est}. Use your logbook count if you have it.`),
           num_('Per diem rate per day ($)', 'rate', { step: 1 }, 'IRS transportation-industry meal rate; check the current year’s figure.'),
           num_('Per diem deductible share (%)', 'pct', { step: 1 }, '80% for drivers under DOT hours-of-service rules.'),
@@ -464,33 +487,44 @@ function moneyScreen(ctx) {
     h('section', { class: 'panel' }, h('h2', {}, 'Quarterly estimated payments'),
       h('div', { class: 'scroll' }, h('table', { class: 'ledger' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Quarter'), h('th', {}, 'Months'), h('th', {}, 'Due'), h('th', {}, 'Profit after per diem'), h('th', {}, 'Set aside'))),
-        h('tbody', {}, tx.quarters.map(x => h('tr', {}, h('td', {}, 'Q' + x.q), h('td', {}, x.period), h('td', {}, fmtLong(x.due)), h('td', {}, money(x.profit)), h('td', {}, h('b', {}, money(x.aside))))))))));
+        h('tbody', {}, tx.quarters.map(x => h('tr', { class: next && x.q === next.q ? 'nextq' : '' }, h('td', {}, 'Q' + x.q), h('td', {}, x.period), h('td', {}, fmtLong(x.due)), h('td', {}, money(x.profit)), h('td', {}, h('b', {}, money(x.aside))))))))));
 }
 
 /* ---------------- More (phone) ---------------- */
 export function more(ctx) {
-  const link = (r, ic, label) => h('a', { href: '#/' + r }, icon(ic, 20), label);
+  const d = D(), T = C.totals(d);
+  const loose = d.receipts.filter(r => !r.expense).length;
+  const svc = serviceAlerts();
+  const tile = (r, ic, label, sub, warn) => h('a', { href: '#/' + r, class: 'mtile' + (warn ? ' warn' : '') }, h('span', { class: 'mt-ic' }, icon(ic, 22)), h('b', {}, label), h('small', {}, sub));
+  const row = (r, ic, label, sub) => h('a', { href: '#/' + r, class: 'item' }, h('span', { class: 'ic' }, icon(ic, 18)), h('span', { class: 't' }, h('b', {}, label), h('small', {}, sub)));
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('More', ctx.session.workspace.name),
-    h('nav', { class: 'list morelist', 'aria-label': 'More' },
-      link('loadcheck', 'calc', 'Is this load worth it?'), link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'), link('maintenance', 'wrench', 'Maintenance'),
-      P.on('students') ? link('students', 'user', 'Students') : null, link('search', 'search', 'Search'),
-      link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')),
-    h('button', { type: 'button', class: 'quiet', style: 'align-self:flex-start', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 18), ' How Cabover works'),
+    h('div', { class: 'mtiles' },
+      tile('fuel', 'fuel', 'Fuel', T.fuel ? `${moneyK(T.fuel)} after discounts` : 'Fill-ups and mpg'),
+      tile('expenses', 'receipt', 'Expenses', T.exp ? `${moneyK(T.exp)} this year` : 'Lumpers, tolls, repairs'),
+      tile('fixed', 'week', 'Truck & fixed', T.fixed ? `${moneyK(T.fixed)} this year` : 'Weekly deductions'),
+      tile('receipts', 'camera', 'Receipts', d.receipts.length ? `${d.receipts.length} saved${loose ? ` · ${loose} to sort` : ''}` : 'Photos and PDFs', loose),
+      tile('maintenance', 'wrench', 'Maintenance', svc.length ? `${svc.length} coming due` : 'Nothing due', svc.length),
+      tile('loadcheck', 'calc', 'Load check', 'Is this load worth it?'),
+      tile('reports', 'doc', 'Reports', 'P&L, fuel, tax package'),
+      P.on('students') ? tile('students', 'user', 'Students', d.students.length ? `${d.students.length} this year` : 'Training costs') : null),
+    h('div', { class: 'list' },
+      row('settings', 'gear', 'Settings', 'Business, looks, features, people, your sign-in'),
+      h('button', { type: 'button', class: 'item', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, h('span', { class: 'ic' }, icon('help', 18)), h('span', { class: 't' }, h('b', {}, 'How Cabover works'), h('small', {}, 'A short guide to everything')))),
     appearance());
 }
 /** Light, dark, or match the device: on this device only (the same choice as the top bar's button on a computer). */
 function appearance() {
   let mode = 'auto'; try { mode = localStorage.getItem('cabover-mode') || 'auto'; } catch {}
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Light or dark' });
-  const paint = () => seg.replaceChildren(...[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([m, label]) =>
+  const paint = () => seg.replaceChildren(...[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([m, label]) =>
     h('button', { type: 'button', 'aria-pressed': String(m === mode), onclick: () => {
       mode = m; try { localStorage.setItem('cabover-mode', m); } catch {}
       if (m === 'auto') delete document.documentElement.dataset.mode; else document.documentElement.dataset.mode = m;
       paint();
     } }, label)));
   paint();
-  return h('section', { class: 'panel', style: 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap' }, h('b', {}, 'Light or dark'), seg);
+  return h('section', { class: 'appear' }, h('span', {}, h('b', {}, 'Light or dark'), h('small', {}, 'On this device only')), seg);
 }
 
 /* ---------------- Settings ---------------- */
