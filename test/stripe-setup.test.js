@@ -55,5 +55,13 @@ test('stripe-setup: makes product, price, portal and webhook once; running again
   assert.match(out2.join('\n'), /Found the product/);
   // Bad inputs are explained.
   const out3 = []; assert.equal(await cli(['stripe-setup'], { PUBLIC_URL: 'https://x.test' }, l => out3.push(l)), 1);
-  assert.match(out3.join('\n'), /STRIPE_SECRET_KEY/);
+  assert.match(out3.join('\n'), /Stripe secret key/);
+});
+
+test('stripe-setup explains a wrong key before calling Stripe', async () => {
+  const { stripeSetup } = require('../src/stripe-setup');
+  const run = k => stripeSetup({ secretKey: k, publicUrl: 'https://cabover.test', out: () => {}, fetchImpl: () => { throw new Error('should not call Stripe'); } });
+  await assert.rejects(run('pk_live_abc'), /publishable key/);
+  await assert.rejects(run('whsec_abc'), /starts with whsec_/);
+  await assert.rejects(run('a long admin password'), /If your browser filled the box in/);
 });

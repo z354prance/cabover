@@ -13,7 +13,14 @@ const { formEncode } = require('./stripe');
 const EVENTS = ['checkout.session.completed', 'customer.subscription.updated', 'customer.subscription.deleted', 'invoice.paid'];
 
 async function stripeSetup({ secretKey, publicUrl, apiBase = 'https://api.stripe.com', price = 1500, out = console.log, fetchImpl = fetch, saving = false }) {
-  if (!/^(sk|rk)_(test|live)_/.test(String(secretKey || ''))) throw new Error('Set STRIPE_SECRET_KEY to your Stripe secret key (sk_test_… for the sandbox, sk_live_… for live).');
+  const k = String(secretKey || '');
+  if (!/^(sk|rk)_(test|live)_/.test(k)) {
+    const start = (k.match(/^[a-z]{2,6}_/) || [])[0];
+    throw new Error(!k ? 'Paste your Stripe secret key (sk_test_… for the sandbox, sk_live_… for live).'
+      : start === 'pk_' ? 'That’s the publishable key (pk_…). Use the secret key under it: sk_live_… (or sk_test_… for the sandbox), from Stripe → Developers → API keys.'
+      : start ? `That key starts with ${start}, not sk_. Use the secret key: sk_live_… (or sk_test_… for the sandbox), from Stripe → Developers → API keys.`
+      : 'That isn’t a Stripe secret key. It starts with sk_live_ (or sk_test_ for the sandbox): Stripe → Developers → API keys → Secret key → Reveal. If your browser filled the box in, clear it and paste the key.');
+  }
   if (!/^https:\/\//.test(String(publicUrl || ''))) throw new Error('Set PUBLIC_URL to your sign-up site, e.g. https://cabover.cc (Stripe sends events there).');
   const live = /_live_/.test(secretKey);
   const req = async (method, path, params) => {

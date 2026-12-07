@@ -43,7 +43,7 @@ main.adm > .narrow { grid-column: 1 / -1; justify-self: center; }
 .allclear { display: flex; align-items: center; gap: 10px; padding: 14px 16px; font-weight: 600; }
 
 /* ---- the business, in one strip ---- */
-.strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .strip > div { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .strip > div + div { border-left: 1px solid var(--c-line); }
 .strip span { font-size: 14px; color: var(--c-muted); font-weight: 600; }
@@ -156,3 +156,5 @@ select.small { min-height: 34px; padding: 4px 8px; font-size: 14px; border-radiu
 .snap small { color: var(--c-muted); font-size: 12px; }
 .snap .button { min-height: 34px; padding: 4px 12px; font-size: 13px; text-decoration: none; }
 .snap .quietlink { background: transparent; color: var(--c-ink); border: 1px solid var(--c-line); }
+.setp input.masked { -webkit-text-security: disc; font-family: inherit; }
+.setp input.masked:placeholder-shown { -webkit-text-security: none; }

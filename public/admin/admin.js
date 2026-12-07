@@ -88,8 +88,9 @@ async function dashboard() {
       stat('Paying', by('active'), `${custs.length} workspace${custs.length === 1 ? '' : 's'} in all`),
       stat('In free trial', by('trialing'), ''),
       stat('Payment trouble', trouble, trouble ? 'past due or canceled' : 'none', trouble ? 'bad' : ''),
-      stat('Unfinished sign-ups', unfinished, 'paid, no workspace yet', unfinished ? 'bad' : ''),
-      stat('Card scans', d.cards.scansRecent, `last ${d.cards.days} days · ${d.cards.trials} trial${d.cards.trials === 1 ? '' : 's'}, ${d.cards.paying} paying`)));
+      stat('Sign-ups', d.signups.filter(x => x.state === 'claimed').length, `finished · ${d.signups.filter(x => x.state === 'claimed' && Date.now() - x.created < 30 * 864e5).length} in the last 30 days`),
+      unfinished ? stat('Paid, not set up', unfinished, 'waiting on the customer', 'bad') : null,
+      stat('Card scans', d.cards.scansRecent, `last ${d.cards.days} days · ${d.cards.trials} signed up, ${d.cards.paying} paying`)));
 
   /* needs attention */
   const fixBtn = p => (p.fix ? h('button', { type: 'button', class: 'small-btn', onclick: e => act(p.fix, e.currentTarget) }, p.fix.label) : null);
@@ -130,11 +131,12 @@ async function dashboard() {
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Billing'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Users'), h('th', { class: 'num' }, 'Data'), h('th', {}, 'Last change'), h('th', {}, 'Route'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No workspaces yet.'))))));
 
-  const stateOf = s => (s.state === 'pending' ? ['', 'Didn’t pay'] : s.state === 'ready' ? ['warn', s.source === 'free' ? 'Free, not set up' : 'Paid, not set up'] : ['ok', `Set up · ${s.slug}`]);
-  const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, 'newest first')),
+  const stateOf = s => (s.state === 'ready' ? ['warn', s.source === 'free' ? 'Free, not set up yet' : 'Paid, not set up yet'] : ['ok', `Set up · ${s.slug}`]);
+  const done = d.signups.filter(x => x.state === 'claimed').length;
+  const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, `${done} finished · paid but unfinished ones at the top · unpaid checkouts aren’t counted`)),
     h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Started'), h('th', {}, 'State'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
-      h('tbody', {}, d.signups.length ? d.signups.slice(0, 40).map(s => {
+      h('tbody', {}, d.signups.length ? [...d.signups].sort((a, b) => (a.state === 'ready') === (b.state === 'ready') ? b.created - a.created : a.state === 'ready' ? -1 : 1).slice(0, 40).map(s => {
         const [t, label] = stateOf(s);
         return h('tr', {},
           h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : s.source === 'free' ? [' ', h('span', { class: 'chip' }, 'free')] : null, h('small', {}, s.email)),
@@ -175,7 +177,7 @@ async function dashboard() {
       h('div', { class: 'row' }, testTo, h('button', { type: 'button', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
       H.backup?.destinations.length ? h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now') : null,
       h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'proxy-sync-all' }, e.currentTarget) }, 'Re-add every customer address to Caddy'),
-      h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'prune-signups' }, e.currentTarget) }, 'Clear unpaid sign-ups older than 30 days'),
+      h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'prune-signups' }, e.currentTarget) }, 'Clear unpaid checkouts older than 30 days'),
       h('button', { type: 'button', class: 'danger', onclick: e => { if (confirm('Restart Cabover now? Everyone is disconnected for a few seconds.')) act({ action: 'restart' }, e.currentTarget); } }, 'Restart Cabover')));
 
   const events = h('section', { class: 'sec' }, h('h2', {}, 'Recent events'),
@@ -219,7 +221,8 @@ function settingsSection(H) {
 
   /* Stripe */
   const sOut = h('div', { class: 'setp-out', 'aria-live': 'polite' });
-  const key = inp('secretKey', '', { type: 'password', placeholder: S.stripe ? 'Paste a new key to reconnect' : 'sk_live_… or sk_test_…', autocomplete: 'off' });
+  // A text box masked with CSS, not a password box: browsers fill password boxes with the saved admin password.
+  const key = inp('secretKey', '', { type: 'text', class: 'masked', placeholder: S.stripe ? 'Paste a new key to reconnect' : 'sk_live_… or sk_test_…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true' });
   const stripeP = panel('Stripe', S.stripe ? (S.stripe.mode === 'live' ? 'ok' : 'warn') : 'warn', S.stripe ? (S.stripe.mode === 'live' ? 'Live payments' : 'Test mode') : 'Not connected',
     S.stripe ? h('dl', { class: 'setp-dl' },
       h('dt', {}, 'Key'), h('dd', {}, S.stripe.key, h('small', {}, srcNote(F.STRIPE_SECRET_KEY))),
@@ -243,7 +246,7 @@ function settingsSection(H) {
       lbl('Port', inp('port', m.port || '465', { inputmode: 'numeric', style: 'max-width:90px' }))),
     lbl('Security', h('select', { name: 'security' }, h('option', { value: 'ssl', selected: m.security !== 'starttls' }, 'SSL (port 465)'), h('option', { value: 'starttls', selected: m.security === 'starttls' }, 'STARTTLS (port 587)'))),
     lbl('Username', inp('user', m.user, { placeholder: 'notice@cabover.cc', autocomplete: 'off', required: true })),
-    lbl('Password', inp('pass', '', { type: 'password', placeholder: m.hasPassword ? 'Saved (leave blank to keep)' : '', autocomplete: 'new-password' })),
+    lbl('Password', inp('pass', '', { type: 'text', class: 'masked', placeholder: m.hasPassword ? 'Saved (leave blank to keep)' : '', autocomplete: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true' })),
     lbl('Send as', inp('from', F.MAIL_FROM?.value, { placeholder: 'Cabover <notice@cabover.cc>', required: true })),
     h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save email'),
       F.SMTP_URL?.source === 'dashboard' ? h('button', { type: 'button', class: 'quietbtn', onclick: e => saveSetting({ action: 'settings-reset', group: 'email' }, e.currentTarget, eOut) }, 'Use the settings file') : null));
@@ -268,7 +271,7 @@ function settingsSection(H) {
       lbl('Endpoint', inp('s3Endpoint', F.BACKUP_S3_ENDPOINT?.value, { placeholder: 'https://s3.us-west-004.backblazeb2.com' })),
       h('div', { class: 'two' }, lbl('Bucket', inp('s3Bucket', F.BACKUP_S3_BUCKET?.value)), lbl('Region', inp('s3Region', F.BACKUP_S3_REGION?.value || 'us-east-1'))),
       lbl('Access key ID', inp('s3AccessKey', F.BACKUP_S3_ACCESS_KEY?.value, { autocomplete: 'off' })),
-      lbl('Secret access key', inp('s3SecretKey', '', { type: 'password', placeholder: F.BACKUP_S3_SECRET_KEY?.set ? 'Saved (leave blank to keep)' : '', autocomplete: 'new-password' })),
+      lbl('Secret access key', inp('s3SecretKey', '', { type: 'text', class: 'masked', placeholder: F.BACKUP_S3_SECRET_KEY?.set ? 'Saved (leave blank to keep)' : '', autocomplete: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true' })),
       lbl('Keep in the bucket', inp('keepRemote', F.BACKUP_KEEP_REMOTE?.value || '30', { inputmode: 'numeric' }), 'newest backups'),
       s3Open ? h('button', { type: 'button', class: 'quietbtn', onclick: e => saveSetting({ action: 'settings-backup', s3Off: true, local: localOn.checked }, e.currentTarget, bOut) }, 'Stop using the bucket') : null),
     h('details', { class: 'setp-more', open: !!F.BACKUP_TO_DIR?.set }, h('summary', {}, 'A mounted folder'),

@@ -125,7 +125,8 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
     const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
     const sum = this.db.prepare('SELECT COALESCE(SUM(scans),0) AS scans, COALESCE(SUM(people),0) AS people FROM visits WHERE source=? AND day>=?');
     const all = sum.get(source, ''), recent = sum.get(source, since);
-    const trials = this.db.prepare("SELECT COUNT(*) AS n FROM signups WHERE source=? AND state IN ('ready','claimed')").get(source).n;
+    // A sign-up counts once it's finished: paid and the workspace set up. Abandoned checkouts don't count.
+    const trials = this.db.prepare("SELECT COUNT(*) AS n FROM signups WHERE source=? AND state='claimed'").get(source).n;
     const started = this.db.prepare('SELECT COUNT(*) AS n FROM signups WHERE source=?').get(source).n;
     const paying = this.db.prepare("SELECT COUNT(*) AS n FROM signups s JOIN billing b ON b.workspace_id=s.workspace_id WHERE s.source=? AND b.first_paid IS NOT NULL AND b.sub_status='active'").get(source).n;
     const lastScan = this.db.prepare('SELECT MAX(day) AS d FROM visits WHERE source=?').get(source).d;

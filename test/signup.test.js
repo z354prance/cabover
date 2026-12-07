@@ -348,9 +348,10 @@ test('business card QR link: counts scans and credits the sign-ups that follow',
   assert.equal(st.started, 1); assert.equal(st.trials, 0, 'not a trial until checkout finishes');
   const su = rows.find(x => x.email === 'a@card.test');
   c.markPaid(su.id, { customer: 'cus_1', subscription: 'sub_1' }, 'h1', Date.now() + 1e6);
-  assert.equal(c.sourceStats('card').trials, 1);
+  assert.equal(c.sourceStats('card').trials, 0, 'paid but not set up yet: not counted');
   const ws = c.create({ slug: 'cardco', name: 'Card Co' });
   c.markClaimed(su.id, ws.id, 'cardco');
+  assert.equal(c.sourceStats('card').trials, 1, 'counted once the workspace is set up');
   c.setBilling(ws.id, { email: 'a@card.test', customer: 'cus_1', subscription: 'sub_1', status: 'active' });
   assert.equal(c.sourceStats('card').paying, 0, 'not paying until a real invoice is paid');
   c.recordPayment(ws.id);

@@ -17,7 +17,12 @@ let ctx, mainEl;
 
 export async function mount(session, cards) {
   store.demo = !!session.demo;
-  if (session.demo) cards.applyDemoLook();
+  if (session.demo) {
+    cards.applyDemoLook();
+    // The demo starts in light mode (its own address keeps its own choice, so this doesn't touch anyone's books).
+    try { if (!localStorage.getItem('cabover-mode')) localStorage.setItem('cabover-mode', 'light'); } catch {}
+    try { const m = localStorage.getItem('cabover-mode'); if (m === 'light' || m === 'dark') document.documentElement.dataset.mode = m; else document.documentElement.dataset.mode = 'light'; } catch { document.documentElement.dataset.mode = 'light'; }
+  }
   ctx = {
     session, cards, store, demo: !!session.demo,
     // Demo visitors get every form and button to try; the server refuses the save and says it's the demo.

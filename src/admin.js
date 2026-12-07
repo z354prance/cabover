@@ -116,7 +116,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         routed: caddy && caddy.ok ? caddy.routes.includes(w.slug) : null,
       };
     });
-    const signups = control.recentSignups(100).map(s => ({ id: s.id, business: s.business_name, email: s.email, state: s.state, created: s.created, slug: s.slug || null, linkExpires: s.claim_until || null, source: s.source || null }));
+    // Checkouts that were never paid aren't sign-ups: they're left out (and pruned after 30 days).
+    const signups = control.recentSignups(200).filter(x => x.state !== 'pending').map(s => ({ id: s.id, business: s.business_name, email: s.email, state: s.state, created: s.created, slug: s.slug || null, linkExpires: s.claim_until || null, source: s.source || null }));
     const cards = control.sourceStats('card', 30);
     let disk = null;
     try { const st = fs.statfsSync(config.dataDir); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
@@ -154,7 +155,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     for (const w of workspaces.filter(x => x.billing && x.status === 'active' && ['canceled', 'unpaid', 'incomplete_expired'].includes(x.billing.status))) add('warn', `${w.slug}: subscription ${w.billing.status} but workspace active`, 'Stripe’s update may have been missed.', { action: 'set-status', slug: w.slug, status: 'readonly', label: 'Make read-only' });
     for (const w of workspaces.filter(x => x.billing && x.status === 'readonly' && ['active', 'trialing'].includes(x.billing.status))) add('warn', `${w.slug}: paid up but read-only`, 'The subscription is active again.', { action: 'set-status', slug: w.slug, status: 'active', label: 'Turn it back on' });
     for (const s of signups.filter(x => x.state === 'ready' && now - x.created > 864e5)) add('warn', `${s.business} paid but hasn’t finished setup`, `${s.email} · paid ${Math.round((now - s.created) / 864e5)} days ago`, { action: 'resend-setup', id: s.id, label: 'Email a new setup link' });
-    if (health.stripe.configured && signups.some(x => x.state === 'pending' && now - x.created > 3600e3 && now - x.created < 7 * 864e5) && (!health.stripe.lastEvent || now - health.stripe.lastEvent > 7 * 864e5))
+    if (health.stripe.configured && control.recentSignups(200).some(x => x.state === 'pending' && now - x.created > 3600e3 && now - x.created < 7 * 864e5) && (!health.stripe.lastEvent || now - health.stripe.lastEvent > 7 * 864e5))
       add('warn', 'No Stripe events in a week', 'People started checkout, but Stripe hasn’t sent any events. Check the webhook endpoint and STRIPE_WEBHOOK_SECRET.');
     const bk = health.backup;
     if (bk) {
@@ -248,7 +249,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         return saveSettings(op, c, 'backup');
       }
       case 'stripe-connect': {
-        const secretKey = String(b.secretKey || '').trim();
+        // Keys copied from web pages can pick up spaces, line breaks or invisible characters; none belong in a key.
+        const secretKey = String(b.secretKey || '').replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '');
         const lines = [];
         const r = await require('./stripe-setup').stripeSetup({ secretKey, publicUrl: config.publicUrl, apiBase: fileEnv.STRIPE_API_BASE || undefined, out: l => lines.push(l) })
           .catch(e => { throw userError(e.message); });
