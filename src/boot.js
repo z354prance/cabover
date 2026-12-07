@@ -8,12 +8,23 @@ const { Control } = require('./control');
 const { WorkspacePool } = require('./workspace');
 const { Accounts } = require('./auth');
 const { createApp } = require('./app');
+const { readSettings, merged, fingerprint } = require('./server-settings');
 
 /** Opens the data, prepares self-hosted mode, and returns an HTTP server that isn't listening yet. */
 function boot(env = process.env, log = console.log) {
-  const config = loadConfig(env);
+  let config = loadConfig(env);
   if (config.quiet) log = () => {};
   const control = new Control(config.dataDir, loadMasterKey(config, log));
+  // Stripe, email and backup settings saved from the admin dashboard win over the settings file.
+  const overrides = readSettings(control);
+  let configUsedOverrides = false;
+  if (Object.keys(overrides).length) {
+    try { config = loadConfig(merged(env, overrides)); configUsedOverrides = true; }
+    catch (e) { log(`The settings saved in the admin dashboard don't work together (${e.message}). Using the settings file only.`); control.addLog('error', `Dashboard settings ignored: ${e.message}`); }
+  }
+  // What this run started with (as a hash), so the dashboard can tell when saved settings still need a restart.
+  control.setKV('server_settings_applied', fingerprint(control, configUsedOverrides ? overrides : {}));
+  Object.defineProperty(config, 'fileEnv', { value: env }); // the admin dashboard shows where each setting comes from
   const idleMin = Number(env.WORKSPACE_IDLE_MINUTES || 15);
   const pool = new WorkspacePool(control, { idleMs: (idleMin > 0 ? idleMin : 15) * 60e3 });
   const stopSweeping = env.CABOVER_NO_SCHEDULE === '1' ? () => {} : pool.startSweeping();

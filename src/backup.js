@@ -14,6 +14,8 @@
 // Destinations (one or both):
 //   BACKUP_S3_*      an S3-compatible bucket (Backblaze B2, Cloudflare R2, Wasabi, AWS…)
 //   BACKUP_TO_DIR    a folder that is really somewhere else: a mounted network share, sshfs, rclone mount, NAS
+//   BACKUP_LOCAL=on  also keep the newest few on this server (DATA_DIR/backups), to download from the admin
+//                    dashboard. On its own it isn't a backup (it goes with the server), so download one now and then.
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -219,6 +221,7 @@ function destinations(b) {
   const out = [];
   if (b.s3) out.push(s3Client(b.s3));
   if (b.toDir) out.push(folderDest(b.toDir));
+  if (b.localDir) out.push({ ...folderDest(b.localDir), where: 'this server', local: true, keep: b.keepLocal });
   return out;
 }
 
@@ -286,7 +289,7 @@ function createBackups({ config, control, pool, log = console.log }) {
 
     // Old snapshots: keep the newest BACKUP_KEEP_REMOTE.
     const snaps = (await dest.list('snapshots/')).filter(k => /cabover-.*\.cbk$/.test(k)).sort();
-    for (const k of snaps.slice(0, Math.max(0, snaps.length - b.keepRemote))) { await dest.remove(k).catch(() => {}); r.removed++; }
+    for (const k of snaps.slice(0, Math.max(0, snaps.length - (dest.keep || b.keepRemote)))) { await dest.remove(k).catch(() => {}); r.removed++; }
 
     // Receipts deleted in Cabover: remove once no kept snapshot can still need them.
     const now = Date.now(), keepFor = b.keepRemote * Math.max(b.everyHours, 1) * 3600e3 + 86400e3;
@@ -306,7 +309,7 @@ function createBackups({ config, control, pool, log = console.log }) {
 
   /** Makes a backup now and sends it offsite. Only one runs at a time. Does nothing without a destination. */
   function run(reason = 'scheduled') {
-    if (!dests.length) return Promise.resolve({ skipped: true, ok: false, error: 'Backups are off: no offsite destination is set up (BACKUP_S3_* or BACKUP_TO_DIR).' });
+    if (!dests.length) return Promise.resolve({ skipped: true, ok: false, error: 'Backups are off: no destination is set up (a bucket, a mounted folder, or on this server).' });
     if (running) return running;
     running = (async () => {
       const started = Date.now();
@@ -355,8 +358,30 @@ function createBackups({ config, control, pool, log = console.log }) {
     return (await dests[0].list('snapshots/')).filter(k => /cabover-.*\.cbk$/.test(k)).map(k => k.slice('snapshots/'.length)).sort().reverse();
   }
 
+  const local = dests.find(d => d.local);
+  /** The snapshots kept on this server, newest first, with their size and time. */
+  function localSnapshots() {
+    if (!local) return [];
+    const dir = path.join(b.localDir, 'snapshots');
+    let names = []; try { names = fs.readdirSync(dir).filter(n => /^cabover-.*\.cbk$/.test(n)); } catch {}
+    return names.sort().reverse().map(n => { const st = fs.statSync(path.join(dir, n)); return { name: n, size: st.size, at: st.mtimeMs }; });
+  }
+  /**
+   * One snapshot from this server and every receipt file, as a .tar stream: the same layout as a bucket, so it
+   * restores with `backup-restore latest <new-dir> --from <unpacked folder>`. Still encrypted throughout.
+   */
+  async function* localDownload(name) {
+    if (!local) throw new Error('Backups on this server are off.');
+    const snap = localSnapshots().find(x => x.name === name) || (name === 'latest' && localSnapshots()[0]);
+    if (!snap) throw new Error('That backup isn’t on this server.');
+    const entries = [{ name: `snapshots/${snap.name}`, file: path.join(b.localDir, 'snapshots', snap.name) }];
+    for (const k of await local.list('files/')) entries.push({ name: k, file: path.join(b.localDir, k) });
+    yield* tarEntries(entries);
+  }
+
   return {
-    run, schedule, listSnapshots,
+    run, schedule, listSnapshots, localSnapshots, localDownload,
+    local: !!local, offsite: dests.some(d => !d.local),
     status: () => control.getKV('backup_last') || null,
     lastOk: () => control.getKV('backup_last_ok'),
     destinations: dests.map(d => d.where),

@@ -29,8 +29,21 @@ function main(argv, env = process.env, out = console.log) {
   if (cmd === 'stripe-setup') {
     // Needs only the secret key and the site address, so it runs before the rest of the Stripe settings exist.
     const publicUrl = env.PUBLIC_URL || (env.BASE_DOMAIN ? `https://${env.BASE_DOMAIN}` : '');
-    return require('./stripe-setup').stripeSetup({ secretKey: env.STRIPE_SECRET_KEY, publicUrl, apiBase: env.STRIPE_API_BASE || undefined, out })
-      .then(() => 0, e => { out(`Stripe setup stopped: ${e.message}`); return 1; });
+    return require('./stripe-setup').stripeSetup({ secretKey: env.STRIPE_SECRET_KEY, publicUrl, apiBase: env.STRIPE_API_BASE || undefined, out, saving: !!(env.DATA_DIR || env.MASTER_KEY_FILE) })
+      .then(r => {
+        // On the server, save the result straight into the dashboard settings, so nothing has to be copied by hand.
+        if (!(env.DATA_DIR || env.MASTER_KEY_FILE)) return 0; // not on a server: the lines above are the result
+        let control;
+        try {
+          const cfg = loadConfig(env);
+          control = new Control(cfg.dataDir, loadMasterKey(cfg, () => {}));
+          const { readSettings, writeSettings } = require('./server-settings');
+          writeSettings(control, { ...readSettings(control), STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY, STRIPE_PRICE_ID: r.priceId, STRIPE_WEBHOOK_SECRET: r.webhookSecret, STRIPE_PORTAL_CONFIG: r.portalId });
+          out('\nSaved in Cabover’s settings (the admin dashboard shows them). Restart Cabover to use them: sudo cabover restart');
+        } catch (e) { out(`\n(Couldn’t save into Cabover’s settings here: ${e.message}. Use the lines above instead.)`); }
+        finally { control?.close(); }
+        return 0;
+      }, e => { out(`Stripe setup stopped: ${e.message}`); return 1; });
   }
   const config = loadConfig(env);
   const control = new Control(config.dataDir, loadMasterKey(config, out));

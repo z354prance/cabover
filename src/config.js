@@ -33,6 +33,9 @@ function loadConfig(env = process.env) {
     keepRemote: int(env.BACKUP_KEEP_REMOTE, 30, 1, 3650, 'BACKUP_KEEP_REMOTE'),
     everyHours: int(env.BACKUP_EVERY_HOURS, 24, 0, 24 * 30, 'BACKUP_EVERY_HOURS'),
     passphrase: env.BACKUP_PASSPHRASE || '', s3,
+    // A copy kept on this server too, to download from the admin dashboard. Not a backup on its own: it goes with the server.
+    localDir: ['1', 'on', 'yes', 'true'].includes(String(env.BACKUP_LOCAL || '').toLowerCase()) ? path.join(dataDir, 'backups') : '',
+    keepLocal: int(env.BACKUP_KEEP_LOCAL, 7, 1, 365, 'BACKUP_KEEP_LOCAL'),
   };
   if (backup.toDir && (backup.toDir === dataDir || backup.toDir.startsWith(dataDir + path.sep))) throw new Error('BACKUP_TO_DIR can’t be inside DATA_DIR: it should be a folder on another machine (a mounted share).');
   return {

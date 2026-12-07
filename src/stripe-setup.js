@@ -12,7 +12,7 @@ const { formEncode } = require('./stripe');
 
 const EVENTS = ['checkout.session.completed', 'customer.subscription.updated', 'customer.subscription.deleted', 'invoice.paid'];
 
-async function stripeSetup({ secretKey, publicUrl, apiBase = 'https://api.stripe.com', price = 1500, out = console.log, fetchImpl = fetch }) {
+async function stripeSetup({ secretKey, publicUrl, apiBase = 'https://api.stripe.com', price = 1500, out = console.log, fetchImpl = fetch, saving = false }) {
   if (!/^(sk|rk)_(test|live)_/.test(String(secretKey || ''))) throw new Error('Set STRIPE_SECRET_KEY to your Stripe secret key (sk_test_… for the sandbox, sk_live_… for live).');
   if (!/^https:\/\//.test(String(publicUrl || ''))) throw new Error('Set PUBLIC_URL to your sign-up site, e.g. https://cabover.cc (Stripe sends events there).');
   const live = /_live_/.test(secretKey);
@@ -74,7 +74,7 @@ async function stripeSetup({ secretKey, publicUrl, apiBase = 'https://api.stripe
   const hook = await req('POST', '/v1/webhook_endpoints', { url, enabled_events: Object.fromEntries(EVENTS.map((e, i) => [i, e])), description: 'Cabover sign-ups and billing', metadata: { cabover: '1' } });
   out(`  ✓ Added the webhook: ${url}`);
 
-  out('\nPut these lines in the server’s settings file (cabover.env), replacing any older Stripe lines:\n');
+  out(saving ? '\nThe settings (also saved for you below):\n' : '\nPut these lines in the server’s settings file (cabover.env), replacing any older Stripe lines:\n');
   out(`STRIPE_SECRET_KEY=${secretKey.slice(0, 8)}…   (the same key you just used; not printed in full)`);
   out(`STRIPE_PRICE_ID=${priceObj.id}`);
   out(`STRIPE_WEBHOOK_SECRET=${hook.secret}`);

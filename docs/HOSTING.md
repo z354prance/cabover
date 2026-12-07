@@ -70,18 +70,17 @@ portal (change card, see invoices, cancel at the end of the paid month), and the
 for the settings file. Run it against your sandbox key to test, then against your live key to go live: nothing to
 click through either time. Running it again is safe; it reuses what it made before.
 
-On the server (the key is typed in, so it doesn't land in your shell history):
+Easiest: open the admin dashboard → **Settings → Stripe**, paste the secret key and press **Connect Stripe**. Cabover
+sets Stripe up, saves the settings (encrypted) and restarts to use them.
+
+Or on the server:
 
 ```
-read -rs STRIPE_SECRET_KEY && export STRIPE_SECRET_KEY     # paste the sk_test_… or sk_live_… key, press Enter
-podman run --rm --entrypoint node -e STRIPE_SECRET_KEY -e PUBLIC_URL=https://cabover.cc \
-  localhost/cabover:latest src/cli.js stripe-setup
+sudo cabover stripe-setup     # asks for the key without showing it, sets Stripe up, saves it, offers to restart
 ```
 
-(Or anywhere with Node 22 and this repository: `PUBLIC_URL=https://cabover.cc node src/cli.js stripe-setup`.)
-
-Copy the printed `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PORTAL_CONFIG` lines, plus
-`STRIPE_SECRET_KEY`, into `cabover.env` and restart Cabover.
+(Anywhere else with Node 22 and this repository, `STRIPE_SECRET_KEY=sk_… PUBLIC_URL=https://cabover.cc node src/cli.js
+stripe-setup` prints the four lines to put in `cabover.env` instead.)
 
 Stripe only offers one thing in its dashboard: **Settings → Billing → Subscriptions and emails**. Turn on
 trial-ending reminders (card networks expect one before a free trial becomes a charge), failed-payment emails
@@ -183,8 +182,13 @@ Docker's `restart: unless-stopped` (in `docker-compose.yml`), or any other syste
 
 ## 6. Backups
 
-Backups only run once there's somewhere **offsite** to send them; a copy on the same server doesn't survive losing the
-server. Until then the dashboard shows **Backups are off**. Set either (or both):
+Set backups up in the admin dashboard under **Settings → Backups** (saved encrypted; they win over the settings file),
+or with the lines below in `cabover.env`. Until there's somewhere to send them, the dashboard shows **Backups are off**.
+
+- **On this server** (`BACKUP_LOCAL=on`): the newest `BACKUP_KEEP_LOCAL` (default 7) are kept in `DATA_DIR/backups`, and
+  the dashboard has a **Download** button for each. A download is one `.tar` file, still encrypted; unpack it and
+  restore with `backup-restore latest <new-dir> --from <unpacked folder>`. These go with the server if it's lost, so
+  download one now and then, or also add a bucket.
 
 - an S3-compatible bucket: `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`,
   `BACKUP_S3_SECRET_KEY` (optional `BACKUP_S3_PREFIX`, default `cabover/`). Backblaze B2, Cloudflare R2, Wasabi and

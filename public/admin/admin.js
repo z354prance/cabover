@@ -183,8 +183,107 @@ async function dashboard() {
       h('span', { class: `lamp ${l.level === 'error' ? 'bad' : l.level === 'warn' ? 'warn' : ''}`, title: l.level }),
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
+  const settings = settingsSection(H);
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
 start().catch(e => $main.replaceChildren(h('p', { class: 'error' }, e.message)));
+
+
+/* ---------- server settings: Stripe, email, backups ---------- */
+/** Saves through the action API. When Cabover restarts to apply it, waits for it to come back and reloads. */
+async function saveSetting(body, btn, out) {
+  if (btn) btn.disabled = true;
+  if (out) out.textContent = body.action === 'stripe-connect' ? 'Setting up Stripe…' : 'Saving…';
+  try {
+    const r = await post('/api/action', body);
+    if (out) out.replaceChildren(r.message, ...(r.details?.length ? [h('ul', {}, r.details.map(x => h('li', {}, x.replace(/^✓\s*/, ''))))] : []));
+    toast(r.message);
+    if (r.restarting) {
+      await new Promise(res => setTimeout(res, 4000));
+      for (let i = 0; i < 20; i++) { try { await api('/api/session'); location.reload(); return; } catch { await new Promise(res => setTimeout(res, 1500)); } }
+    } else dashboard();
+  } catch (x) { if (out) out.textContent = x.message; toast(x.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+const srcNote = f => (f?.source === 'dashboard' ? 'set here' : f?.source === 'file' ? 'from the settings file' : '');
+const inp = (name, value, attrs = {}) => h('input', { name, value: value ?? '', ...attrs });
+const lbl = (text, el, note) => h('label', { class: 'fld' }, h('span', {}, text), el, note ? h('small', {}, note) : null);
+
+function settingsSection(H) {
+  const S = H.settings; if (!S) return null;
+  const F = S.fields;
+  const panel = (title, lamp, state, ...body) => h('div', { class: 'box setp' },
+    h('div', { class: 'setp-head' }, h('h3', {}, title), h('span', { class: 'state' }, h('span', { class: `lamp ${lamp}` }), state)), ...body);
+
+  /* Stripe */
+  const sOut = h('div', { class: 'setp-out', 'aria-live': 'polite' });
+  const key = inp('secretKey', '', { type: 'password', placeholder: S.stripe ? 'Paste a new key to reconnect' : 'sk_live_… or sk_test_…', autocomplete: 'off' });
+  const stripeP = panel('Stripe', S.stripe ? (S.stripe.mode === 'live' ? 'ok' : 'warn') : 'warn', S.stripe ? (S.stripe.mode === 'live' ? 'Live payments' : 'Test mode') : 'Not connected',
+    S.stripe ? h('dl', { class: 'setp-dl' },
+      h('dt', {}, 'Key'), h('dd', {}, S.stripe.key, h('small', {}, srcNote(F.STRIPE_SECRET_KEY))),
+      h('dt', {}, 'Price'), h('dd', {}, S.stripe.priceId || '—'),
+      h('dt', {}, 'Webhook'), h('dd', {}, S.stripe.webhook ? `${S.publicUrl}/api/stripe/webhook` : 'not set'),
+      h('dt', {}, 'Last event'), h('dd', {}, H.stripe.lastEvent ? ago(H.stripe.lastEvent) : 'none yet')) : h('p', { class: 'muted' }, 'Paste your Stripe secret key. Cabover makes the product, the $15/month price, the customer portal and the webhook, and saves what it needs. Safe to run again.'),
+    h('form', { class: 'setp-form', onsubmit: e => { e.preventDefault(); if (!key.value.trim()) return toast('Paste the secret key first.');
+      if (/_live_/.test(key.value) && !confirm('Connect the LIVE Stripe account? New sign-ups will pay real money.')) return;
+      saveSetting({ action: 'stripe-connect', secretKey: key.value.trim() }, e.submitter, sOut); } },
+      lbl('Secret key', key, 'from Stripe → Developers → API keys'),
+      h('div', { class: 'row' }, h('button', { type: 'submit' }, S.stripe ? 'Reconnect' : 'Connect Stripe'),
+        S.stripe ? h('button', { type: 'button', class: 'quietbtn', onclick: e => { if (confirm('Disconnect Stripe? Sign-ups close until it’s connected again.')) saveSetting({ action: 'stripe-disconnect' }, e.currentTarget, sOut); } }, 'Disconnect') : null)),
+    h('p', { class: 'muted small' }, 'In Stripe’s own dashboard, also turn on Settings → Billing → Subscriptions and emails: trial reminders, failed-payment emails and receipts.'),
+    sOut);
+
+  /* Email */
+  const m = S.smtp || {};
+  const eOut = h('div', { class: 'setp-out', 'aria-live': 'polite' });
+  const emailForm = h('form', { class: 'setp-form', onsubmit: e => { e.preventDefault(); saveSetting({ action: 'settings-email', ...Object.fromEntries(new FormData(e.target)) }, e.submitter, eOut); } },
+    h('div', { class: 'two' }, lbl('Mail server', inp('host', m.host, { placeholder: 'mail.spacemail.com', required: true })),
+      lbl('Port', inp('port', m.port || '465', { inputmode: 'numeric', style: 'max-width:90px' }))),
+    lbl('Security', h('select', { name: 'security' }, h('option', { value: 'ssl', selected: m.security !== 'starttls' }, 'SSL (port 465)'), h('option', { value: 'starttls', selected: m.security === 'starttls' }, 'STARTTLS (port 587)'))),
+    lbl('Username', inp('user', m.user, { placeholder: 'notice@cabover.cc', autocomplete: 'off', required: true })),
+    lbl('Password', inp('pass', '', { type: 'password', placeholder: m.hasPassword ? 'Saved (leave blank to keep)' : '', autocomplete: 'new-password' })),
+    lbl('Send as', inp('from', F.MAIL_FROM?.value, { placeholder: 'Cabover <notice@cabover.cc>', required: true })),
+    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save email'),
+      F.SMTP_URL?.source === 'dashboard' ? h('button', { type: 'button', class: 'quietbtn', onclick: e => saveSetting({ action: 'settings-reset', group: 'email' }, e.currentTarget, eOut) }, 'Use the settings file') : null));
+  const emailP = panel('Email', H.email.configured ? (H.email.lastError ? 'bad' : 'ok') : 'warn', H.email.configured ? (H.email.lastError ? 'Failing' : 'Working') : 'Not set up',
+    H.email.configured ? h('p', { class: 'muted small' }, `${m.user || ''} via ${m.host || '?'} · ${srcNote(F.SMTP_URL)}`) : null, emailForm, eOut);
+
+  /* Backups */
+  const bk = H.backup || {};
+  const bOut = h('div', { class: 'setp-out', 'aria-live': 'polite' });
+  const localOn = h('input', { type: 'checkbox', name: 'local', checked: F.BACKUP_LOCAL?.set ? /^(1|on|yes|true)$/i.test(F.BACKUP_LOCAL.value) : !!bk.local });
+  const s3Open = !!F.BACKUP_S3_BUCKET?.set;
+  const backupForm = h('form', { class: 'setp-form', onsubmit: e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    saveSetting({ action: 'settings-backup', ...d, local: localOn.checked }, e.submitter, bOut);
+  } },
+    h('label', { class: 'switch-row' }, h('span', {}, h('b', {}, 'Keep backups on this server'), h('small', {}, 'To download from here. They go with the server if it’s lost, so download one now and then or add a bucket too.')), localOn),
+    h('div', { class: 'two' }, lbl('Back up every', inp('everyHours', F.BACKUP_EVERY_HOURS?.value || '24', { inputmode: 'numeric' }), 'hours (0: only when you press Back up now)'),
+      lbl('Keep on this server', inp('keepLocal', F.BACKUP_KEEP_LOCAL?.value || '7', { inputmode: 'numeric' }), 'newest backups')),
+    h('details', { class: 'setp-more', open: s3Open }, h('summary', {}, s3Open ? 'Bucket (on)' : 'Add a bucket offsite'),
+      h('p', { class: 'muted small' }, 'Any S3-compatible storage: Backblaze B2, Cloudflare R2, Wasabi, AWS. Everything is encrypted before it leaves.'),
+      lbl('Endpoint', inp('s3Endpoint', F.BACKUP_S3_ENDPOINT?.value, { placeholder: 'https://s3.us-west-004.backblazeb2.com' })),
+      h('div', { class: 'two' }, lbl('Bucket', inp('s3Bucket', F.BACKUP_S3_BUCKET?.value)), lbl('Region', inp('s3Region', F.BACKUP_S3_REGION?.value || 'us-east-1'))),
+      lbl('Access key ID', inp('s3AccessKey', F.BACKUP_S3_ACCESS_KEY?.value, { autocomplete: 'off' })),
+      lbl('Secret access key', inp('s3SecretKey', '', { type: 'password', placeholder: F.BACKUP_S3_SECRET_KEY?.set ? 'Saved (leave blank to keep)' : '', autocomplete: 'new-password' })),
+      lbl('Keep in the bucket', inp('keepRemote', F.BACKUP_KEEP_REMOTE?.value || '30', { inputmode: 'numeric' }), 'newest backups'),
+      s3Open ? h('button', { type: 'button', class: 'quietbtn', onclick: e => saveSetting({ action: 'settings-backup', s3Off: true, local: localOn.checked }, e.currentTarget, bOut) }, 'Stop using the bucket') : null),
+    h('details', { class: 'setp-more', open: !!F.BACKUP_TO_DIR?.set }, h('summary', {}, 'A mounted folder'),
+      lbl('Folder', inp('toDir', F.BACKUP_TO_DIR?.value, { placeholder: '/mnt/nas/cabover' }), 'a share from another machine, not on this disk')),
+    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save backups')));
+  const snaps = bk.localSnapshots || [];
+  const backupP = panel('Backups', !bk.destinations?.length ? 'bad' : bk.offsite ? (bk.last && !bk.last.ok ? 'bad' : 'ok') : 'warn',
+    !bk.destinations?.length ? 'Off' : bk.destinations.join(' + '),
+    bk.passphrase ? null : h('p', { class: 'muted small' }, 'Backups are encrypted with a key from the master key. Keep the master key in your password manager: restoring needs it.'),
+    snaps.length ? h('div', { class: 'snaps' }, h('b', {}, 'On this server'), snaps.map((x, i) => h('div', { class: 'snap' },
+      h('span', {}, new Date(x.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), h('small', {}, bytes(x.size) + ' + receipts')),
+      h('a', { class: 'button small-btn' + (i ? ' quietlink' : ''), href: `/api/backup/download?name=${encodeURIComponent(x.name)}`, download: '' }, 'Download')))) : null,
+    bk.destinations?.length ? h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now') : null,
+    backupForm, bOut);
+
+  return h('section', { class: 'sec' }, h('h2', {}, 'Settings', h('small', {}, S.pendingRestart ? 'saved changes wait for a restart' : 'saved encrypted; they win over the settings file')),
+    h('div', { class: 'setgrid' }, stripeP, emailP, backupP));
+}

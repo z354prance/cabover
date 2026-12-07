@@ -138,3 +138,38 @@ test('backups: S3 bucket destination, passphrase, failures reported', async t =>
   assert.equal(bad.ok, false);
   assert.ok(s.app.control.logs(20).some(l => l.level === 'error' && /backup .* failed/.test(l.msg)));
 });
+
+test('backups on this server: kept a few at a time, downloaded as one .tar that restores', async t => {
+  const s = await start({ CABOVER_NO_SCHEDULE: '1', BACKUP_LOCAL: 'on', BACKUP_KEEP_LOCAL: '2' });
+  t.after(s.stop);
+  const web = s.client();
+  await web.post('/api/setup', { ...OWNER, code: s.app.setupCodes.default });
+  await web.put('/api/doc?p=years/2026/trips/t1', { trip: 'LOCAL-TRIP-9', revenue: 50 });
+  const f1 = await receipt(web, Buffer.from('a receipt kept on the server'));
+  assert.equal(s.app.backups.local, true); assert.equal(s.app.backups.offsite, false);
+  for (let i = 0; i < 3; i++) { assert.equal((await s.app.backups.run('test')).ok, true); await new Promise(r => setTimeout(r, 1100)); }
+  const snaps = s.app.backups.localSnapshots();
+  assert.equal(snaps.length, 2, 'only the newest two are kept');
+  // Download, unpack, restore.
+  const chunks = []; for await (const c of s.app.backups.localDownload('latest')) chunks.push(c);
+  const tarBuf = Buffer.concat(chunks);
+  assert.ok(!tarBuf.includes('LOCAL-TRIP-9'), 'still encrypted');
+  const unpacked = tmp(t);
+  let at = 0;
+  while (at + 512 <= tarBuf.length) {
+    const h = tarBuf.subarray(at, at + 512); if (h.every(b => b === 0)) break;
+    const name = h.subarray(0, 100).toString().replace(/\0.*$/s, ''), size = parseInt(h.subarray(124, 136).toString().replace(/\0.*$/s, '').trim(), 8);
+    fs.mkdirSync(path.dirname(path.join(unpacked, name)), { recursive: true });
+    fs.writeFileSync(path.join(unpacked, name), tarBuf.subarray(at + 512, at + 512 + size));
+    at += 512 + size + ((512 - (size % 512)) % 512);
+  }
+  const into = path.join(tmp(t), 'restored');
+  const r = await restore({ from: unpacked, intoDir: into, masterKey: s.app.control.masterKey });
+  assert.equal(r.files, 1); assert.deepEqual(r.missing, []);
+  const c = new Control(into, s.app.control.masterKey); const pool = new WorkspacePool(c);
+  try {
+    const ws = pool.get(c.bySlug('default'));
+    assert.equal(ws.getDoc('years/2026/trips/t1').trip, 'LOCAL-TRIP-9');
+    assert.equal(ws.getFile(f1).bytes.toString(), 'a receipt kept on the server');
+  } finally { pool.closeAll(); c.close(); }
+});

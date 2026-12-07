@@ -11,6 +11,8 @@ const { hashPassword, verifyPassword, checkPassword, Limiter, clientIp, userErro
 const { seal, open, sha256, randomToken, toBuffer } = require('./crypto');
 const { DEFAULT_THEME, themeCss } = require('./theme');
 const { STATUSES } = require('./control');
+const { loadConfig } = require('./config');
+const { readSettings, writeSettings, merged, fingerprint, KEYS, SECRET } = require('./server-settings');
 
 const COOKIE = 'cabover_admin';
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -62,6 +64,39 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
   const audit = (op, msg) => log.note(`admin ${op.username}: ${msg}`);
 
 
+  /* ---------- server settings (Stripe, email, backups) ---------- */
+  const fileEnv = config.fileEnv || process.env;
+  /** Restarts Cabover so new settings take effect (the container's restart policy brings it back). */
+  const restartSoon = () => { if (fileEnv.CABOVER_NO_RESTART === '1') return false; setTimeout(() => process.exit(0), 800).unref?.(); return true; };
+  const effective = () => merged(fileEnv, readSettings(control));
+  function settingsView() {
+    const over = readSettings(control), env = effective();
+    const fields = {};
+    for (const k of KEYS) {
+      const v = env[k];
+      fields[k] = { set: v !== undefined && v !== '', source: k in over ? 'dashboard' : (fileEnv[k] ? 'file' : null), ...(SECRET.has(k) ? {} : { value: v ?? '' }) };
+    }
+    // Email: the parts of SMTP_URL, without the password.
+    let smtp = null;
+    if (env.SMTP_URL) { try { const u = new URL(env.SMTP_URL); smtp = { host: u.hostname, port: u.port || (u.protocol === 'smtps:' ? '465' : '587'), security: u.protocol === 'smtps:' ? 'ssl' : 'starttls', user: decodeURIComponent(u.username), hasPassword: !!u.password }; } catch {} }
+    const sk = env.STRIPE_SECRET_KEY || '';
+    const stripeView = sk ? { mode: /_live_/.test(sk) ? 'live' : 'test', key: `${sk.slice(0, 8)}…${sk.slice(-4)}`, priceId: env.STRIPE_PRICE_ID || '', webhook: !!env.STRIPE_WEBHOOK_SECRET, portal: env.STRIPE_PORTAL_CONFIG || '' } : null;
+    return { fields, smtp, stripe: stripeView, publicUrl: config.publicUrl, pendingRestart: fingerprint(control, over) !== control.getKV('server_settings_applied') };
+  }
+  /** Checks the combined settings would start, then saves them and restarts. */
+  function saveSettings(op, changes, what) {
+    const next = { ...readSettings(control) };
+    for (const [k, v] of Object.entries(changes)) {
+      if (!KEYS.includes(k)) throw userError(`Unknown setting ${k}.`);
+      if (v === null) delete next[k]; else next[k] = String(v).trim();
+    }
+    try { loadConfig(merged(fileEnv, next)); } catch (e) { throw userError(e.message); }
+    writeSettings(control, next);
+    audit(op, `changed ${what} settings`);
+    const restarting = restartSoon();
+    return { ok: true, restarting, message: restarting ? `${what[0].toUpperCase() + what.slice(1)} settings saved. Cabover is restarting to use them; this page reloads in a few seconds.` : `${what[0].toUpperCase() + what.slice(1)} settings saved. Restart Cabover to use them.` };
+  }
+
   /* ---------- what the dashboard shows ---------- */
   async function overview() {
     const now = Date.now();
@@ -98,7 +133,9 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       backup: backups ? {
         last: backups.status(), lastOk: backups.lastOk(), everyHours: config.backup.everyHours,
         destinations: backups.destinations, passphrase: !!config.backup.passphrase,
+        local: backups.local, offsite: backups.offsite, localSnapshots: backups.local ? backups.localSnapshots() : [],
       } : null,
+      settings: settingsView(),
     };
     return { health, workspaces, signups, cards, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
   }
@@ -107,7 +144,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const out = [];
     const add = (level, title, detail, fix) => out.push({ level, title, detail, fix: fix || null });
     if (health.disk && health.disk.free / health.disk.total < 0.1) add('error', 'Disk almost full', `${Math.round(health.disk.free / 1e9)} GB free on the data disk.`);
-    if (!health.email.configured) add('warn', 'Email isn’t set up', 'Sign-up and password reset emails are only written to the log. Set SMTP_URL and MAIL_FROM.');
+    if (!health.email.configured) add('warn', 'Email isn’t set up', 'Sign-up and password reset emails are only written to the log. Set it up under Settings → Email.');
     else if (health.email.lastError) add('error', 'An email failed in the last day', health.email.lastError.msg, { action: 'test-email', label: 'Send a test email' });
     if (health.masterKeyInData) add('warn', 'The master key is inside the data folder', 'A backup of the data folder then contains the key that unlocks it. Move it with MASTER_KEY_FILE.');
     if (health.proxy.caddy && !health.proxy.caddy.ok) add('error', 'Caddy isn’t answering', health.proxy.caddy.error || '', { action: 'proxy-sync-all', label: 'Try again: add all routes' });
@@ -122,7 +159,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const bk = health.backup;
     if (bk) {
       const fix = bk.destinations.length ? { action: 'backup-now', label: 'Back up now' } : null;
-      if (!bk.destinations.length) add('warn', 'Backups are off', 'Nothing is backed up until there’s an offsite place for it. Set BACKUP_S3_* (a bucket such as Backblaze B2 or Cloudflare R2) or BACKUP_TO_DIR (a mounted share).');
+      if (bk.destinations.length && !bk.offsite) add('warn', 'Backups are only on this server', 'If the server is lost, so are they. Download one now and then, or add a bucket under Settings → Backups.');
+      if (!bk.destinations.length) add('warn', 'Backups are off', 'Nothing is backed up yet. Turn on backups under Settings → Backups: on this server, to a bucket (Backblaze B2, Cloudflare R2…), or to a mounted folder.');
       else if (!bk.everyHours) add('warn', 'Automatic backups are off', 'BACKUP_EVERY_HOURS is 0.', fix);
       if (bk.last && !bk.last.ok) add('error', 'The last backup had a problem', bk.last.error || (bk.last.shipped || []).filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; '), fix);
       else if (bk.destinations.length && bk.everyHours && health.uptime > 3600e3 && (!bk.lastOk || now - bk.lastOk.at > 2 * bk.everyHours * 3600e3)) add('error', bk.lastOk ? 'Backups are overdue' : 'No backup yet', bk.lastOk ? `Last good backup ${Math.round((now - bk.lastOk.at) / 3600e3)} hours ago.` : 'Nothing has been backed up since Cabover started.', fix);
@@ -179,6 +217,51 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         const r = site.startFree({ businessName: b.businessName, email: b.email });
         audit(op, `free workspace offered to ${r.email}`);
         return { ok: true, message: `Setup link emailed to ${r.email}. It works for 7 days.`, link: r.link };
+      }
+      case 'settings-email': {
+        if (b.off) return saveSettings(op, { SMTP_URL: '', MAIL_FROM: '' }, 'email');
+        const host = String(b.host || '').trim(), port = Number(b.port) || (b.security === 'ssl' ? 465 : 587), user = String(b.user || '').trim();
+        if (!/^[a-z0-9.-]+$/i.test(host)) throw userError('Enter the mail server’s address, like mail.example.com.');
+        if (!user) throw userError('Enter the username for the mail server (usually the email address).');
+        let pass = String(b.pass || '');
+        if (!pass) { try { pass = decodeURIComponent(new URL(effective().SMTP_URL).password); } catch {} }
+        if (!pass) throw userError('Enter the mail account’s password.');
+        const from = String(b.from || '').trim();
+        if (!/@/.test(from)) throw userError('Enter the From address, like Cabover <notice@cabover.cc>.');
+        const url = `${b.security === 'ssl' ? 'smtps' : 'smtp'}://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`;
+        return saveSettings(op, { SMTP_URL: url, MAIL_FROM: from }, 'email');
+      }
+      case 'settings-backup': {
+        const c = {};
+        const val = k => (b[k] === undefined ? undefined : String(b[k]).trim());
+        c.BACKUP_LOCAL = b.local ? 'on' : '';
+        if (val('keepLocal')) c.BACKUP_KEEP_LOCAL = val('keepLocal');
+        if (val('everyHours') !== undefined) c.BACKUP_EVERY_HOURS = val('everyHours');
+        if (val('keepRemote')) c.BACKUP_KEEP_REMOTE = val('keepRemote');
+        if (val('toDir') !== undefined) c.BACKUP_TO_DIR = val('toDir');
+        if (b.s3Off) Object.assign(c, { BACKUP_S3_BUCKET: '', BACKUP_S3_ENDPOINT: '', BACKUP_S3_ACCESS_KEY: '', BACKUP_S3_SECRET_KEY: '', BACKUP_S3_REGION: '', BACKUP_S3_PREFIX: '' });
+        else if (val('s3Bucket')) {
+          Object.assign(c, { BACKUP_S3_BUCKET: val('s3Bucket'), BACKUP_S3_ENDPOINT: val('s3Endpoint') || '', BACKUP_S3_REGION: val('s3Region') || 'us-east-1', BACKUP_S3_ACCESS_KEY: val('s3AccessKey') || '', BACKUP_S3_PREFIX: val('s3Prefix') || 'cabover/' });
+          if (val('s3SecretKey')) c.BACKUP_S3_SECRET_KEY = val('s3SecretKey');
+        }
+        if (val('passphrase')) c.BACKUP_PASSPHRASE = val('passphrase');
+        return saveSettings(op, c, 'backup');
+      }
+      case 'stripe-connect': {
+        const secretKey = String(b.secretKey || '').trim();
+        const lines = [];
+        const r = await require('./stripe-setup').stripeSetup({ secretKey, publicUrl: config.publicUrl, apiBase: fileEnv.STRIPE_API_BASE || undefined, out: l => lines.push(l) })
+          .catch(e => { throw userError(e.message); });
+        const saved = saveSettings(op, { STRIPE_SECRET_KEY: secretKey, STRIPE_PRICE_ID: r.priceId, STRIPE_WEBHOOK_SECRET: r.webhookSecret, STRIPE_PORTAL_CONFIG: r.portalId }, 'Stripe');
+        audit(op, `connected Stripe (${/_live_/.test(secretKey) ? 'live' : 'test'})`);
+        return { ...saved, message: `Stripe is connected (${/_live_/.test(secretKey) ? 'live payments' : 'test mode'}): product, $15/month price, customer portal and webhook are set up. ${saved.message.replace(/^Stripe settings saved\. /, '')}`, details: lines.filter(l => /✓/.test(l)).map(l => l.trim()) };
+      }
+      case 'stripe-disconnect':
+        return saveSettings(op, { STRIPE_SECRET_KEY: '', STRIPE_PRICE_ID: '', STRIPE_WEBHOOK_SECRET: '', STRIPE_PORTAL_CONFIG: '' }, 'Stripe');
+      case 'settings-reset': {
+        const group = { email: ['SMTP_URL', 'MAIL_FROM'], stripe: ['STRIPE_SECRET_KEY', 'STRIPE_PRICE_ID', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PORTAL_CONFIG'], backup: KEYS.filter(k => k.startsWith('BACKUP_')) }[b.group];
+        if (!group) throw userError('Unknown group.');
+        return saveSettings(op, Object.fromEntries(group.map(k => [k, null])), b.group === 'stripe' ? 'Stripe' : b.group);
       }
       case 'test-email': {
         const to = String(b.to || '').trim();
@@ -281,6 +364,19 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     if (!op) return send(res, 401, { error: 'Please sign in.' });
     if (method === 'GET' && route === '/api/overview') return send(res, 200, await overview());
     if (method === 'POST' && route === '/api/action') return send(res, 200, await action(op, await readJSON(req)));
+    // A backup kept on this server, as one .tar file (still encrypted; restore it with backup-restore --from).
+    if (method === 'GET' && route === '/api/backup/download') {
+      if (!backups?.local) return send(res, 404, { error: 'Backups on this server are off.' });
+      const name = String(url.searchParams.get('name') || 'latest');
+      if (name !== 'latest' && !/^cabover-[\w-]+\.cbk$/.test(name)) return send(res, 400, { error: 'Bad backup name.' });
+      const snap = name === 'latest' ? backups.localSnapshots()[0] : backups.localSnapshots().find(x => x.name === name);
+      if (!snap) return send(res, 404, { error: 'That backup isn’t on this server.' });
+      audit(op, `downloaded backup ${snap.name}`);
+      res.writeHead(200, { 'Content-Type': 'application/x-tar', 'Content-Disposition': `attachment; filename="${snap.name.replace(/\.cbk$/, '')}.tar"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      try { for await (const chunk of backups.localDownload(snap.name)) if (!res.write(chunk)) await new Promise(r => res.once('drain', r)); }
+      catch (e) { log.error('backup download failed:', e.message); }
+      return res.end();
+    }
     return send(res, 404, { error: 'Not found.' });
   }
 

@@ -21,7 +21,7 @@ test('authenticator codes match RFC 6238', () => {
 });
 
 test('admin dashboard: setup with a code and an authenticator, sign-in, overview and fixes', async t => {
-  const env = { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test' };
+  const env = { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', CABOVER_NO_RESTART: '1' };
   const s = await start(env);
   t.after(s.stop);
   const adm = s.client('admin.cabover.test');
@@ -51,6 +51,30 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   assert.equal((await adm.get('/api/session')).json.operator.username, 'boss');
   assert.equal((await adm.post('/api/setup/start', { code, username: 'eve', password: 'a long admin password' })).status, 401, 'setup codes are single use');
 
+  // Server settings from the dashboard: saved encrypted, checked before saving, secrets never sent back.
+  r = await adm.post('/api/action', { action: 'settings-email', host: 'mail.example.test', port: '465', security: 'ssl', user: 'notice@cabover.test', pass: 'mail-pass-SECRET', from: 'Cabover <notice@cabover.test>' });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.restarting, false, 'tests don’t restart');
+  r = await adm.get('/api/overview');
+  assert.ok(!r.text.includes('mail-pass-SECRET'), 'the password never comes back');
+  assert.deepEqual([r.json.health.settings.smtp.host, r.json.health.settings.smtp.security, r.json.health.settings.smtp.hasPassword], ['mail.example.test', 'ssl', true]);
+  assert.equal(r.json.health.settings.fields.SMTP_URL.source, 'dashboard');
+  assert.equal(r.json.health.settings.pendingRestart, true);
+  assert.ok(!s.app.control.db.prepare("SELECT value FROM kv WHERE key='server_settings'").get().value.includes('mail-pass'), 'stored encrypted');
+  r = await adm.post('/api/action', { action: 'settings-backup', local: true, s3Bucket: 'b', s3AccessKey: 'k' });
+  assert.equal(r.status, 400, 'a bucket without its endpoint and secret is refused');
+  r = await adm.post('/api/action', { action: 'settings-backup', local: true, keepLocal: '5' });
+  assert.equal(r.status, 200, r.text);
+  const { readSettings, merged } = require('../src/server-settings');
+  const saved = readSettings(s.app.control);
+  assert.equal(saved.BACKUP_LOCAL, 'on'); assert.match(saved.SMTP_URL, /^smtps:\/\/notice%40cabover\.test:mail-pass-SECRET@mail\.example\.test:465$/);
+  assert.equal(require('../src/config').loadConfig(merged({ CABOVER_MODE: 'hosted', BASE_DOMAIN: 'x.test', DATA_DIR: s.dataDir }, saved)).backup.localDir, require('node:path').join(s.dataDir, 'backups'));
+  r = await adm.post('/api/action', { action: 'settings-email', host: 'mail.example.test', port: '587', security: 'starttls', user: 'notice@cabover.test', from: 'Cabover <notice@cabover.test>' });
+  assert.match(readSettings(s.app.control).SMTP_URL, /^smtp:\/\/notice%40cabover\.test:mail-pass-SECRET@/, 'a blank password keeps the saved one');
+  await adm.post('/api/action', { action: 'settings-reset', group: 'email' });
+  await adm.post('/api/action', { action: 'settings-reset', group: 'backup' });
+  assert.deepEqual(readSettings(s.app.control), {});
+
   // Overview: health, workspaces and problems, but no customer records.
   r = await adm.get('/api/overview');
   assert.equal(r.status, 200, r.text);
@@ -73,7 +97,7 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   // No offsite destination: backups are off, and the dashboard says so.
   r = await adm.post('/api/action', { action: 'backup-now' });
   assert.equal(r.json.ok, false);
-  assert.match(r.json.message, /no offsite destination/);
+  assert.match(r.json.message, /no destination is set up/);
   r = await adm.get('/api/overview');
   assert.ok(r.json.problems.some(p => p.title === 'Backups are off'));
   assert.equal((await adm.post('/api/action', { action: 'set-status', slug: 'acme', status: 'active' }, { Origin: 'https://evil.test' })).status, 403);
