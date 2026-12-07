@@ -266,3 +266,45 @@ test('self-hosted reset without email: the command line prints a link', async t 
   assert.equal((await web.post('/api/password/reset', { token, password: 'a brand new password' })).status, 200);
   assert.equal((await web.post('/api/login', { username: 'jo', password: 'a brand new password' })).status, 200);
 });
+
+test('Caddy step: one route per workspace through the admin API, safe to repeat; TLS check', async t => {
+  const calls = [];
+  let routes = [{ '@id': 'cabover-site' }];
+  const caddy = http.createServer((req, res) => {
+    let b = ''; req.on('data', d => b += d); req.on('end', () => {
+      calls.push(`${req.method} ${req.url}`);
+      const id = (req.url.match(/^\/id\/(.+)$/) || [])[1];
+      if (req.method === 'DELETE' && id) {
+        if (!routes.some(r => r['@id'] === id)) { res.statusCode = 404; return res.end('{"error":"unknown object ID"}'); }
+        routes = routes.filter(r => r['@id'] !== id); return res.end();
+      }
+      if (req.method === 'PUT' && req.url === '/config/apps/http/servers/srv0/routes/0') { routes.unshift(JSON.parse(b)); return res.end(); }
+      if (req.method === 'GET' && req.url === '/config/apps/http/servers/srv0/routes') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(routes)); }
+      res.statusCode = 400; res.end('nope');
+    });
+  });
+  await new Promise(r => caddy.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => caddy.close(r)));
+  const { createProxyHook } = require('../src/proxy');
+  const hook = createProxyHook({ caddy: { adminUrl: `http://127.0.0.1:${caddy.address().port}`, upstream: '127.0.0.1:8080', server: 'srv0' }, log: () => {}, retryDelayMs: 1 });
+  assert.equal((await hook.add('acme', 'acme.cabover.cc', 'https://acme.cabover.cc')).ok, true);
+  assert.equal((await hook.add('acme', 'acme.cabover.cc', 'https://acme.cabover.cc')).ok, true, 'running twice is harmless');
+  assert.equal(routes.filter(r => r['@id'] === 'cabover-acme').length, 1);
+  const r0 = routes[0];
+  assert.deepEqual(r0.match, [{ host: ['acme.cabover.cc'] }]);
+  assert.deepEqual(r0.handle[0].upstreams, [{ dial: '127.0.0.1:8080' }]);
+  assert.deepEqual((await hook.caddyStatus()).routes, ['acme']);
+  assert.equal((await hook.remove('acme', 'acme.cabover.cc', '')).ok, true);
+  assert.equal(routes.length, 1);
+
+  // Caddy's on-demand TLS check only says yes to real addresses.
+  const s = await start({ CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test' });
+  t.after(s.stop);
+  const { main: cli } = require('../src/cli');
+  cli(['create', 'acme'], { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', DATA_DIR: s.dataDir }, () => {});
+  const local = s.client('127.0.0.1');
+  assert.equal((await local.get('/api/tls-check?domain=acme.cabover.test')).status, 200);
+  assert.equal((await local.get('/api/tls-check?domain=cabover.test')).status, 200);
+  assert.equal((await local.get('/api/tls-check?domain=nope.cabover.test')).status, 404);
+  assert.equal((await local.get('/api/tls-check?domain=evil.com')).status, 404);
+});

@@ -21,7 +21,8 @@ workspaces, encryption and theming from day one.
 - [x] Receipts: encrypted files, camera upload (shrunk to WebP), vault, attach to entries
 - [x] Money & taxes: where each dollar went, per diem, self-employment tax, quarterly set-asides
 - [x] Same record layout and math as the previous app; import a the previous app backup JSON
-- [ ] Reports (P&L, trips, customers, fuel by state, expenses) with CSV and print, and the tax package
+- [x] Reports as PDF (and CSV): P&L, trips, customers, fuel by month and state, expenses, fixed costs, students,
+      tax worksheet, and a tax package with every receipt printed inside
 - [ ] Modules switch: Prime statements and students/training as optional modules
 - [ ] Search
 - [ ] Read receipt photos to fill in entries; fill the fuel stop from location
@@ -45,8 +46,9 @@ workspaces, encryption and theming from day one.
 - [x] Welcome emails through your own SMTP server
 - [x] Customer portal for billing; read-only when unpaid, back on when paid
 - [x] Forgot-password emails (any user with an email on file), and a command-line reset link
-- [ ] Wildcard DNS and certificates for `*.cabover.cc` (server setup, see docs/HOSTING.md)
-- [ ] Encrypted offsite backups
+- [x] Caddy: a route per workspace through its admin API, certificates handled by Caddy
+- [x] Admin dashboard: health, workspaces, sign-ups, problems with one-click fixes, authenticator sign-in
+- [ ] Encrypted offsite backups, shown in the admin dashboard
 - [ ] Terms of service and privacy policy
 
 ## Later

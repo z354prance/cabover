@@ -1,0 +1,87 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { start } = require('./helpers');
+const { main: cli } = require('../src/cli');
+const { totpAt, totpMatch, base32 } = require('../src/admin');
+
+const unbase32 = s => {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0, val = 0; const out = [];
+  for (const c of s.replace(/\s/g, '')) { val = (val << 5) | A.indexOf(c); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+  return Buffer.from(out);
+};
+
+test('authenticator codes match RFC 6238', () => {
+  const secret = Buffer.from('12345678901234567890');
+  assert.equal(totpAt(secret, Math.floor(59 / 30)), '287082');          // RFC test vector (last 6 digits)
+  assert.equal(totpAt(secret, Math.floor(1111111109 / 30)), '081804');
+  assert.equal(totpMatch(secret, '081804', 1111111109 * 1000), Math.floor(1111111109 / 30));
+  assert.equal(totpMatch(secret, '000000', 1111111109 * 1000), null);
+  assert.deepEqual(unbase32(base32(secret)), secret);
+});
+
+test('admin dashboard: setup with a code and an authenticator, sign-in, overview and fixes', async t => {
+  const env = { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test' };
+  const s = await start(env);
+  t.after(s.stop);
+  const adm = s.client('admin.cabover.test');
+  assert.equal((await adm.get('/api/session')).json.setupNeeded, true);
+  assert.equal((await adm.get('/api/overview')).status, 401);
+  assert.match((await adm.get('/')).text, /Cabover admin/);
+  assert.equal((await adm.get('/js/ui.mjs')).status, 200);
+
+  // Workspace hosts don't serve the admin API.
+  cli(['create', 'acme', 'Acme', 'Freight'], { ...env, DATA_DIR: s.dataDir }, () => {});
+  assert.equal((await s.client('acme.cabover.test').get('/api/overview')).status, 401);
+
+  const lines = [];
+  cli(['admin-setup'], { ...env, DATA_DIR: s.dataDir }, l => lines.push(l));
+  const code = lines.join('\n').match(/code within an hour: (\S+)/)[1];
+  assert.equal((await adm.post('/api/setup/start', { code: 'WRONG-CODE0', username: 'boss', password: 'a long admin password' })).status, 401);
+  let r = await adm.post('/api/setup/start', { code, username: 'boss', password: 'a long admin password' });
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.json.uri, /^otpauth:\/\/totp\//);
+  const secret = unbase32(r.json.key);
+  const now = () => totpAt(secret, Math.floor(Date.now() / 30e3));
+  assert.equal((await adm.post('/api/setup/finish', { token: r.json.token, code: '000000' })).status, 401);
+  const setupCode = now();
+  r = await adm.post('/api/setup/finish', { token: r.json.token, code: setupCode });
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.headers['set-cookie'][0], /SameSite=Strict/);
+  assert.equal((await adm.get('/api/session')).json.operator.username, 'boss');
+  assert.equal((await adm.post('/api/setup/start', { code, username: 'eve', password: 'a long admin password' })).status, 401, 'setup codes are single use');
+
+  // Overview: health, workspaces and problems, but no customer records.
+  r = await adm.get('/api/overview');
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.workspaces[0].slug, 'acme');
+  assert.ok(r.json.health.disk.total > 0);
+  assert.ok(r.json.problems.some(p => /Email isn’t set up/.test(p.title)));
+  assert.ok(r.json.problems.some(p => /master key is inside/.test(p.title)));
+  assert.ok(!JSON.stringify(r.json).includes('"data"'), 'no record contents');
+
+  // Fixes.
+  r = await adm.post('/api/action', { action: 'set-status', slug: 'acme', status: 'readonly' });
+  assert.equal(r.json.ok, true);
+  assert.equal(s.app.control.bySlug('acme').status, 'readonly');
+  r = await adm.post('/api/action', { action: 'test-email', to: 'me@example.com' });
+  assert.match(r.json.message, /written to the log/);
+  r = await adm.post('/api/action', { action: 'owner-reset', slug: 'acme' });
+  assert.equal(r.status, 409, 'no owner yet');
+  assert.equal((await adm.post('/api/action', { action: 'nope' })).status, 400);
+  assert.equal((await adm.post('/api/action', { action: 'prune-signups' })).json.ok, true);
+  assert.equal((await adm.post('/api/action', { action: 'set-status', slug: 'acme', status: 'active' }, { Origin: 'https://evil.test' })).status, 403);
+  r = await adm.get('/api/overview');
+  assert.ok(r.json.log.some(l => /admin boss: acme status active -> readonly/.test(l.msg)), 'actions are logged');
+
+  // Sign out, then sign in: password and a fresh code; a reused code is refused.
+  await adm.post('/api/logout');
+  assert.equal((await adm.get('/api/overview')).status, 401);
+  const used = setupCode;
+  assert.equal((await adm.post('/api/login', { username: 'boss', password: 'a long admin password', code: used })).status, 401, 'the code used at setup can’t be replayed');
+  const later = totpAt(secret, Math.floor(Date.now() / 30e3) + 1); // the next step: allowed for clock drift, never used before
+  assert.equal((await adm.post('/api/login', { username: 'boss', password: 'wrong password!!', code: later })).status, 401);
+  r = await adm.post('/api/login', { username: 'boss', password: 'a long admin password', code: later });
+  assert.equal(r.status, 200, r.text);
+  assert.equal((await adm.get('/api/overview')).status, 200);
+});

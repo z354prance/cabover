@@ -224,7 +224,7 @@ export function more(ctx) {
     head('More', ctx.session.workspace.name),
     h('nav', { class: 'list morelist', 'aria-label': 'More' },
       link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'),
-      link('receipts', 'camera', 'Receipts'), link('settings', 'gear', 'Settings')));
+      link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')));
 }
 
 /* ---------------- Settings ---------------- */
@@ -273,4 +273,69 @@ function importCard(ctx) {
   return h('section', { class: 'card' }, h('h2', {}, 'Import from the previous app'),
     h('p', { class: 'muted' }, 'In the previous app, open Settings → Full backup to download a .json file, then choose it here. Records with the same ID are replaced, so importing twice is safe.'),
     h('div', { class: 'row' }, input, btn), out);
+}
+
+/* ---------------- Reports (PDF) ---------------- */
+export function reports(ctx, q) {
+  const kind = q.p || 'year';
+  const cust = { from: q.from || `${store.year}-01-01`, to: q.to || `${store.year}-12-31` };
+  const setP = (p, extra = '') => ctx.go(`reports?p=${p}${extra}`, { replace: true });
+  const status = h('p', { class: 'muted', 'aria-live': 'polite', style: 'margin:0;min-height:1.5em' });
+  const periodSel = h('select', { class: 'pill', 'aria-label': 'Period', onchange: e => setP(e.target.value) },
+    [['year', 'Whole year'], ['q1', 'Q1 (Jan–Mar)'], ['q2', 'Q2 (Apr–Jun)'], ['q3', 'Q3 (Jul–Sep)'], ['q4', 'Q4 (Oct–Dec)'],
+      ...MONTHS.map((m, i) => [String(i + 1).padStart(2, '0'), m]), ['custom', 'Custom dates']].map(([v, l]) => h('option', { value: v, selected: v === kind }, l)));
+  const dates = kind === 'custom' ? h('div', { class: 'row' },
+    h('input', { type: 'date', 'aria-label': 'From', value: cust.from, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => setP('custom', `&from=${e.target.value}&to=${cust.to}`) }),
+    h('span', { class: 'muted' }, 'to'),
+    h('input', { type: 'date', 'aria-label': 'To', value: cust.to, min: `${store.year}-01-01`, max: `${store.year}-12-31`, onchange: e => setP('custom', `&from=${cust.from}&to=${e.target.value}`) })) : null;
+
+  async function make(id, format) {
+    const [R, P] = await Promise.all([import('./reports.mjs'), import('./pdf.mjs')]);
+    const p = R.period(store.year, kind, cust.from, cust.to);
+    const spec = R.build(id, { data: store.data, settings: store.settings, company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
+    const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
+    if (format === 'csv') return download(new Blob([R.toCSV(spec)], { type: 'text/csv' }), base + '.csv');
+    if (spec.receipts) spec.images = await receiptImages(spec.receipts, status);
+    status.textContent = 'Building the PDF…';
+    download(new Blob([P.renderReport(spec)], { type: 'application/pdf' }), base + '.pdf');
+    status.textContent = `Downloaded ${spec.title}.`;
+  }
+  const run = (id, format) => async e => {
+    const b = e.currentTarget; b.disabled = true; status.textContent = 'Working…';
+    try { await make(id, format); } catch (x) { console.error(x); status.textContent = 'That didn’t work: ' + x.message; } finally { b.disabled = false; }
+  };
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Reports', 'Download as PDF to print or send, or as CSV for a spreadsheet.', yearPicker()),
+    h('div', { class: 'row' }, periodSel, dates), status,
+    h('div', { class: 'trips' }, (ctx.reportList || []).map(r => h('section', { class: 'panel' },
+      h('h2', {}, r.title), h('p', { class: 'muted', style: 'margin:0;font-size:14px;flex:1' }, r.desc),
+      h('div', { class: 'actions' }, h('button', { type: 'button', onclick: run(r.id, 'pdf') }, 'PDF'), h('button', { type: 'button', class: 'quiet', onclick: run(r.id, 'csv') }, 'CSV'))))));
+}
+
+function download(blob, name) {
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30e3);
+}
+
+/** Loads each receipt and turns photos into JPEGs for the PDF. PDFs and missing files get a note instead. */
+async function receiptImages(list, status) {
+  const out = [];
+  for (const [i, r] of list.entries()) {
+    status.textContent = `Adding receipt ${i + 1} of ${list.length}…`;
+    const caption = `${r.no} · ${fmtLong(r.date)} · ${r.name || 'Receipt'}`;
+    if (!String(r.type).startsWith('image/')) { out.push({ caption, missing: 'This receipt is a PDF file. Download it from Receipts in Cabover and include it with this package.' }); continue; }
+    try {
+      const res = await fetch(`/api/files/${r.asset}`);
+      if (!res.ok) throw new Error('missing');
+      const bmp = await createImageBitmap(await res.blob());
+      const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(res2 => c.toBlob(res2, 'image/jpeg', 0.82));
+      out.push({ caption, jpeg: new Uint8Array(await blob.arrayBuffer()), pxW: c.width, pxH: c.height });
+    } catch { out.push({ caption, missing: 'The photo for this receipt isn’t stored in Cabover (for example, it came from a the previous app backup).' }); }
+  }
+  return out;
 }

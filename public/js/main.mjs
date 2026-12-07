@@ -7,7 +7,7 @@ import * as forms from './forms.mjs';
 
 const NAV = [
   ['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['fuel', 'Fuel', 'fuel'], ['expenses', 'Expenses', 'receipt'],
-  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'],
+  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'], ['reports', 'Reports', 'doc'],
 ];
 const TABS = [['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['+'], ['money', 'Money', 'money'], ['more', 'More', 'more']];
 
@@ -22,15 +22,19 @@ export async function mount(session, cards) {
     go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
     openAdd, snapReceipt,
   };
+  const { REPORTS } = await import('./reports.mjs');
+  ctx.reportList = REPORTS.filter(r => r.id !== 'students');
   document.body.classList.add('app-on');
   const shell = h('div', { class: 'app' });
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
   shell.append(sideNav(), mainEl, tabBar());
   document.getElementById('main').replaceWith(shell);
   addEventListener('hashchange', () => render());
-  onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash)) render(); });
+  // Re-draw on changes, except over a form someone may be typing in.
+  onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash) || !mainEl.querySelector('form')) render(); });
   mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
   await load();
+  if (store.data.studentpay.length || store.data.students.length) ctx.reportList = REPORTS;
   live();
 }
 
@@ -50,7 +54,7 @@ function tabBar() {
 
 function markNav(route) {
   const top = route.split('/')[0];
-  const moreRoutes = ['fuel', 'expenses', 'fixed', 'receipts', 'settings', 'more'];
+  const moreRoutes = ['fuel', 'expenses', 'fixed', 'receipts', 'reports', 'settings', 'more'];
   for (const a of document.querySelectorAll('[data-route]')) {
     const r = a.dataset.route;
     const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;

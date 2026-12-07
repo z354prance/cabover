@@ -2,18 +2,39 @@
 
 This is how cabover.cc itself runs: one server, many customer workspaces, paid sign-ups through Stripe.
 
-## 1. DNS and HTTPS
+## 1. DNS and Caddy
 
-Every workspace lives at its own subdomain, so you need two DNS records pointing at the server:
+Point the domain at the VPS:
 
 | Name | Type | Value |
 |---|---|---|
 | `cabover.cc` | A | your server's IP |
 | `*.cabover.cc` | A | your server's IP |
 
-You also need a **wildcard certificate** for `*.cabover.cc`. That takes a DNS challenge, so use a reverse proxy that
-can do one (Caddy with a DNS plug-in, Traefik, or Cloudflare in front with its proxy turned on). Point the proxy at
-Cabover's port and set `TRUST_PROXY=1`.
+Install [Caddy](https://caddyserver.com/docs/install) on the same VPS and start it with the base config in this repo,
+which serves `cabover.cc`, `www.cabover.cc` and `admin.cabover.cc` and keeps its admin interface on localhost only:
+
+```
+caddy run --config deploy/caddy.json --resume
+```
+
+`--resume` makes Caddy reload the routes Cabover added after a restart. (With systemd, put the same flags in the
+service's `ExecStart`.) Then tell Cabover where Caddy is:
+
+```
+CADDY_ADMIN_URL=http://127.0.0.1:2019
+CADDY_UPSTREAM=127.0.0.1:8080        # where Cabover listens (default: 127.0.0.1:$PORT)
+TRUST_PROXY=1                        # Caddy is the one proxy in front
+```
+
+When a customer finishes setting up, Cabover adds a route for `their-address.cabover.cc` through Caddy's admin API,
+and Caddy gets its HTTPS certificate by itself. Closing a workspace removes the route. If routes are ever lost
+(a new server, a Caddy config reset), **Re-add every route to Caddy** in the admin dashboard puts them all back
+(or `node src/cli.js proxy-sync --all`).
+
+Optional extra safety: Cabover answers `GET /api/tls-check?domain=…` with 200 only for real addresses, so you can add
+Caddy's `on_demand_tls` with `"ask": "http://127.0.0.1:8080/api/tls-check"` if you ever switch to on-demand
+certificates.
 
 ## 2. Stripe
 
@@ -38,9 +59,9 @@ everything, but can't change anything. Paying again turns it back on. Nothing is
 **Testing locally:** the Stripe CLI can forward webhooks to your machine:
 `stripe listen --forward-to localhost:8080/api/stripe/webhook` (use the `whsec_...` it prints).
 
-## 3. Reverse proxy step
+## 3. Other reverse proxies
 
-When a customer finishes setting up, Cabover can tell your reverse proxy about their new address. Set one or both:
+With Caddy set up as above, skip this. For another proxy, Cabover can run a command or call a webhook instead. Set one or both:
 
 - `PROXY_HOOK_CMD=/path/to/script`: run (without a shell) as `script add|remove <slug> <host> <url>`, with the same
   values in `CABOVER_ACTION`, `CABOVER_SLUG`, `CABOVER_HOST` and `CABOVER_URL`. It must exit 0 on success.
@@ -71,9 +92,6 @@ esac
 nginx -t && nginx -s reload
 ```
 
-A per-customer rule isn't required: with a wildcard DNS record and a wildcard certificate, one proxy rule for
-`*.cabover.cc` already reaches every workspace. Per-customer rules help when you want each workspace listed in the
-proxy's dashboard or routed to a different server.
 
 ## 4. Email
 
@@ -92,7 +110,28 @@ Characters like `@` in the username or password must be URL-encoded (`%40`). Cab
 server that doesn't offer encryption. Set up SPF, DKIM and DMARC for the sending domain so the emails don't land in
 spam. Without `SMTP_URL`, emails are written to the log instead.
 
-## 5. Start it
+## 5. The admin dashboard
+
+`https://admin.cabover.cc` shows the server's health (disk, email, Stripe, Caddy), every workspace and sign-up,
+recent events, and a **Needs attention** list with one-click fixes: re-route a workspace in Caddy, email a customer a
+new setup link, email an owner a password reset, switch a workspace between active, read-only and closed, send a test
+email, clear old unpaid sign-ups, or restart Cabover. Every action is logged with who did it. It never shows
+customers' bookkeeping records.
+
+Create the first admin account on the server (the code works for one hour):
+
+```
+node src/cli.js admin-setup        # in Docker: docker exec cabover node src/cli.js admin-setup
+```
+
+Open the dashboard, enter the code, choose a username and password, and add the key it shows to an authenticator
+app (Google Authenticator, Authy, 1Password, Bitwarden). Signing in always needs the password **and** the current
+6-digit code. Run `admin-setup` again to add another admin.
+
+**Restart** only brings Cabover back if something restarts it: Docker's `restart: unless-stopped` (in
+`docker-compose.yml`) or systemd's `Restart=always`.
+
+## 6. Start it
 
 ```
 CABOVER_MODE=hosted
@@ -105,7 +144,7 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PRICE_ID=price_...
 SMTP_URL=smtps://notice%40cabover.cc:YOUR-MAIL-PASSWORD@mail.spacemail.com:465
 MAIL_FROM=Cabover <notice@cabover.cc>
-PROXY_HOOK_CMD=/opt/cabover/proxy-hook.sh       # optional, see step 3
+CADDY_ADMIN_URL=http://127.0.0.1:2019
 ```
 
 ## How a sign-up flows
@@ -117,5 +156,5 @@ PROXY_HOOK_CMD=/opt/cabover/proxy-hook.sh       # optional, see step 3
 4. Stripe returns them to `cabover.cc/welcome`, which waits for step 3, then asks for their **workspace address**
    (checked live), username and password.
 5. Cabover creates the workspace and its encryption key at that address, the owner account and the billing record,
-   runs the reverse proxy step, and emails "you're all set" (address and username, never the password).
+   adds the address to Caddy, and emails "you're all set" (address and username, never the password).
 6. A one-time pass (valid 10 minutes) signs them in at `their-address.cabover.cc`.

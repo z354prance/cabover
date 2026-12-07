@@ -6,8 +6,9 @@
 - **Or let us host it** at `yourname.cabover.cc`: $15/month after a 14-day free trial.
 - **Move either way at any time.** Your data is never locked in.
 
-> **Status: early.** Fuel, trips, expenses, fixed costs, receipts and tax planning work. Reports, the Prime
-> statement reader and the students module are next. See [ROADMAP.md](ROADMAP.md).
+> **Status: early.** Fuel, trips, expenses, fixed costs, receipts, tax planning and PDF reports (including a tax
+> package with every receipt) work. The Prime statement reader and the students module are next.
+> See [ROADMAP.md](ROADMAP.md).
 >
 > Coming from the previous app? Download a full backup there (Settings → Full backup) and import it under
 > **Settings → Import from the previous app**. Receipt photos aren't in the previous app backups.
@@ -51,6 +52,7 @@ npm test
 | `TRIAL_DAYS` | `14` | Free trial length for new sign-ups |
 | `PRICE_LABEL` | `$15/month` | Price shown on the sign-up pages (Stripe's price is what's charged) |
 | `SMTP_URL`, `MAIL_FROM` | (none) | Your mail server for sign-up emails, e.g. `smtps://user:pass@mail.example.com:465` |
+| `CADDY_ADMIN_URL`, `CADDY_UPSTREAM`, `CADDY_SERVER` | (none) | Hosted mode: add each new workspace's address to Caddy through its admin API. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `PROXY_HOOK_CMD`, `PROXY_HOOK_URL`, `PROXY_HOOK_SECRET` | (none) | Hosted mode: tell your reverse proxy about each new workspace address. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
@@ -63,7 +65,8 @@ address saved under **Your email**. Without them, print a one-hour link from the
 ## Hosted mode
 
 `cabover.cc` itself serves the landing page and paid sign-up: Stripe Checkout first, then the customer picks
-their workspace address, username and password, and the workspace is created and added to your reverse proxy. Setup steps for Stripe, wildcard DNS and email
+their workspace address, username and password, and the workspace is created and added to Caddy. The admin
+dashboard at `admin.cabover.cc` watches it all and fixes common problems without SSH. Setup steps for Stripe, wildcard DNS and email
 are in [docs/HOSTING.md](docs/HOSTING.md). You can also create workspaces by hand:
 
 ```

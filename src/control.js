@@ -28,7 +28,14 @@ CREATE TABLE IF NOT EXISTS signups(
   state TEXT NOT NULL, created INTEGER NOT NULL, hold_until INTEGER NOT NULL,
   stripe_session TEXT UNIQUE, workspace_id TEXT, claim_hash TEXT UNIQUE, claim_until INTEGER);
 CREATE INDEX IF NOT EXISTS signups_slug ON signups(slug);
-CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL, received INTEGER NOT NULL);`);
+CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL, received INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS proxy_state(workspace_id TEXT PRIMARY KEY, ok INTEGER NOT NULL, message TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS operators(
+  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, totp BLOB NOT NULL,
+  totp_last INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS op_sessions(token_hash TEXT PRIMARY KEY, operator_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ops_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
     if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
     this.q = {
@@ -88,6 +95,23 @@ CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL
   /** The customer finished setup: links the workspace. False if another request got there first. */
   markClaimed(signupId, workspaceId, slug) { return this.q.suClaimed.run(workspaceId, slug, signupId).changes > 0; }
   deleteWorkspaceRecord(id) { this.db.prepare('DELETE FROM billing WHERE workspace_id=?').run(id); this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
+  /* ---- operations log (shown in the admin dashboard) ---- */
+  addLog(level, msg) {
+    this.db.prepare('INSERT INTO ops_log(ts,level,msg) VALUES(?,?,?)').run(Date.now(), level, String(msg).slice(0, 2000));
+    if (Math.random() < 0.02) this.db.prepare('DELETE FROM ops_log WHERE id <= (SELECT MAX(id) - 3000 FROM ops_log)').run();
+  }
+  logs(limit = 200, sinceMs = 0) { return this.db.prepare('SELECT ts, level, msg FROM ops_log WHERE ts >= ? ORDER BY id DESC LIMIT ?').all(sinceMs, limit); }
+  getKV(k) { const r = this.db.prepare('SELECT value FROM kv WHERE key=?').get(k); return r ? JSON.parse(r.value) : null; }
+  setKV(k, v) { if (v == null) this.db.prepare('DELETE FROM kv WHERE key=?').run(k); else this.db.prepare('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v)); }
+  recentSignups(limit = 100) { return this.db.prepare('SELECT id, slug, business_name, email, state, created, workspace_id, claim_until FROM signups ORDER BY created DESC LIMIT ?').all(limit); }
+  setClaim(signupId, hash, until) { this.db.prepare("UPDATE signups SET claim_hash=?, claim_until=? WHERE id=? AND state='ready'").run(hash, until, signupId); }
+  pruneSignups(olderThanMs) { return this.db.prepare("DELETE FROM signups WHERE state='pending' AND created < ?").run(Date.now() - olderThanMs).changes; }
+  lastStripeEvent() { return this.db.prepare('SELECT MAX(received) AS t, COUNT(*) AS n FROM stripe_events').get(); }
+
+  /* ---- reverse proxy step results ---- */
+  setProxyState(id, r) { this.db.prepare('INSERT INTO proxy_state(workspace_id,ok,message,at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET ok=excluded.ok, message=excluded.message, at=excluded.at').run(id, r.ok ? 1 : 0, r.error || (r.skipped ? 'no proxy step set up' : 'ok'), Date.now()); }
+  proxyStates() { return Object.fromEntries(this.db.prepare('SELECT * FROM proxy_state').all().map(r => [r.workspace_id, { ok: !!r.ok, message: r.message, at: r.at }])); }
+
   /** Stripe may send an event more than once; these remember which ones were handled. */
   eventHandled(id) { return !!this.q.evHas.get(String(id)); }
   recordEvent(id, type) { this.q.evSeen.run(String(id), String(type), Date.now()); }

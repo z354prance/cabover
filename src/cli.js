@@ -6,6 +6,7 @@ const { Control, STATUSES } = require('./control');
 const { WorkspacePool } = require('./workspace');
 const { Accounts } = require('./auth');
 const { createProxyHook } = require('./proxy');
+const { issueAdminSetupCode } = require('./admin');
 
 const USAGE = `Usage: node src/cli.js <command>
   list                              List workspaces
@@ -13,7 +14,9 @@ const USAGE = `Usage: node src/cli.js <command>
   setup-code <slug>                 Print a new setup code (only while it has no users)
   status <slug> <${STATUSES.join('|')}>   Change a workspace's status
   reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")
-  proxy-sync <slug> [remove]        Run the reverse proxy step (PROXY_HOOK_CMD / PROXY_HOOK_URL) for a workspace`;
+  admin-setup                       Print a one-hour code to create an admin dashboard account (hosted mode)
+  proxy-sync <slug|--all> [remove]  Run the reverse proxy step (Caddy / PROXY_HOOK_CMD / PROXY_HOOK_URL) for a workspace,
+                                    or --all to add every open workspace (e.g. after rebuilding the proxy)`;
 
 function main(argv, env = process.env, out = console.log) {
   const [cmd, slug, ...rest] = argv;
@@ -40,6 +43,12 @@ function main(argv, env = process.env, out = console.log) {
       out(code ? `Setup code (valid 7 days): ${code}` : 'That workspace already has an owner; use a password reset instead.');
       return code ? 0 : 1;
     }
+    if (cmd === 'admin-setup') {
+      if (config.mode !== 'hosted') throw new Error('The admin dashboard is part of hosted mode (CABOVER_MODE=hosted).');
+      out(`Open https://admin.${config.baseDomain} and enter this code within an hour: ${issueAdminSetupCode(control)}`);
+      out('You will also need an authenticator app (Google Authenticator, Authy, 1Password, Bitwarden…).');
+      return 0;
+    }
     if (cmd === 'reset-link') {
       const w = need(), acc = new Accounts(pool.get(w), config);
       const u = acc.q.byName.get(String(rest[0] || '').toLowerCase());
@@ -52,7 +61,12 @@ function main(argv, env = process.env, out = console.log) {
       if (rest[0] === 'closed' && config.mode === 'hosted') later = () => proxyStep('remove', w.slug);
       return later || 0;
     }
-    if (cmd === 'proxy-sync') { const w = need(); later = () => proxyStep(rest[0] === 'remove' ? 'remove' : 'add', w.slug); return later; }
+    if (cmd === 'proxy-sync') {
+      const slugs = slug === '--all' ? control.list().filter(w => w.status !== 'closed').map(w => w.slug) : [need().slug];
+      const action = rest[0] === 'remove' ? 'remove' : 'add';
+      later = async () => { let bad = 0; for (const sl of slugs) bad += await proxyStep(action, sl); out(`${slugs.length - bad} of ${slugs.length} done.`); return bad ? 1 : 0; };
+      return later;
+    }
     out(USAGE); return 1;
   } catch (e) { out('Error: ' + e.message); return 1; }
   finally {
@@ -61,10 +75,12 @@ function main(argv, env = process.env, out = console.log) {
   }
 
   async function proxyStep(action, slug) {
-    const hook = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, log: out, retryDelayMs: 500 });
+    const hook = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log: out, retryDelayMs: 500 });
     if (!hook.enabled) { out('No proxy step is set up (PROXY_HOOK_CMD or PROXY_HOOK_URL).'); return 1; }
     const host = config.mode === 'hosted' ? `${slug}.${config.baseDomain}` : 'localhost';
     const r = await hook[action](slug, host, url(slug));
+    const c2 = new Control(config.dataDir, loadMasterKey(config, out));
+    try { const w = c2.bySlug(slug); if (w) c2.setProxyState(w.id, r); } finally { c2.close(); }
     return r.ok ? 0 : 1;
   }
 }

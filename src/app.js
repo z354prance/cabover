@@ -11,6 +11,7 @@ const { createStripe } = require('./stripe');
 const { createMailer } = require('./mailer');
 const { createSite } = require('./signup');
 const { createProxyHook } = require('./proxy');
+const { createAdmin } = require('./admin');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
@@ -19,6 +20,13 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
 function createApp({ config, control, pool, log = console.log, stripe, mailer, proxy }) {
+  // Notable events and problems are also kept in the control database for the admin dashboard.
+  const print = log;
+  const text = a => a.map(x => (x instanceof Error ? x.stack || x.message : String(x))).join(' ');
+  log = (...a) => print(...a);
+  log.note = (...a) => { print(...a); control.addLog('info', text(a)); };
+  log.warn = (...a) => { print(...a); control.addLog('warn', text(a)); };
+  log.error = (...a) => { print(...a); control.addLog('error', text(a)); };
   const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
   const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
   const forgotLimit = new Limiter({ max: 5, windowMs: 60 * 60e3 });
@@ -26,11 +34,13 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
   if (stripe === undefined) stripe = config.stripe ? createStripe(config.stripe) : null;
   if (mailer === undefined) mailer = createMailer({ url: config.smtpUrl, from: config.mailFrom, log });
-  if (proxy === undefined) proxy = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, log });
+  if (proxy === undefined) proxy = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log });
   const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) : null;
   // Links in emails are built only from configured addresses, never from the request's Host header.
   const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
-  const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => log('email failed:', e.message));
+  const mail = (to, subject, body) => mailer.send({ to, subject, text: body }).catch(e => log.error('email failed:', e.message));
+  const admin = config.mode === 'hosted' ? createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log }) : null;
+  const isAdminHost = req => String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '') === 'admin.' + config.baseDomain;
   const isRoot = req => { const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''); return h === config.baseDomain || h === 'www.' + config.baseDomain; };
   const streams = new Set();
   const ping = setInterval(() => { for (const s of streams) s.write(': ping\n\n'); }, 25e3); ping.unref();
@@ -55,9 +65,18 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     const route = url.pathname, method = req.method;
 
     if (route === '/api/health') return send(res, 200, { ok: true, mode: config.mode });
+    // Caddy's on-demand TLS asks this before getting a certificate for a name. Only real addresses get a yes.
+    if (route === '/api/tls-check') {
+      const d = String(url.searchParams.get('domain') || '').toLowerCase();
+      if (config.mode !== 'hosted') return send(res, 404, { ok: false });
+      const ok = [config.baseDomain, 'www.' + config.baseDomain, 'admin.' + config.baseDomain].includes(d)
+        || (d.endsWith('.' + config.baseDomain) && (() => { const w = control.bySlug(d.slice(0, -config.baseDomain.length - 1)); return !!w && w.status !== 'closed'; })());
+      return send(res, ok ? 200 : 404, { ok });
+    }
     if (method === 'GET' && route === '/favicon.ico' && serveStatic(res, BRAND, '/favicon.ico')) return;
     if (method === 'GET' && route.startsWith('/brand/') && serveStatic(res, BRAND, route.slice(6))) return;
 
+    if (admin && isAdminHost(req)) return admin.handle(req, res, url);
     if (site && isRoot(req)) {
       if (await site.handle(req, res, url)) return;
       return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
@@ -302,7 +321,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   }
 
   const handler = (req, res) => handle(req, res).catch(e => {
-    if (!e.expose) log('error:', e && e.stack || e);
+    if (!e.expose) log.error('error:', e && e.stack || e);
     if (!res.headersSent) send(res, e.status || 500, { error: e.expose ? e.message : 'Something went wrong on the server.' });
     else res.end();
   });

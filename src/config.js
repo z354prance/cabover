@@ -30,6 +30,7 @@ function loadConfig(env = process.env) {
     proxyHookCmd: env.PROXY_HOOK_CMD || '',
     proxyHookUrl: env.PROXY_HOOK_URL || '',
     proxyHookSecret: env.PROXY_HOOK_SECRET || '',
+    caddy: env.CADDY_ADMIN_URL ? { adminUrl: env.CADDY_ADMIN_URL, upstream: env.CADDY_UPSTREAM || `127.0.0.1:${Number(env.PORT) || 8080}`, server: env.CADDY_SERVER || 'srv0' } : null,
     mailFrom: env.MAIL_FROM || '',
     mode,
     port: Number(env.PORT) || 8080,

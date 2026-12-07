@@ -19,7 +19,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
   const workspaceUrl = slug => `${pub.protocol}//${slug}.${config.baseDomain}${pub.port ? ':' + pub.port : ''}`;
   const signupLimit = new Limiter({ max: 10, windowMs: 60 * 60e3 });
   const claimLimit = new Limiter({ max: 20, windowMs: 15 * 60e3 });
-  const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => log('email failed:', e.message));
+  const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => (log.error || log)('email failed:', e.message));
 
   /** Finds the sign-up from the welcome page's link: Stripe's session id, or the emailed claim token. */
   function findSignup(q) {
@@ -32,7 +32,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
   function paid(su, session) {
     const claim = randomToken(24);
     if (!control.markPaid(su.id, { customer: session.customer, subscription: session.subscription }, sha256(claim), Date.now() + CLAIM_DAYS * 864e5)) return;
-    log(`Paid sign-up for ${su.email}`);
+    (log.note || log)(`Paid sign-up for ${su.email}`);
     const trialEnd = new Date(Date.now() + config.trialDays * 864e5).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     mail(su.email, 'Finish setting up Cabover', [
       `Thanks for signing up for Cabover, ${su.business_name}.`, '',
@@ -70,11 +70,12 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       throw e;
     }
     control.setBilling(record.id, { email: su.email, customer: su.stripe_customer, subscription: su.stripe_subscription, status: config.trialDays ? 'trialing' : 'active' });
-    log(`New workspace ${record.slug} for ${su.email}`);
+    (log.note || log)(`New workspace ${record.slug} for ${su.email}`);
 
     const host = `${record.slug}.${config.baseDomain}`;
     const routed = await proxy.add(record.slug, host, workspaceUrl(record.slug));
-    if (!routed.ok) log(`ATTENTION: ${host} was created but the reverse proxy step failed. Fix it, then run: node src/cli.js proxy-sync ${record.slug}`);
+    control.setProxyState(record.id, routed);
+    if (!routed.ok) (log.error || log)(`ATTENTION: ${host} was created but the reverse proxy step failed. Fix it, then run: node src/cli.js proxy-sync ${record.slug}`);
 
     mail(su.email, 'You’re all set on Cabover', [
       `Your Cabover workspace for ${su.business_name} is set up.`, '',
@@ -182,7 +183,21 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
     return false;
   }
 
-  return { handle, workspaceUrl };
+  /** For the admin dashboard: a fresh "finish setting up" link for a paid sign-up, emailed to the customer. */
+  function resendSetup(signupId) {
+    const su = control.signup(signupId);
+    if (!su || su.state !== 'ready') throw userError('Only paid, unfinished sign-ups can get a new setup link.', 409);
+    const claim = randomToken(24);
+    control.setClaim(su.id, sha256(claim), Date.now() + CLAIM_DAYS * 864e5);
+    const link = `${config.publicUrl}/welcome?claim=${claim}`;
+    mail(su.email, 'Finish setting up Cabover', [
+      `Here's a new link to finish setting up Cabover for ${su.business_name}.`, '',
+      `Choose your workspace address, username and password here (this link works for ${CLAIM_DAYS} days):`, link, '', 'Cabover',
+    ].join('\n'));
+    return { email: su.email, link };
+  }
+
+  return { handle, workspaceUrl, resendSetup };
 }
 
 module.exports = { createSite };
