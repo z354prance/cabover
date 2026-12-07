@@ -193,7 +193,7 @@ function markNav(route) {
   }
 }
 
-let typing = false;
+let typing = false, holdTimer = 0;
 export function render() {
   if (!ctx || !store.loaded) return;
   const route = location.hash.replace(/^#\/?/, '');
@@ -211,10 +211,15 @@ export function render() {
     view = h('section', { class: 'panel' }, h('h1', {}, 'Something went wrong'), h('p', { class: 'error' }, e.message));
   }
   typing = false;
-  const y = scrollY, same = mainEl.dataset.route === path;
+  const y = scrollY, same = mainEl.dataset.route === path, tall = mainEl.offsetHeight;
   mainEl.dataset.route = path;
+  // Redrawing the same page keeps its height for a moment, while parts that load afterwards (like Settings' look
+  // and layout card) come in; otherwise the page is briefly short and the browser jumps back to the top.
+  clearTimeout(holdTimer);
+  if (same) mainEl.style.minHeight = tall + 'px'; else mainEl.style.minHeight = '';
   mainEl.replaceChildren(view);
-  if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
+  if (same) { scrollTo(0, y); holdTimer = setTimeout(() => { mainEl.style.minHeight = ''; }, 2500); }
+  else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
 const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
