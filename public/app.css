@@ -742,3 +742,12 @@ a{color:var(--c-accent)}
 .rv-dl dd{margin:0}
 :root[data-mode=dark] :is(.hero,.sumcard,.fh-main){box-shadow:0 0 0 1px rgba(255,255,255,.09)}
 @media (prefers-color-scheme:dark){:root:not([data-mode=light]) :is(.hero,.sumcard,.fh-main){box-shadow:0 0 0 1px rgba(255,255,255,.09)}}
+/* phones: the small figure cards under a summary sit in one row that scrolls sideways */
+@media (max-width:640px){
+  .fh-stats{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;margin:0 -16px;padding:0 16px 2px;scrollbar-width:none}
+  .fh-stats::-webkit-scrollbar{display:none}
+  .fh-stats .fh-stat{flex:0 0 72%;scroll-snap-align:start}
+  .fh-stats .fh-stat:last-child{grid-column:auto}
+  .fh-stat b{font-size:21px}
+}
+@media (max-width:640px){.fh-stats{scroll-padding-inline:16px}}
