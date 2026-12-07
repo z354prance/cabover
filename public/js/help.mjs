@@ -50,7 +50,7 @@ function sections(ctx) {
     ['How the numbers work', [
       ul([b('Kept'), ' = pay (freight, fuel surcharge, other carrier pay', P.on('students') ? ', training pay' : '', ') − fuel − expenses − truck and fixed costs', P.on('students') ? ' − student pay' : '', '.'],
         [b('Fuel'), ' is what you paid at the pump minus fuel discounts from your settlements.'],
-        [b('Break-even'), ' is every cost divided by your miles: the rate per mile a load has to pay just to cover costs.'],
+        [b('Break-even'), ' is the rate per mile a load has to pay just to cover costs. Cabover works it out (every cost divided by your miles), or you can set your own under Settings → How you run.'],
         ['On Home, tap any month in “Money in and out” to see exactly what made it up.']),
     ]],
     ['Taxes', [

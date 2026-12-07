@@ -35,7 +35,7 @@ test('only owners and admins change how the business runs', async t => {
   await web.post('/api/setup', { username: 'jerry', password: 'long enough password', displayName: 'Jerry', code: s.app.setupCodes.default });
   await web.post('/api/users', { username: 'sam', displayName: 'Sam', role: 'member', password: 'sam has a password' });
   const sam = s.client(); await sam.post('/api/login', { username: 'sam', password: 'sam has a password' });
-  for (const p of ['meta/features', 'meta/categories', 'meta/home']) {
+  for (const p of ['meta/features', 'meta/categories', 'meta/home', 'meta/menu', 'meta/reports', 'meta/breakeven']) {
     assert.equal((await sam.put(`/api/doc?p=${p}`, { x: 1 })).status, 403, p);
     assert.equal((await web.put(`/api/doc?p=${p}`, { x: 1 })).status, 200, p);
     assert.equal((await sam.get(`/api/doc?p=${p}`)).json.data.x, 1, 'members can read them');

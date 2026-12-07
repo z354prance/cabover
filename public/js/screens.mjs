@@ -107,7 +107,8 @@ export function home(ctx) {
   const d = D(), T = C.totals(d);
   const isThisYear = store.year === today().slice(0, 4);
   const idx = C.byTrip(d);
-  const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return T.breakEven && c.rpm != null && c.rpm < T.breakEven; });
+  const BE = P.breakEven(T);
+  const losing = d.trips.filter(t => { const c = C.tripCalc(t, idx); return BE && c.rpm != null && c.rpm < BE; });
   const loose = P.homeShows('receipts') ? d.receipts.filter(r => !r.expense) : [];
   const losingShown = P.homeShows('losing') ? losing : [];
   const recent = [...d.fuel.map(r => ['fuel', r]), ...d.trips.map(r => ['trips', r]), ...d.expenses.map(r => ['expenses', r]), ...d.fixed.map(r => ['fixed', r])]
@@ -190,18 +191,19 @@ export function trips(ctx, q) {
     d.trips.length ? (() => {
       const kept = list.reduce((a, x) => a + x.c.kept, 0), fuel = list.reduce((a, x) => a + x.c.fuel, 0), exp = list.reduce((a, x) => a + x.c.exp, 0);
       const best = [...list].filter(x => x.c.rpm != null).sort((a, b) => b.c.rpm - a.c.rpm)[0];
-      const below = T.breakEven ? list.filter(x => x.c.rpm != null && x.c.rpm < T.breakEven).length : 0;
+      const BE = P.breakEven(T), set = P.breakEvenRate() != null;
+      const below = BE ? list.filter(x => x.c.rpm != null && x.c.rpm < BE).length : 0;
       return listHead({ k: `Pay from ${d.trips.length} loads in ${store.year}`, big: money(T.freight), meta: T.miles ? `${money(T.freight / T.miles, true)} a mile · ${num(T.miles)} miles · ${money(T.freight / d.trips.length)} a load` : '',
         split: [['Kept after the trip’s fuel and expenses', Math.max(0, kept), 'var(--c-positive)'], ['Fuel', fuel, 'var(--c-chart1)'], ['Expenses', exp, 'var(--c-chart4)']], total: Math.max(T.freight, 1),
         stats: [
-          T.breakEven ? ['Break-even', money(T.breakEven, true) + '/mi', 'every cost divided by your miles'] : null,
+          BE ? ['Break-even', money(BE, true) + '/mi', set ? `your rate · your books say ${T.breakEven ? money(T.breakEven, true) : '—'}` : 'every cost divided by your miles'] : null,
           best ? ['Best rate', money(best.c.rpm, true) + '/mi', `${[best.t.pickup, best.t.delivery].filter(Boolean).join(' → ')} · ${fmtDate(best.t.date)}`] : null,
-          ['Below break-even', String(below), below ? 'loads that paid less than your costs a mile' : 'none this year', below ? 'up' : 'down']] });
+          ['Below break-even', String(below), below ? 'loads that paid less than your break-even' : 'none this year', below ? 'up' : 'down']] });
     })() : null,
     h('div', { class: 'pills' }, pill('new', 'Newest'), pill('best', 'Best rate'), pill('worst', 'Least kept')),
     sort === 'new'
-      ? monthList({ items: list.map(x => ({ ...x, date: x.t.date })), noun: 'trips', wrap: 'trips', row: ({ t, c }) => tripCard(ctx, t, c, T.breakEven), amount: x => x.c.pay, text: ({ t }) => [t.trip, t.customer, t.pickup, t.delivery, t.trailer, t.revenue].join(' ') })
-      : list.length ? h('div', { class: 'trips' }, list.slice(0, 30).map(({ t, c }) => tripCard(ctx, t, c, T.breakEven))) : empty('No trips yet.'),
+      ? monthList({ items: list.map(x => ({ ...x, date: x.t.date })), noun: 'trips', wrap: 'trips', row: ({ t, c }) => tripCard(ctx, t, c, P.breakEven(T)), amount: x => x.c.pay, text: ({ t }) => [t.trip, t.customer, t.pickup, t.delivery, t.trailer, t.revenue].join(' ') })
+      : list.length ? h('div', { class: 'trips' }, list.slice(0, 30).map(({ t, c }) => tripCard(ctx, t, c, P.breakEven(T)))) : empty('No trips yet.'),
     h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, 'Kept is the trip’s pay minus its own fuel and expenses. Fixed costs are counted for the year, in the break-even rate.'));
 }
 function tripCard(ctx, t, c, be) {
@@ -628,7 +630,7 @@ export function settings(ctx, q = {}) {
 
 /** Features on or off, expense categories (rename, hide, add), and what Home shows. */
 function howYouRunCards(ctx) {
-  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' }), mc = h('section', { class: 'card' });
+  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' }), mc = h('section', { class: 'card' }), bc = h('section', { class: 'card' });
   const ro = !ctx.canWrite && !ctx.demo;
   const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
   function paint() {
@@ -667,6 +669,29 @@ function howYouRunCards(ctx) {
         if (P.allCats().some(k => k.toLowerCase() === v.toLowerCase())) { toast('That category is already there.'); return; }
         save('meta/categories', { ...cfg, custom: [...cfg.custom, v] }, 'Category added.');
       } }, newCat, h('button', { type: 'submit', class: 'quiet' }, 'Add category')));
+    // Break-even: worked out from the books, or a rate the business sets.
+    const be = store.prefs.breakeven || {}, T = C.totals(D()), auto = T.breakEven, manual = be.mode === 'manual';
+    const start = be.rate ?? (auto ? Math.round(auto * 100) / 100 : '');
+    const rateIn = h('input', { type: 'number', step: '0.01', min: '0', inputmode: 'decimal', value: start, disabled: ro, 'aria-label': 'Your break-even rate, dollars a mile', style: 'max-width:140px' });
+    bc.replaceChildren(...[h('h2', {}, 'Break-even'),
+      h('p', { class: 'muted' }, 'The rate a load has to pay for every mile to cover your costs. Trips, Home, Load check and the profit and loss report use it.'),
+      h('div', { class: 'seg be-seg', role: 'group', 'aria-label': 'Break-even' },
+        h('button', { type: 'button', disabled: ro, 'aria-pressed': String(!manual), onclick: () => save('meta/breakeven', { ...be, mode: 'auto' }, 'Break-even is worked out from your books.') }, 'Work it out from my books'),
+        h('button', { type: 'button', disabled: ro, 'aria-pressed': String(manual), onclick: () => {
+          const rate = +be.rate > 0 ? +be.rate : +start > 0 ? +start : null;
+          if (!rate) { toast('Type your rate below, then save it.'); save('meta/breakeven', { ...be, mode: 'manual' }); return; }
+          save('meta/breakeven', { ...be, mode: 'manual', rate }, `Break-even set to ${money(rate, true)} a mile.`);
+        } }, 'Use my own rate')),
+      manual ? h('form', { class: 'row', style: 'gap:8px;margin-top:10px', onsubmit: e => {
+        e.preventDefault();
+        const v = Math.round(+rateIn.value * 1000) / 1000;
+        if (!(v > 0) || v >= 20) { toast('Enter a rate a mile, like 1.85.'); rateIn.focus(); return; }
+        save('meta/breakeven', { ...be, mode: 'manual', rate: v }, `Break-even set to ${money(v, true)} a mile.`);
+      } }, h('label', { class: 'row', style: 'gap:6px;font-weight:600' }, '$', rateIn, 'a mile'), ro ? null : h('button', { type: 'submit', class: 'quiet' }, 'Save')) : null,
+      h('p', { class: 'hint', style: 'margin:8px 0 0' }, auto
+        ? `${manual ? 'For comparison, your' : 'Your'} ${store.year} books work out to ${money(auto, true)} a mile: every cost divided by ${num(T.miles)} miles.`
+        : 'Once you log trips with miles, Cabover works it out from your books.')].filter(Boolean));
+
     // Home: what shows, in what order, how wide.
     const setHidden = (id, v) => { const hidden = new Set(home.hidden || []); if (v) hidden.delete(id); else hidden.add(id); save('meta/home', { ...home, hidden: [...hidden] }, v ? 'Shown on Home.' : 'Hidden from Home.'); };
     const order = P.homeOrder();
@@ -718,7 +743,7 @@ function howYouRunCards(ctx) {
       ro ? null : h('div', { class: 'set-foot' }, h('button', { type: 'button', class: 'quiet', onclick: () => save('meta/menu', {}, 'Menu is back to how it started.') }, 'Reset menu')));
   }
   paint();
-  return [fc, cc, hc, mc];
+  return [fc, bc, cc, hc, mc];
 }
 
 const ROLE_INFO = {
@@ -886,7 +911,7 @@ export function reports(ctx, q) {
   const build = async () => {
     const [R, Pf] = await Promise.all([import('./reports.mjs'), import('./prefs.mjs')]);
     const p = R.period(store.year, kind, cust.from, cust.to);
-    const spec = R.build(id, { data: store.data, settings: Pf.taxSettings(), catLabel: Pf.catLabel, byState: Pf.on('byState'), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
+    const spec = R.build(id, { data: store.data, settings: Pf.taxSettings(), catLabel: Pf.catLabel, byState: Pf.on('byState'), breakEvenSet: Pf.breakEvenRate(), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
     const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
     return { spec, base };
   };

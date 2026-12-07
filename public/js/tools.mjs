@@ -2,6 +2,7 @@
 import { h, icon, money, num, fmtLong, today, toast, field } from './ui.mjs';
 import { store, saveMeta } from './store.mjs';
 import * as C from './calc.mjs';
+import * as P from './prefs.mjs';
 
 const head = (title, sub) => h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null));
 const numIn = (name, value, attrs = {}) => h('input', { name, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: value ?? '', ...attrs });
@@ -10,6 +11,10 @@ const numIn = (name, value, attrs = {}) => h('input', { name, type: 'number', in
 export function loadcheck(ctx) {
   const r = C.costRates(store.data);
   const has = r.year.miles > 0;
+  // A break-even set in Settings: fixed costs a mile is whatever's left once fuel and running costs are counted,
+  // so the four numbers add up to that rate.
+  const set = P.breakEvenRate();
+  if (set && r.price && r.mpg) r.fixed = Math.max(0, Math.round((set - r.price / r.mpg - C.n(r.running)) * 1000) / 1000);
   const grp = (title, ...kids) => h('fieldset', { class: 'fgroup' }, title ? h('legend', {}, title) : null, ...kids);
   const costs = [
     ['mpg', 'Miles per gallon', r.mpg ?? 6.5, '0.1', 'your full fills'],
@@ -30,7 +35,9 @@ export function loadcheck(ctx) {
         field('Lumper, tolls, other', numIn('extra', '', { placeholder: '0.00' })))),
     side,
     grp(has ? `Your costs, from ${store.year}` : 'Your costs',
-      h('p', { class: 'hint' }, has ? `Worked out from ${num(r.year.miles)} miles you’ve logged this year. Change any of them to try another case.` : 'Nothing logged yet to work these out from, so fill them in.'),
+      h('p', { class: 'hint' }, set
+        ? `Your break-even is set to ${money(set, true)}/mi in Settings. ${has ? 'Fuel and running costs come from your books; fixed costs a mile makes up the rest.' : 'Fill in your fuel and running costs; fixed costs a mile makes up the rest.'} Change any of them to try another case.`
+        : has ? `Worked out from ${num(r.year.miles)} miles you’ve logged this year. Change any of them to try another case.` : 'Nothing logged yet to work these out from, so fill them in.'),
       h('div', { class: 'two' }, costs.slice(0, 2).map(([n, l, v, st, sub]) => field(l, numIn(n, v, { step: st }), sub))),
       h('div', { class: 'two' }, costs.slice(2).map(([n, l, v, st, sub]) => field(l, numIn(n, v, { step: st }), sub)))));
   const paint = () => {
@@ -47,7 +54,7 @@ export function loadcheck(ctx) {
     }
     if (!C.n(d.pay) || !L.miles) {
       side.replaceChildren(h('section', { class: 'sumcard full' },
-        h('span', { class: 'sum-k' }, 'Break-even on your numbers'),
+        h('span', { class: 'sum-k' }, set ? 'Break-even' : 'Break-even on your numbers'),
         h('b', { class: 'sum-big' }, money(be, true) + '/mi'),
         h('span', { class: 'sum-bl' }, 'the least a load has to pay for every mile you drive, empty miles included'),
         h('p', { class: 'sum-note' }, 'Enter what the load pays and its miles to see what you’d keep.')));

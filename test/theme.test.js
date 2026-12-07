@@ -117,4 +117,6 @@ test('branding: a layout saves with the look, survives a name change, and previe
   assert.equal((await web.put('/api/doc?p=meta/menu', { order: ['fuel', ''], hidden: ['loadcheck'], tabs: ['', 'fuel', 'money'] })).status, 200);
   assert.equal((await web.put('/api/doc?p=meta/reports', { color: 'mono', band: 'line' })).status, 200);
   assert.deepEqual((await web.get('/api/doc?p=meta/reports')).json.data, { color: 'mono', band: 'line' });
+  assert.equal((await web.put('/api/doc?p=meta/breakeven', { mode: 'manual', rate: 2.1 })).status, 200);
+  assert.equal((await web.get('/api/doc?p=meta/breakeven')).json.data.rate, 2.1);
 });

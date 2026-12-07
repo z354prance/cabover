@@ -66,7 +66,7 @@ function plSections(Dp) {
     ['Net profit (before per diem and taxes)', M(T.net), 'tot'],
   ].filter(Boolean);
   const stats = [['Miles (from trips)', N(T.miles)], ['Revenue per mile', T.revPerMile != null ? M(T.revPerMile) : '—'],
-    ['Cost per mile (break-even)', T.breakEven != null ? M(T.breakEven) : '—'], ['Kept per mile', T.keptPerMile != null ? M(T.keptPerMile) : '—'],
+    [BE_SET ? 'Cost per mile' : 'Cost per mile (break-even)', T.breakEven != null ? M(T.breakEven) : '—'], ...(BE_SET ? [['Break-even rate (set by you)', M(BE_SET)]] : []), ['Kept per mile', T.keptPerMile != null ? M(T.keptPerMile) : '—'],
     ['Diesel mpg (full fills)', T.mpg ? N(T.mpg, 2) : '—'], ['Average diesel price', T.ppg ? M(T.ppg) + ' / gal' : '—']];
   const cats = {};
   for (const e of Dp.expenses) cats[LABEL(e.cat)] = (cats[LABEL(e.cat)] || 0) + C.n(e.cost);
@@ -136,10 +136,10 @@ function fuelSections(Dp, byOwner = {}) {
 
 /** Builds a report spec. `ctx` = {data (one year), settings, company, period} */
 // Set per build: how this business names its categories, and whether it tracks fuel by state.
-let LABEL = k => k || 'Other', BY_STATE = true;
+let LABEL = k => k || 'Other', BY_STATE = true, BE_SET = null; // BE_SET: a break-even rate the business set itself
 
-export function build(id, { data, settings = {}, company = {}, period: p, generated = '', catLabel, byState = true }) {
-  LABEL = catLabel || (k => k || 'Other'); BY_STATE = byState;
+export function build(id, { data, settings = {}, company = {}, period: p, generated = '', catLabel, byState = true, breakEvenSet = null }) {
+  LABEL = catLabel || (k => k || 'Other'); BY_STATE = byState; BE_SET = breakEvenSet;
   const Dp = slice(data, p);
   const business = { name: company.name || '', ids: [company.usdot ? 'USDOT ' + company.usdot : '', company.mc ? 'MC ' + company.mc : ''].filter(Boolean).join(' · '), address: [company.address, company.phone, company.email].filter(Boolean).join(' · ') };
   const meta = REPORTS.find(r => r.id === id);

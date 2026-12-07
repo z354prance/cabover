@@ -821,3 +821,4 @@ a{color:var(--c-accent)}
 .layout-opts .seg button{white-space:normal;line-height:1.15;padding:6px 8px;min-width:0}
 .layout-opts .row{flex-wrap:wrap;min-width:0}
 .layout-opts .seg{width:auto}.layout-opts .seg button{flex:1 1 auto}
+.be-seg{width:auto;max-width:100%}.be-seg button{white-space:normal;flex:1 1 auto;line-height:1.15;padding:6px 12px}

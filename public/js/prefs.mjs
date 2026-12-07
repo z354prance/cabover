@@ -95,4 +95,7 @@ export const fuelTypes = () => Object.fromEntries(Object.entries(C.FUEL_TYPES).f
 export const groups = () => C.GROUPS.filter(g => g !== 'Prime fees & services' || on('prime'));
 /** Tax settings with per diem left out when that feature is off. */
 export const taxSettings = () => (on('perDiem') ? store.settings : { ...store.settings, rate: 0 });
+/** Break-even: worked out from the books (every cost ÷ miles), unless the business set its own rate (Settings → How you run). */
+export const breakEvenRate = () => { const b = store.prefs.breakeven; return b?.mode === 'manual' && +b.rate > 0 ? +b.rate : null; };
+export const breakEven = T => breakEvenRate() ?? T.breakEven;
 export const homeShows = id => !(store.prefs.home?.hidden || []).includes(id);
