@@ -10,7 +10,7 @@ const { DEFAULT_THEME, themeCss } = require('./theme');
 const { verifyWebhook, workspaceStatusFor } = require('./stripe');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
-const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html' };
+const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html', '/selfhost': '/site/selfhost.html' };
 const CLAIM_DAYS = 7;
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 
@@ -104,11 +104,16 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       if (su) paid(su, obj);
     } else if (event.type.startsWith('customer.subscription.')) {
       subscriptionChanged(obj);
+    } else if ((event.type === 'invoice.paid' || event.type === 'invoice.payment_succeeded') && Number(obj.amount_paid) > 0) {
+      const sub = typeof obj.subscription === 'string' ? obj.subscription : obj.subscription?.id || obj.parent?.subscription_details?.subscription;
+      const b = control.billingBySubscription(sub);
+      if (b) control.recordPayment(b.workspace_id, (Number(obj.status_transitions?.paid_at) || Math.floor(Date.now() / 1000)) * 1000);
     }
     control.recordEvent(event.id, event.type);
     return send(res, 200, { received: true });
   }
 
+  let blankPackage = null;
   async function handle(req, res, url) {
     const route = url.pathname, method = req.method;
     if (method === 'POST' && route === '/api/stripe/webhook') { await webhook(req, res); return true; }
@@ -122,7 +127,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
 
     if (method === 'GET' && route === '/theme.css') { send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' }); return true; }
     if (method === 'GET' && route === '/api/site') {
-      send(res, 200, { open: !!stripe, price: config.priceLabel, trialDays: config.trialDays, baseDomain: config.baseDomain, sourceUrl: config.sourceUrl });
+      send(res, 200, { open: !!stripe, price: config.priceLabel, trialDays: config.trialDays, baseDomain: config.baseDomain });
       return true;
     }
 
@@ -178,6 +183,13 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}`, routed: routed.ok }); return true;
     }
 
+    if ((method === 'GET' || method === 'HEAD') && route === '/selfhost/cabover-selfhost.zip') {
+      // The free single-business download: the app and instructions, no data. Built once per start.
+      if (!blankPackage) { const parts = []; require('./export').selfHostPackage(null, { name: 'Cabover' }, b => parts.push(Buffer.from(b))); blankPackage = Buffer.concat(parts); }
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': blankPackage.length, 'Content-Disposition': 'attachment; filename="cabover-selfhost.zip"', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.end(method === 'HEAD' ? undefined : blankPackage);
+      return true;
+    }
     if ((method === 'GET' || method === 'HEAD') && PAGES[route] && serveStatic(res, PUBLIC, PAGES[route])) return true;
     if ((method === 'GET' || method === 'HEAD') && /^\/(site\/[\w.-]+|app\.css)$/.test(route) && serveStatic(res, PUBLIC, route)) return true;
     return false;

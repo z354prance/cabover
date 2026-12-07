@@ -15,3 +15,6 @@ a{color:var(--c-accent)}
 .address{display:flex;align-items:stretch}
 .address input{flex:1;min-width:0;border-top-right-radius:0;border-bottom-right-radius:0}
 .suffix{display:flex;align-items:center;padding:0 12px;border:1px solid var(--c-line);border-left:0;border-radius:0 calc(var(--radius) * .6) calc(var(--radius) * .6) 0;color:var(--c-muted);font-weight:600;background:var(--c-panel)}
+.guide{display:grid;gap:16px}
+.guide ol{margin:0;padding-left:1.3em;display:grid;gap:8px}
+.guide code{font-size:.92em;background:var(--c-panel);border:1px solid var(--c-line);border-radius:5px;padding:1px 5px}

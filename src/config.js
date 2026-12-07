@@ -41,7 +41,8 @@ function loadConfig(env = process.env) {
     stripe,
     trialDays,
     priceLabel: env.PRICE_LABEL || '$15/month',
-    sourceUrl: env.SOURCE_URL || 'https://github.com/z354prance/cabover',
+    // Subscriber-only desktop app builds: DESKTOP_DIR/<windows|mac|linux>/ (whatever is in each is shipped).
+    desktopDir: path.resolve(env.DESKTOP_DIR || path.join(dataDir, 'desktop')),
     smtpUrl: env.SMTP_URL || '',
     proxyHookCmd: env.PROXY_HOOK_CMD || '',
     proxyHookUrl: env.PROXY_HOOK_URL || '',

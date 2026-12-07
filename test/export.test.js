@@ -13,7 +13,7 @@ const { readZip } = require('../src/zip');
 const OWNER = { username: 'jerry', password: 'long enough password', displayName: 'Jerry' };
 const PHOTO = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8 '), Buffer.alloc(3000, 7)]);
 const download = (port, host, url, cookie) => new Promise((resolve, reject) => {
-  http.get({ host: '127.0.0.1', port, path: url, headers: { Host: host, Cookie: cookie } }, res => {
+  http.get({ host: '127.0.0.1', port, path: url, headers: { Host: host, ...(cookie ? { Cookie: cookie } : {}) } }, res => {
     const c = []; res.on('data', d => c.push(d)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(c) }));
   }).on('error', reject);
 });
@@ -130,4 +130,88 @@ test('self-host package: just this business, re-keyed, runs on its own with the 
 
   // Not offered outside hosted mode, and logged for the operator.
   assert.ok(s.app.control.logs(20).some(l => /acme: jerry downloaded a self-host package/.test(l.msg)));
+});
+
+test('public self-host download lives on the site: blank, no repo links, sets itself up', async t => {
+  const s = await start({ CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', CABOVER_NO_SCHEDULE: '1' });
+  t.after(s.stop);
+  const site = s.client('cabover.test');
+  const home = await site.get('/');
+  assert.ok(!/github/i.test(home.text) && /href="\/selfhost"/.test(home.text));
+  const guide = await site.get('/selfhost');
+  assert.equal(guide.status, 200);
+  assert.ok(/cabover-selfhost\.zip/.test(guide.text) && !/github/i.test(guide.text));
+  assert.ok(!/github/i.test((await site.get('/site/site.js')).text));
+  assert.equal((await site.get('/api/site')).json.sourceUrl, undefined);
+
+  const r = await download(s.port, 'cabover.test', '/selfhost/cabover-selfhost.zip');
+  assert.equal(r.status, 200);
+  const entries = readZip(r.body), names = entries.map(e => e.name.slice(8));
+  assert.ok(!names.some(n => n.startsWith('data/')), 'no data in the free download');
+  assert.ok(!names.some(n => /DESKTOP|\.exe$/i.test(n)), 'no desktop app in the free download');
+  const readme = entries.find(e => e.name === 'cabover/README.md').data().toString();
+  assert.match(readme, /setup code/); assert.doesNotMatch(readme, /\{\{|same username and password/);
+  for (const e of entries) assert.ok(!/github\.com/.test(e.data().toString('latin1')), e.name);
+
+  // It starts empty and asks for a setup code.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-blank-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const e of entries) { const out = path.join(dir, e.name); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, e.data()); }
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const child = spawn(process.execPath, ['src/index.js'], { cwd: path.join(dir, 'cabover'), env: { ...process.env, DATA_DIR: path.join(dir, 'cabover', 'data'), PORT: String(port), NODE_NO_WARNINGS: '1' } });
+  t.after(() => child.kill());
+  let log = ''; child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });
+  for (let i = 0; i < 100 && !/listening/.test(log); i++) await new Promise(r2 => setTimeout(r2, 50));
+  assert.match(log, /setup code: \S+/, log);
+  assert.ok(fs.existsSync(path.join(dir, 'cabover', 'data', 'master.key')));
+});
+
+test('desktop app: hidden and refused until the trial is over and they have paid', async t => {
+  const { s, web } = await hostedWithData(t);
+  const desk = path.join(s.dataDir, 'desktop', 'windows');
+  fs.mkdirSync(desk, { recursive: true });
+  fs.writeFileSync(path.join(desk, 'Cabover.exe'), 'MZ fake desktop build');
+  const id = s.app.control.bySlug('acme').id;
+  const sessionDesktop = async () => (await web.get('/api/session')).json.desktop;
+  const get = () => download(s.port, 'acme.cabover.test', '/api/export/desktop?os=windows', web.cookie);
+
+  assert.deepEqual(await sessionDesktop(), [], 'no subscription');
+  assert.equal((await get()).status, 403);
+  s.app.control.setBilling(id, { email: 'j@acme.test', customer: 'cus_1', subscription: 'sub_1', status: 'trialing' });
+  assert.deepEqual(await sessionDesktop(), [], 'in the free trial');
+  assert.equal((await get()).status, 403);
+  s.app.control.setBillingStatus(id, 'active');
+  assert.deepEqual(await sessionDesktop(), [], 'active but nothing paid yet');
+  s.app.control.recordPayment(id);
+  assert.deepEqual(await sessionDesktop(), ['windows']);
+  assert.equal((await download(s.port, 'acme.cabover.test', '/api/export/desktop?os=mac', web.cookie)).status, 404, 'no Mac build on the server');
+
+  const r = await get();
+  assert.equal(r.status, 200);
+  const names = readZip(r.body).map(e => e.name);
+  assert.ok(names.includes('Cabover/Cabover.exe') && names.includes('Cabover/README.txt') && names.includes('Cabover/data/master.key'));
+  // Members never see it; a lapsed payment hides it again.
+  s.app.control.setBillingStatus(id, 'past_due');
+  assert.deepEqual(await sessionDesktop(), []);
+  assert.equal((await get()).status, 403);
+});
+
+test('Stripe: a $0 trial invoice doesn’t count as paid; a real one does', async t => {
+  const { signWebhook } = require('../src/stripe');
+  const secret = 'whsec_test';
+  const env = { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', CABOVER_NO_SCHEDULE: '1', STRIPE_SECRET_KEY: 'sk_test_1', STRIPE_WEBHOOK_SECRET: secret, STRIPE_PRICE_ID: 'price_1' };
+  const s = await start(env);
+  t.after(s.stop);
+  cli(['create', 'acme', 'Acme'], { ...env, DATA_DIR: s.dataDir }, () => {});
+  const id = s.app.control.bySlug('acme').id;
+  s.app.control.setBilling(id, { email: 'j@acme.test', customer: 'cus_9', subscription: 'sub_9', status: 'trialing' });
+  const site = s.client('cabover.test');
+  let n = 0;
+  const send = (type, object) => { const evt = { id: `evt_${++n}`, type, data: { object } }; return site.post('/api/stripe/webhook', evt, { 'Stripe-Signature': signWebhook(JSON.stringify(evt), secret) }); };
+  assert.equal((await send('invoice.paid', { subscription: 'sub_9', amount_paid: 0 })).status, 200);
+  await send('customer.subscription.updated', { id: 'sub_9', status: 'active' });
+  assert.equal(s.app.control.desktopEligible(id), false, 'trial invoice was $0');
+  await send('invoice.paid', { parent: { subscription_details: { subscription: 'sub_9' } }, amount_paid: 1500, status_transitions: { paid_at: 1800000000 } });
+  assert.equal(s.app.control.desktopEligible(id), true);
+  assert.equal(s.app.control.billing(id).first_paid, 1800000000 * 1000);
 });

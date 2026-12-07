@@ -58,6 +58,7 @@ npm test
 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`, `BACKUP_S3_PREFIX` | (none) | Encrypted, incremental offsite backups to an S3-compatible bucket (B2, R2, Wasabi, AWS). Backups are off until this or `BACKUP_TO_DIR` is set |
 | `BACKUP_TO_DIR` | (none) | Offsite backups to a mounted folder on another machine (NAS share, sshfs, rclone mount) |
 | `BACKUP_EVERY_HOURS`, `BACKUP_KEEP_REMOTE` | `24`, `30` | How often to back up, and how many snapshots to keep offsite |
+| `DESKTOP_DIR` | `DATA_DIR/desktop` | Hosted: subscriber desktop app builds, one folder per system (`windows`, `mac`, `linux`) |
 | `BACKUP_PASSPHRASE` | (none) | Lock backups with a passphrase instead of the master key (restoring needs both) |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 

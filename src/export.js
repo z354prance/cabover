@@ -124,14 +124,36 @@ function copyWorkspace(src, record, dataDir) {
   } finally { pool.closeAll(); control.close(); }
 }
 
+/** Fills the kit's templates. {{#data}}…{{/data}} is kept only with a customer's data, {{^data}}…{{/data}} only without. */
+function fillTemplate(s, { name, withData }) {
+  return s.replace(/\{\{([#^])data\}\}([\s\S]*?)\{\{\/data\}\}/g, (_, k, body) => ((k === '#') === withData ? body : ''))
+    .replaceAll('{{BUSINESS}}', name).replaceAll('{{DATE}}', stamp());
+}
+
+/** Adds the data folder (a re-keyed copy of one workspace) under `prefix`. */
+function addData(z, dataDir, prefix) {
+  const walk = sub => {
+    for (const d of fs.readdirSync(path.join(dataDir, sub), { withFileTypes: true })) {
+      const r = sub ? `${sub}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(r);
+      else if (!/-(wal|shm)$/.test(d.name)) z.add(`${prefix}${r}`, fs.readFileSync(path.join(dataDir, r)), { compress: !/^workspaces\/[^/]+\/files\//.test(r) });
+    }
+  };
+  walk('');
+}
+
+/**
+ * The single-business app as a zip. With `src` (a workspace), its data, logins and branding come along under a new
+ * master key; with src = null it's the blank, free download from the sign-up site.
+ */
 function selfHostPackage(src, record, write) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-pkg-'));
   try {
     const dataDir = path.join(tmp, 'data');
-    const copied = copyWorkspace(src, record, dataDir);
+    const copied = src ? copyWorkspace(src, record, dataDir) : { files: 0 };
     const z = zipWriter(write);
     const kit = path.join(APP_ROOT, 'selfhost-kit');
-    const fill = s => s.replaceAll('{{BUSINESS}}', record.name).replaceAll('{{DATE}}', stamp());
+    const fill = s => fillTemplate(s, { name: record.name, withData: !!src });
     // No links back to the hosted service's code: the package is complete source by itself.
     for (const f of APP_SRC) z.add(`cabover/src/${f}`, fs.readFileSync(path.join(APP_ROOT, 'src', f), 'utf8').replace(/https:\/\/github\.com\/[\w.-]+\/cabover/g, ''));
     const addDir = (rel, skip) => {
@@ -147,24 +169,48 @@ function selfHostPackage(src, record, write) {
     };
     addDir('public', PUBLIC_SKIP);
     addDir('brand', null);
-    for (const f of fs.readdirSync(kit)) {
+    for (const f of fs.readdirSync(kit).filter(f => f !== 'DESKTOP.txt')) {
       const body = fs.readFileSync(path.join(kit, f));
       const text = /\.(md|txt|yml|sh|cmd|json)$|^Dockerfile$/.test(f) ? Buffer.from(fill(body.toString('utf8'))) : body;
       z.add(`cabover/${f}`, text, { mode: /\.sh$/.test(f) ? 0o755 : 0o644 });
     }
     z.add('cabover/entrypoint.sh', fs.readFileSync(path.join(APP_ROOT, 'entrypoint.sh')), { mode: 0o755 });
     z.add('cabover/LICENSE', fs.readFileSync(path.join(APP_ROOT, 'LICENSE')));
-    const addData = sub => {
-      for (const d of fs.readdirSync(path.join(dataDir, sub), { withFileTypes: true })) {
-        const r = sub ? `${sub}/${d.name}` : d.name;
-        if (d.isDirectory()) addData(r);
-        else if (!/-(wal|shm)$/.test(d.name)) z.add(`cabover/data/${r}`, fs.readFileSync(path.join(dataDir, r)), { compress: !/^workspaces\/[^/]+\/files\//.test(r) });
-      }
-    };
-    addData('');
+    if (src) addData(z, dataDir, 'cabover/data/');
     z.finish();
     return copied;
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-module.exports = { dataBackup, restoreBackup, selfHostPackage, copyWorkspace, safeName, stamp, APP_SRC };
+const DESKTOP_OS = ['windows', 'mac', 'linux'];
+/** Which desktop builds are on this server (DESKTOP_DIR/<os>/ with something in it). */
+function desktopBuilds(desktopDir) {
+  return DESKTOP_OS.filter(os2 => { try { return fs.readdirSync(path.join(desktopDir, os2)).some(f => !f.startsWith('.')); } catch { return false; } });
+}
+/** The subscriber desktop app for one system, with this workspace's data beside it. */
+function desktopPackage(src, record, desktopDir, system, write) {
+  if (!DESKTOP_OS.includes(system)) throw Object.assign(new Error('Unknown system.'), { status: 400, expose: true });
+  const buildDir = path.join(desktopDir, system);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-desk-'));
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const copied = copyWorkspace(src, record, dataDir);
+    const z = zipWriter(write);
+    const walk = sub => {
+      for (const d of fs.readdirSync(path.join(buildDir, sub), { withFileTypes: true })) {
+        const r = sub ? `${sub}/${d.name}` : d.name;
+        if (d.name.startsWith('.')) continue;
+        const full = path.join(buildDir, r);
+        if (d.isDirectory()) walk(r);
+        else { const st = fs.statSync(full); z.add(`Cabover/${r}`, fs.readFileSync(full), { mode: st.mode & 0o111 ? 0o755 : 0o644 }); }
+      }
+    };
+    walk('');
+    addData(z, dataDir, 'Cabover/data/');
+    z.add('Cabover/README.txt', fillTemplate(fs.readFileSync(path.join(APP_ROOT, 'selfhost-kit', 'DESKTOP.txt'), 'utf8'), { name: record.name, withData: true }));
+    z.finish();
+    return copied;
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+module.exports = { dataBackup, restoreBackup, selfHostPackage, desktopPackage, desktopBuilds, copyWorkspace, safeName, stamp, APP_SRC, DESKTOP_OS };

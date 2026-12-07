@@ -44,7 +44,8 @@ certificates.
    `STRIPE_SECRET_KEY`. A restricted key works too, with write access to Checkout Sessions and Customer portal.
 3. **Webhook:** Developers → Webhooks → Add endpoint:
    - URL: `https://cabover.cc/api/stripe/webhook`
-   - Events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`
+   - Events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`,
+     `invoice.paid` (marks the first real payment, which unlocks the desktop app)
    - Copy the signing secret (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`.
 4. **Customer portal:** Settings → Billing → Customer portal. Turn on updating payment methods, viewing invoices and
    canceling. This is the page behind **Manage billing** in each workspace.
@@ -174,8 +175,20 @@ Owners see a **Your data** card in Settings, which keeps working while their wor
   re-encrypted under a brand-new master key, plus instructions for running it on a computer (`start.cmd` /
   `start.sh`, needs Node.js 22+) or with Docker. It doesn't link back to this repository; it's complete source by
   itself under the AGPL.
+- **Desktop app** (subscribers only): appears only once the free trial is over and Stripe has reported a real
+  payment (`invoice.paid` with an amount), while the subscription is active. It's hidden again if payment lapses,
+  and the server refuses the download otherwise. Put each build in `DESKTOP_DIR/<windows|mac|linux>/`
+  (default `DATA_DIR/desktop`); everything in that folder is shipped, with the customer's data in a `data` folder
+  beside it. A system with no build isn't offered.
 
 Each download is noted in the dashboard's events.
+
+## 6c. The free self-host download
+
+`cabover.cc/selfhost` is the self-hosting guide, and `cabover.cc/selfhost/cabover-selfhost.zip` the download: the
+same single-business app, with no data, which asks for a setup code on first start. Both are served by Cabover on
+this server, built from the running version, so they're always current. The sign-up site doesn't link to GitHub,
+and the free download doesn't include the desktop app.
 
 ## 7. Podman (recommended on the server)
 

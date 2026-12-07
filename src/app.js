@@ -131,6 +131,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         setupNeeded: acc.count() === 0, user: user && { ...user, email: acc.emailOf(user.id) },
         resetByEmail: mailer.enabled && !!trustedBase(record),
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
+        // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
+        desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],
       });
     }
 
@@ -278,18 +280,27 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
 
     /* ---- import a the previous app backup (same record layout) ---- */
     /* ---- taking your data with you (owner only; works while read-only too) ---- */
-    if (method === 'GET' && (route === '/api/export/data' || route === '/api/export/selfhost')) {
+    if (method === 'GET' && (route === '/api/export/data' || route === '/api/export/selfhost' || route === '/api/export/desktop')) {
       need('owner');
-      const selfhost = route === '/api/export/selfhost';
-      if (selfhost && config.mode !== 'hosted') return send(res, 404, { error: 'You’re already running your own copy.' });
+      const selfhost = route === '/api/export/selfhost', desktop = route === '/api/export/desktop';
+      if ((selfhost || desktop) && config.mode !== 'hosted') return send(res, 404, { error: 'You’re already running your own copy.' });
+      const system = url.searchParams.get('os');
+      if (desktop) {
+        if (!control.desktopEligible(record.id)) return send(res, 403, { error: 'The desktop app is for subscribers after the free trial.' });
+        if (!exporter.desktopBuilds(config.desktopDir).includes(system)) return send(res, 404, { error: 'That download isn’t available.' });
+      }
       const tmpFile = path.join(os.tmpdir(), `cabover-export-${crypto.randomBytes(8).toString('hex')}.zip`);
       const fd = fs.openSync(tmpFile, 'w', 0o600);
       let made;
-      try { made = (selfhost ? exporter.selfHostPackage : exporter.dataBackup)(ws, record, b => fs.writeSync(fd, b)); }
+      try {
+        const w = b => fs.writeSync(fd, b);
+        made = desktop ? exporter.desktopPackage(ws, record, config.desktopDir, system, w) : selfhost ? exporter.selfHostPackage(ws, record, w) : exporter.dataBackup(ws, record, w);
+      }
       catch (e) { fs.closeSync(fd); fs.rmSync(tmpFile, { force: true }); throw e; }
       fs.closeSync(fd);
-      const name = `${selfhost ? 'cabover-selfhost' : 'cabover-backup'}-${exporter.safeName(record.name)}-${exporter.stamp()}.zip`;
-      control.addLog('info', `${record.slug}: ${user.username} downloaded ${selfhost ? 'a self-host package' : 'a data backup'} (${made.files ?? made.receipts} receipt files)`);
+      const kind = desktop ? `cabover-${system}` : selfhost ? 'cabover-selfhost' : 'cabover-backup';
+      const name = `${kind}-${exporter.safeName(record.name)}-${exporter.stamp()}.zip`;
+      control.addLog('info', `${record.slug}: ${user.username} downloaded ${desktop ? `the ${system} desktop app` : selfhost ? 'a self-host package' : 'a data backup'} (${made.files ?? made.receipts} receipt files)`);
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(tmpFile).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       const stream = fs.createReadStream(tmpFile);
       const done = () => fs.rm(tmpFile, { force: true }, () => {});

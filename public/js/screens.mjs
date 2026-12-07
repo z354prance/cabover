@@ -281,6 +281,8 @@ function yourDataCard(ctx) {
     h('div', { class: 'row' }, input, btn),
     hosted ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Prefer to run Cabover yourself? The self-host package is your own copy of the app with all your records, receipts and logins, plus step-by-step instructions for a computer or a home server. It’s free to run.') : null,
     hosted ? h('div', { class: 'row' }, dl('/api/export/selfhost', 'Download self-host package')) : null,
+    ctx.session.desktop?.length ? h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Or get the desktop app, for subscribers: open it and Cabover runs on your computer with all of your data. Nothing to install or set up.') : null,
+    ctx.session.desktop?.length ? h('div', { class: 'row' }, ctx.session.desktop.map(os => dl(`/api/export/desktop?os=${os}`, { windows: 'Desktop app for Windows', mac: 'Desktop app for Mac', linux: 'Desktop app for Linux' }[os]))) : null,
     out);
 }
 

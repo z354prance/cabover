@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS op_sessions(token_hash TEXT PRIMARY KEY, operator_id 
 CREATE TABLE IF NOT EXISTS ops_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
+    const billCols = this.db.prepare('PRAGMA table_info(billing)').all().map(c => c.name);
+    if (!billCols.includes('first_paid')) this.db.exec('ALTER TABLE billing ADD COLUMN first_paid INTEGER; ALTER TABLE billing ADD COLUMN last_paid INTEGER;');
     if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
     this.q = {
       add: this.db.prepare('INSERT INTO workspaces(id,slug,name,status,wrapped_key,created) VALUES(?,?,?,?,?,?)'),
@@ -70,6 +72,10 @@ CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   billingBySubscription(sub) { return this.q.billBySub.get(String(sub || '')) || null; }
   setBilling(id, { email, customer, subscription, status }) { this.q.billPut.run(id, email || null, customer || null, subscription || null, status || null, Date.now()); }
   setBillingStatus(id, status) { this.q.billStatus.run(status, Date.now(), id); }
+  /** A paid (non-zero) invoice: the trial is over and money changed hands. */
+  recordPayment(id, at = Date.now()) { this.db.prepare('UPDATE billing SET first_paid=COALESCE(first_paid, ?), last_paid=? WHERE workspace_id=?').run(at, at, id); }
+  /** The desktop app is for subscribers who are past the free trial and have paid. */
+  desktopEligible(id) { const b = this.billing(id); return !!(b && b.first_paid && b.sub_status === 'active'); }
 
   /* ---- sign-ups (hosted) ---- */
   /** Why an address can't be used, or null if it's free. Pending sign-ups hold their address for a while. */

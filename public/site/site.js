@@ -22,7 +22,6 @@ const terms = s => s.trialDays ? `${s.trialDays} days free, then ${s.price}. Can
 async function home() {
   const s = await api('/api/site');
   $('[data-price]').textContent = terms(s);
-  $('[data-source]').href = s.sourceUrl;
 }
 
 async function signup() {

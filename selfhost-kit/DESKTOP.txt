@@ -1,0 +1,11 @@
+Cabover for {{BUSINESS}}: desktop app
+Made {{DATE}}, with all of your records, receipts, logins and branding.
+
+1. Unzip this folder somewhere it can stay (for example Documents). Keep the app and the "data" folder together.
+2. Open Cabover. It starts in your browser; sign in with the same username and password you use now.
+3. Closing Cabover stops it. Your phone can use it on the same Wi-Fi while it's open (the app shows the address).
+
+Keep data/master.key safe: it unlocks everything in the data folder. Put a copy in your password manager.
+The data folder is your data. Back it up, or use Settings, Download a backup, for a readable copy.
+
+Cabover is free software under the GNU Affero General Public License v3.
