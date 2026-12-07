@@ -49,6 +49,11 @@ certificates.
    - Copy the signing secret (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`.
 4. **Customer portal:** Settings → Billing → Customer portal. Turn on updating payment methods, viewing invoices and
    canceling. This is the page behind **Manage billing** in each workspace.
+5. **Customer emails:** Settings → Billing → Subscriptions and emails. Turn on trial-ending reminders (card networks
+   expect a reminder before a free trial becomes a charge), failed-payment emails with Smart Retries, and receipts for
+   successful payments.
+6. **Test first:** do all of this in test mode, try a sign-up end to end, then repeat steps 1–3 in live mode (live mode
+   has its own product, keys and webhook).
 
 The free trial length comes from `TRIAL_DAYS` (default 14). Stripe collects the card at sign-up and charges when the
 trial ends.
