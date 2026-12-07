@@ -1,7 +1,6 @@
 # Roadmap
 
-Cabover is a fresh start that brings the previous app's features over in pieces, on a base built for many
-workspaces, encryption and theming from day one.
+Cabover is built in pieces, on a base made for many workspaces, encryption and theming from day one.
 
 ## 1. Foundation (this commit)
 - [x] Control plane and one encrypted SQLite file per workspace
@@ -20,7 +19,7 @@ workspaces, encryption and theming from day one.
 - [x] Fuel, trips (profit per trip, break-even flags), expenses, truck & fixed costs with a usual-week template
 - [x] Receipts: encrypted files, camera upload (shrunk to WebP), vault, attach to entries
 - [x] Money & taxes: where each dollar went, per diem, self-employment tax, quarterly set-asides
-- [x] Same record layout and math as the previous app; import a the previous app backup JSON
+- [x] Import records from a JSON backup (`years/<year>/<kind>/<id>` layout)
 - [x] Reports as PDF (and CSV): P&L, trips, customers, fuel by month and state, expenses, fixed costs, students,
       tax worksheet, and a tax package with every receipt printed inside
 - [ ] Modules switch: Prime statements and students/training as optional modules

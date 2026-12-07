@@ -1,5 +1,5 @@
-// Cabover's numbers. Pure functions over one year's records, the same math as the previous app.
-// Record shapes (compatible):
+// Cabover's numbers. Pure functions over one year's records.
+// Record shapes:
 //   fuel      {date, type: diesel|reefer|def, trip, loc, gal, cost, ppg, odo, miles, partial}
 //   trips     {trip, date, pickup, delivery, customer, lineHaul, fsc, other, revenue, actual, trailer, fuelCost?}
 //   expenses  {date, cost, desc, cat, trip, student}

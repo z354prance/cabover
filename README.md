@@ -10,8 +10,8 @@
 > package with every receipt) work. The Prime statement reader and the students module are next.
 > See [ROADMAP.md](ROADMAP.md).
 >
-> Coming from the previous app? Download a full backup there (Settings → Full backup) and import it under
-> **Settings → Import from the previous app**. Receipt photos aren't in the previous app backups.
+> Have records in a JSON backup (paths like `years/2026/trips/<id>`)? Import them under
+> **Settings → Import records**.
 
 ## Run it with Docker
 

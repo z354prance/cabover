@@ -266,7 +266,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       }
       if (id && method === 'GET') {
         const f = ws.getFile(id);
-        if (!f) return send(res, 404, { error: 'That file isn’t here. Files from a the previous app backup aren’t included in the backup.' });
+        if (!f) return send(res, 404, { error: 'That file isn’t here. Imported records don’t include their photos.' });
         res.writeHead(200, {
           'Content-Type': f.meta.type, 'Content-Length': f.bytes.length, 'Cache-Control': 'private, max-age=3600',
           'Content-Disposition': `inline; filename="${f.meta.name.replace(/[^\w. -]/g, '_')}"`,
@@ -278,7 +278,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       return send(res, 405, { error: 'Not allowed.' });
     }
 
-    /* ---- import a the previous app backup (same record layout) ---- */
+    /* ---- import records from a JSON backup (years/<year>/<kind>/<id> layout) ---- */
     /* ---- taking your data with you (owner only; works while read-only too) ---- */
     if (method === 'GET' && (route === '/api/export/data' || route === '/api/export/selfhost' || route === '/api/export/desktop')) {
       need('owner');
@@ -314,10 +314,10 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       const r = exporter.restoreBackup(ws, body);
       return send(res, 200, r);
     }
-    if (method === 'POST' && route === '/api/import/the previous app') {
+    if (method === 'POST' && route === '/api/import/records') {
       need('owner'); writable();
       const backup = await readJSON(req, 60 * 1024 * 1024);
-      if (!backup || typeof backup !== 'object' || Array.isArray(backup)) return send(res, 400, { error: 'That isn’t a the previous app backup file.' });
+      if (!backup || typeof backup !== 'object' || Array.isArray(backup)) return send(res, 400, { error: 'That isn’t a records backup file.' });
       const entries = [], counts = {}, years = new Set();
       for (const [p, d] of Object.entries(backup)) {
         const m = IMPORT_PATH.exec(p);
@@ -325,7 +325,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         entries.push([p, d]);
         if (m[1]) { years.add(m[1]); counts[m[2]] = (counts[m[2]] || 0) + 1; }
       }
-      if (!entries.length) return send(res, 400, { error: 'No the previous app records were found in that file.' });
+      if (!entries.length) return send(res, 400, { error: 'No records were found in that file.' });
       ws.putMany(entries);
       return send(res, 200, { imported: entries.length, counts, years: [...years].sort() });
     }

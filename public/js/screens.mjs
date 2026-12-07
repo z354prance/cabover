@@ -47,7 +47,7 @@ export function home(ctx) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head(isThisYear ? 'This year so far' : `${store.year} at a glance`, ctx.session.workspace.name, yearPicker()),
     nothing ? h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
-      h('p', { style: 'margin:0' }, ctx.canWrite ? 'Tap + to log your first fuel stop, trip or expense. Coming from the previous app? Import your backup in Settings.' : 'Nothing has been logged for this year yet.')) : null,
+      h('p', { style: 'margin:0' }, ctx.canWrite ? 'Tap + to log your first fuel stop, trip or expense. Have a backup? Import it in Settings.' : 'Nothing has been logged for this year yet.')) : null,
     h('section', { class: 'hero' },
       h('span', { class: 'k' }, 'You keep, after every cost'),
       h('span', { class: 'big' }, money(T.net)),
@@ -291,17 +291,17 @@ function importCard(ctx) {
   const input = h('input', { type: 'file', accept: 'application/json,.json', style: 'min-height:0;padding:8px' });
   const btn = h('button', { type: 'button', disabled: !ctx.canWrite, onclick: async () => {
     const f = input.files[0];
-    if (!f) { out.textContent = 'Choose your the previous app backup file first.'; return; }
+    if (!f) { out.textContent = 'Choose your backup file first.'; return; }
     btn.disabled = true; out.textContent = 'Importing…';
     try {
-      const r = await post('/api/import/the previous app', JSON.parse(await f.text()));
-      out.textContent = `Imported ${num(r.imported)} records for ${r.years.join(', ')}. Receipt photos aren’t in the previous app backups, so those receipts show as missing files.`;
+      const r = await post('/api/import/records', JSON.parse(await f.text()));
+      out.textContent = `Imported ${num(r.imported)} records for ${r.years.join(', ')}. Receipt photos aren’t in these backups, so those receipts show as missing files.`;
       await load(r.years.at(-1) || store.year);
-    } catch (x) { out.textContent = x instanceof SyntaxError ? 'That file isn’t a the previous app backup (it isn’t JSON).' : x.message; }
+    } catch (x) { out.textContent = x instanceof SyntaxError ? 'That file isn’t a records backup (it isn’t JSON).' : x.message; }
     finally { btn.disabled = false; }
   } }, 'Import');
-  return h('section', { class: 'card' }, h('h2', {}, 'Import from the previous app'),
-    h('p', { class: 'muted' }, 'In the previous app, open Settings → Full backup to download a .json file, then choose it here. Records with the same ID are replaced, so importing twice is safe.'),
+  return h('section', { class: 'card' }, h('h2', {}, 'Import records'),
+    h('p', { class: 'muted' }, 'Choose a .json backup with records stored by year (years/2026/trips/…). Records with the same ID are replaced, so importing twice is safe.'),
     h('div', { class: 'row' }, input, btn), out);
 }
 
@@ -365,7 +365,7 @@ async function receiptImages(list, status) {
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
       const blob = await new Promise(res2 => c.toBlob(res2, 'image/jpeg', 0.82));
       out.push({ caption, jpeg: new Uint8Array(await blob.arrayBuffer()), pxW: c.width, pxH: c.height });
-    } catch { out.push({ caption, missing: 'The photo for this receipt isn’t stored in Cabover (for example, it came from a the previous app backup).' }); }
+    } catch { out.push({ caption, missing: 'The photo for this receipt isn’t stored in Cabover (for example, it came from an imported backup).' }); }
   }
   return out;
 }

@@ -216,7 +216,7 @@ function receiptView(ctx, rec) {
   const linkKind = linked ? (store.data.fuel.includes(linked) ? 'fuel' : 'expenses') : null;
   const err = h('p', { class: 'error', role: 'alert' });
   const preview = isImg
-    ? h('img', { src, alt: 'Receipt', style: 'max-width:100%;max-height:70vh;border-radius:12px;align-self:flex-start;background:var(--c-panel)', onerror: e => e.target.replaceWith(h('p', { class: 'muted' }, 'This receipt’s photo isn’t stored here (the previous app backups don’t include photos).')) })
+    ? h('img', { src, alt: 'Receipt', style: 'max-width:100%;max-height:70vh;border-radius:12px;align-self:flex-start;background:var(--c-panel)', onerror: e => e.target.replaceWith(h('p', { class: 'muted' }, 'This receipt’s photo isn’t stored here (imported backups don’t include photos).')) })
     : h('a', { href: src, target: '_blank', rel: 'noopener', class: 'row' }, icon('doc', 20), 'Open the PDF');
   return h('div', { style: 'display:flex;flex-direction:column;gap:12px;max-width:720px' },
     h('div', { class: 'pagehead', style: 'justify-content:flex-start' }, h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Back', onclick: () => history.back() }, icon('back')), h('h1', {}, rec.name || 'Receipt')),

@@ -1,4 +1,4 @@
-// One year's records, kept in memory and refreshed live. Paths match the previous app: years/<year>/<kind>/<id>.
+// One year's records, kept in memory and refreshed live. Paths: years/<year>/<kind>/<id>.
 import { api, post } from './api.mjs';
 
 export const KINDS = ['fuel', 'trips', 'expenses', 'fixed', 'receipts', 'students', 'studentpay'];

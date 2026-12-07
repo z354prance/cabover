@@ -57,9 +57,9 @@ Set these as environment variables (in `docker-compose.yml`, or before running `
 | `SMTP_URL`, `MAIL_FROM` | Your mail server, e.g. `smtps://user:password@mail.example.com:465` |
 | `HOST` | `127.0.0.1` to allow only this machine (and a proxy on it) to connect |
 
-{{^data}}## Coming from the previous app or hosted Cabover?
+{{^data}}## Moving from hosted Cabover?
 
-the previous app: in Cabover, **Settings, Import from the previous app**. A Cabover data backup: **Settings, Restore from a backup**.
+Download a backup in hosted Cabover (**Settings, Your data**), then in your copy use **Settings, Restore from a backup**.
 
 {{/data}}## Backups
 

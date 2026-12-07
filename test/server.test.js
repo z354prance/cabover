@@ -125,7 +125,7 @@ test('hosted: workspaces by subdomain, setup codes from the CLI, read-only statu
   assert.equal((await acme.get('/api/session')).status, 404);
 });
 
-test('receipt files are encrypted on disk; the previous app backups import', async t => {
+test('receipt files are encrypted on disk; JSON record backups import', async t => {
   const fs = require('node:fs');
   const path = require('node:path');
   const s = await start();
@@ -156,22 +156,22 @@ test('receipt files are encrypted on disk; the previous app backups import', asy
   assert.equal((await web.del('/api/files/' + up.json.id)).status, 200);
   assert.equal((await web.get('/api/files/' + up.json.id)).status, 404);
 
-  // Import: only the previous app's record paths are taken.
+  // Import: only record paths are taken.
   const backup = {
     'years/2026/fuel/f1': { date: '2026-03-01', type: 'diesel', gal: 100, cost: 359 },
     'years/2026/trips/t1': { trip: '1', date: '2026-03-01', revenue: 900, actual: 400 },
     'meta/company': { name: 'Old Co' },
     'evil/../path': { a: 1 }, 'years/2026/fuel': { a: 1 }, 'meta/other': { a: 1 },
   };
-  let r = await web.post('/api/import/the previous app', backup);
+  let r = await web.post('/api/import/records', backup);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.imported, 3);
   assert.deepEqual(r.json.years, ['2026']);
   assert.equal((await web.get('/api/doc?p=years/2026/trips/t1')).json.data.revenue, 900);
-  assert.equal((await web.post('/api/import/the previous app', { nope: 1 })).status, 400);
+  assert.equal((await web.post('/api/import/records', { nope: 1 })).status, 400);
   r = await web.post('/api/users', { username: 'helper', password: 'another long one', role: 'member' });
   const member = s.client();
   await member.post('/api/login', { username: 'helper', password: 'another long one' });
-  assert.equal((await member.post('/api/import/the previous app', backup)).status, 403, 'only the owner imports');
+  assert.equal((await member.post('/api/import/records', backup)).status, 403, 'only the owner imports');
   assert.equal((await web.get('/js/main.mjs')).headers['content-type'], 'text/javascript; charset=utf-8');
 });
