@@ -123,7 +123,10 @@ select.small { min-height: 34px; padding: 4px 8px; font-size: 14px; border-radiu
 }
 
 /* settings */
-.setgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+/* One column: these are forms, and two uneven columns left gaps beside short cards. Wide screens without the rail get two. */
+.setwrap { container-type: inline-size; }
+.setgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@container (min-width: 1100px) { .setgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .setp { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .setp-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .setp-head h3 { margin: 0; font-size: 19px; font-stretch: 80%; font-weight: 800; }
@@ -158,3 +161,49 @@ select.small { min-height: 34px; padding: 4px 8px; font-size: 14px; border-radiu
 .snap .quietlink { background: transparent; color: var(--c-ink); border: 1px solid var(--c-line); }
 .setp input.masked { -webkit-text-security: disc; font-family: inherit; }
 .setp input.masked:placeholder-shown { -webkit-text-security: none; }
+
+/* ---- customers: a table when there's room; stacked cards when its box is narrow (half a screen, or beside the rail) ---- */
+.custbox { container-type: inline-size; overflow: hidden; }
+table.cust td.c-break { display: none; }
+table.cust tr.is-closed td { color: var(--c-muted); }
+table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
+.textbtn.danger-text { color: var(--bad); }
+.textbtn.danger-text:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.rm-ask { display: flex; flex-direction: column; gap: 8px; max-width: 420px; white-space: normal; text-align: left; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--c-line)); border-radius: 8px; background: color-mix(in srgb, var(--bad) 5%, var(--c-panel)); }
+.rm-ask p { margin: 0; font-size: 13px; line-height: 1.45; }
+.rm-ask code { font-size: 13px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--c-line) 60%, var(--c-panel)); }
+.rm-ask .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rm-ask input { min-height: 36px; padding: 4px 8px; font-size: 14px; border-radius: 6px; width: 150px; }
+.dangerbtn { min-height: 36px; padding: 4px 12px; font-size: 14px; background: var(--bad); border-color: var(--bad); color: #fff; }
+.dangerbtn:disabled { opacity: .45; cursor: not-allowed; }
+@container (max-width: 980px) {
+  table.cust, table.cust tbody { display: block; }
+  table.cust thead { display: none; }
+  table.cust tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 12px 14px; border-bottom: 1px solid var(--c-line); }
+  table.cust tr:last-child { border-bottom: 0; }
+  table.cust td { display: block; padding: 0; border: 0; white-space: normal; }
+  table.cust td.c-name { flex: 1 1 220px; min-width: 0; }
+  table.cust td.c-break { display: block; order: 2; flex-basis: 100%; height: 0; }
+  table.cust td.c-status { order: 1; margin-left: auto; }
+  table.cust td.c-meta, table.cust td.c-bill { order: 3; font-size: 13px; text-align: left; }
+  table.cust td.c-meta::before, table.cust td.c-bill::before { content: attr(data-label) " "; color: var(--c-muted); font-weight: 600; }
+  table.cust td.c-bill .state { display: inline-flex; }
+  table.cust td.c-acts { order: 4; flex: 1 1 100%; }
+  table.cust .acts { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; margin-left: -10px; }
+}
+/* ---- free workspace: name, email and the button on one line when there's room ---- */
+.freebox { container-type: inline-size; }
+.free-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@container (min-width: 560px) { .free-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; } }
+@container (max-width: 620px) {
+  table.su, table.su tbody { display: block; }
+  table.su thead { display: none; }
+  table.su tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 14px; border-bottom: 1px solid var(--c-line); }
+  table.su tr:last-child { border-bottom: 0; }
+  table.su td { display: block; padding: 0; border: 0; white-space: normal; }
+  table.su td.wrap { flex: 1 1 100%; }
+  table.su td.su-meta { font-size: 13px; }
+  table.su td.su-meta[data-label]::before { content: attr(data-label) " "; color: var(--c-muted); font-weight: 600; }
+  table.su td.su-acts { flex: 1 1 100%; }
+  table.su .acts { align-items: flex-start; margin-left: -10px; }
+}

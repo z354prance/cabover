@@ -198,6 +198,24 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         audit(op, `${w.slug} status ${w.status} -> ${b.status}`);
         return { ok: true, message: `${w.slug} is now ${b.status}.` };
       }
+      case 'remove-workspace': {
+        // For good: only a closed workspace, never the demo, never while Stripe could still charge them, and only
+        // with the address typed back. Its database, receipts, logins and route go; the address is free again.
+        const w = ws();
+        if (w.slug === 'demo') throw userError('The live demo can’t be removed.', 409);
+        if (w.status !== 'closed') throw userError(`Close ${w.slug} first (Status → Closed). Only closed workspaces can be removed.`, 409);
+        const bill = control.billing(w.id);
+        if (bill && ['active', 'trialing', 'past_due', 'unpaid', 'incomplete'].includes(bill.sub_status))
+          throw userError(`Their Stripe subscription is still ${String(bill.sub_status).replace('_', ' ')}. Cancel it in Stripe first, so they aren’t charged for a workspace that’s gone.`, 409);
+        if (String(b.confirm || '').trim().toLowerCase() !== w.slug) throw userError(`Type ${w.slug} to confirm.`);
+        pool.close(w.id);
+        try { await proxy.remove(w.slug, host(w.slug), site.workspaceUrl(w.slug)); } catch {}
+        control.deleteWorkspaceRecord(w.id);
+        fs.rmSync(control.workspaceDir(w.id), { recursive: true, force: true });
+        sizeCache.at = 0;
+        audit(op, `removed workspace ${w.slug} (${w.name}) for good`);
+        return { ok: true, message: `${w.name} (${w.slug}) is removed. Its address is free again.` };
+      }
       case 'owner-reset': {
         const w = ws(); const acc = accountsFor(pool.get(w));
         const owner = acc.list().find(u => u.role === 'owner' && !u.disabled);

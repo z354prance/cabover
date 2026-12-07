@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
   markPaid(signupId, { customer, subscription }, claimHash, claimUntil) { return this.q.suPaid.run(customer || null, subscription || null, claimHash, claimUntil, signupId).changes > 0; }
   /** The customer finished setup: links the workspace. False if another request got there first. */
   markClaimed(signupId, workspaceId, slug) { return this.q.suClaimed.run(workspaceId, slug, signupId).changes > 0; }
-  deleteWorkspaceRecord(id) { this.db.prepare('DELETE FROM billing WHERE workspace_id=?').run(id); this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
+  deleteWorkspaceRecord(id) { for (const t of ['billing', 'proxy_state']) this.db.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id); this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
   /* ---- operations log (shown in the admin dashboard) ---- */
   addLog(level, msg) {
     this.db.prepare('INSERT INTO ops_log(ts,level,msg) VALUES(?,?,?)').run(Date.now(), level, String(msg).slice(0, 2000));

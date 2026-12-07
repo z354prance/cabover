@@ -106,19 +106,35 @@ async function dashboard() {
   } }, [['active', 'Active'], ['readonly', 'Read-only'], ['closed', 'Closed']].map(([v, l]) => h('option', { value: v, selected: v === w.status }, l)));
   const base = location.hostname.replace(/^admin\./, '');
   const rows = d.workspaces.map(w => {
-    const tr = h('tr', { 'data-q': `${w.slug} ${w.name} ${w.billing?.email || ''}`.toLowerCase() },
-      h('td', { class: 'wrap' }, h('a', { href: `https://${w.slug}.${base}`, target: '_blank', rel: 'noopener' }, w.name), w.slug === 'demo' ? [' ', h('span', { class: 'chip' }, 'demo')] : null,
+    const closed = w.status === 'closed';
+    // Removing for good: only for closed workspaces; asks for the address to be typed back, right in the row.
+    const acts = h('div', { class: 'acts' });
+    const showActs = () => acts.replaceChildren(...[
+      closed ? null : h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'proxy-sync', slug: w.slug }, e.currentTarget) }, 'Re-route'),
+      closed || w.slug === 'demo' ? null : h('button', { type: 'button', class: 'textbtn', onclick: e => { if (confirm(`Email the owner of ${w.slug} a password reset link?`)) act({ action: 'owner-reset', slug: w.slug }, e.currentTarget); } }, 'Reset owner'),
+      closed && w.slug !== 'demo' ? h('button', { type: 'button', class: 'textbtn danger-text', onclick: askRemove }, 'Remove…') : null].filter(Boolean));
+    const askRemove = () => {
+      const typed = h('input', { class: 'small', placeholder: w.slug, 'aria-label': `Type ${w.slug} to confirm`, autocomplete: 'off', spellcheck: 'false' });
+      const go = h('button', { type: 'button', class: 'dangerbtn', disabled: true, onclick: e => act({ action: 'remove-workspace', slug: w.slug, confirm: typed.value }, e.currentTarget) }, 'Remove for good');
+      typed.addEventListener('input', () => { go.disabled = typed.value.trim().toLowerCase() !== w.slug; });
+      acts.replaceChildren(h('div', { class: 'rm-ask' },
+        h('p', {}, h('b', {}, `Remove ${w.name}?`), ` Its records, receipts, sign-ins and address are deleted from this server. Backups keep a copy until they age out. This can’t be undone. Type `, h('code', {}, w.slug), ' to confirm.'),
+        h('div', { class: 'row' }, typed, go, h('button', { type: 'button', class: 'textbtn', onclick: showActs }, 'Cancel'))));
+      typed.focus();
+    };
+    showActs();
+    const tr = h('tr', { 'data-q': `${w.slug} ${w.name} ${w.billing?.email || ''}`.toLowerCase(), class: closed ? 'is-closed' : '' },
+      h('td', { class: 'wrap c-name' }, h('a', { href: `https://${w.slug}.${base}`, target: '_blank', rel: 'noopener' }, w.name), w.slug === 'demo' ? [' ', h('span', { class: 'chip' }, 'demo')] : null,
         h('small', {}, [`${w.slug}.${base}`, w.billing?.email].filter(Boolean).join(' · '))),
-      h('td', {}, w.billing ? h('span', { class: 'state' }, h('span', { class: `lamp ${tone(w.billing.status)}` }), cap(w.billing.status || 'unknown')) : h('span', { class: 'muted' }, '—')),
-      h('td', {}, statusSel(w)),
-      h('td', { class: 'num' }, w.users ?? '—'),
-      h('td', { class: 'num' }, bytes(w.size)),
-      h('td', {}, ago(w.lastChange)),
-      h('td', {}, w.routed === true || (w.routed == null && w.proxy?.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp ok' }), 'Routed')
-        : w.routed === false || (w.proxy && !w.proxy.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp bad' }), 'Missing') : h('span', { class: 'muted' }, '—')),
-      h('td', {}, h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'proxy-sync', slug: w.slug }, e.currentTarget) }, 'Re-route'),
-        w.slug === 'demo' ? null : h('button', { type: 'button', class: 'textbtn', onclick: e => { if (confirm(`Email the owner of ${w.slug} a password reset link?`)) act({ action: 'owner-reset', slug: w.slug }, e.currentTarget); } }, 'Reset owner'))));
+      h('td', { class: 'c-bill', 'data-label': 'Billing' }, w.billing ? h('span', { class: 'state' }, h('span', { class: `lamp ${tone(w.billing.status)}` }), cap(w.billing.status || 'unknown')) : h('span', { class: 'muted' }, '—')),
+      h('td', { class: 'c-status' }, statusSel(w)),
+      h('td', { class: 'c-break', 'aria-hidden': 'true' }),
+      h('td', { class: 'num c-meta', 'data-label': 'Users' }, w.users ?? '—'),
+      h('td', { class: 'num c-meta', 'data-label': 'Data' }, bytes(w.size)),
+      h('td', { class: 'c-meta', 'data-label': 'Changed' }, ago(w.lastChange)),
+      h('td', { class: 'c-meta', 'data-label': 'Route' }, closed ? h('span', { class: 'muted' }, 'Off (closed)') : w.routed === true || (w.routed == null && w.proxy?.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp ok' }), 'Routed')
+        : w.routed === false || (w.proxy && !w.proxy.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp bad' }), 'Missing') : h('span', { class: 'muted' }, closed ? 'Off (closed)' : '—')),
+      h('td', { class: 'c-acts' }, acts));
     return tr;
   });
   const filter = h('input', { type: 'search', class: 'filter', placeholder: 'Find a customer', 'aria-label': 'Find a customer', oninput: e => {
@@ -127,22 +143,22 @@ async function dashboard() {
   } });
   const customers = h('section', { class: 'sec' },
     h('div', { class: 'tablehead' }, h('h2', {}, 'Customers', h('small', {}, `${d.workspaces.length} workspace${d.workspaces.length === 1 ? '' : 's'}`)), d.workspaces.length > 6 ? filter : null),
-    h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
+    h('div', { class: 'box custbox' }, h('table', { class: 'grid cust' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Billing'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Users'), h('th', { class: 'num' }, 'Data'), h('th', {}, 'Last change'), h('th', {}, 'Route'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No workspaces yet.'))))));
 
   const stateOf = s => (s.state === 'ready' ? ['warn', s.source === 'free' ? 'Free, not set up yet' : 'Paid, not set up yet'] : ['ok', `Set up · ${s.slug}`]);
   const done = d.signups.filter(x => x.state === 'claimed').length;
   const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, `${done} finished · paid but unfinished ones at the top · unpaid checkouts aren’t counted`)),
-    h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
+    h('div', { class: 'box custbox' }, h('table', { class: 'grid su' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Started'), h('th', {}, 'State'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, d.signups.length ? [...d.signups].sort((a, b) => (a.state === 'ready') === (b.state === 'ready') ? b.created - a.created : a.state === 'ready' ? -1 : 1).slice(0, 40).map(s => {
         const [t, label] = stateOf(s);
         return h('tr', {},
           h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : s.source === 'free' ? [' ', h('span', { class: 'chip' }, 'free')] : null, h('small', {}, s.email)),
-          h('td', {}, ago(s.created)),
-          h('td', {}, h('span', { class: 'state' }, h('span', { class: `lamp ${t}` }), label)),
-          h('td', {}, h('div', { class: 'acts' }, s.state === 'ready' ? h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new setup link') : null)));
+          h('td', { class: 'su-meta', 'data-label': 'Started' }, ago(s.created)),
+          h('td', { class: 'su-meta' }, h('span', { class: 'state' }, h('span', { class: `lamp ${t}` }), label)),
+          h('td', { class: 'su-acts' }, h('div', { class: 'acts' }, s.state === 'ready' ? h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new setup link') : null)));
       }) : h('tr', {}, h('td', { colspan: 4, class: 'muted' }, 'No sign-ups yet.'))))));
 
   /* the rail: systems */
@@ -167,11 +183,11 @@ async function dashboard() {
   const freeBox = h('section', { class: 'sec' }, h('h2', {}, 'Free workspace'),
     h('div', { class: 'box tools' },
       h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'For a friend, a tester or a partner. No card and never billed. They get an email link to choose their address, username and password.'),
-      freeName, freeEmail,
+      h('div', { class: 'freebox' }, h('div', { class: 'free-row' }, freeName, freeEmail,
       h('button', { type: 'button', onclick: e => {
         if (!freeName.value.trim() || !freeEmail.value.trim()) return toast('Enter the business name and their email.');
         if (confirm(`Give ${freeName.value.trim()} (${freeEmail.value.trim()}) a free Cabover workspace?`)) act({ action: 'free-instance', businessName: freeName.value, email: freeEmail.value }, e.currentTarget);
-      } }, 'Send a free workspace')));
+      } }, 'Send a free workspace')))));
   const tools = h('section', { class: 'sec' }, h('h2', {}, 'Tools'),
     h('div', { class: 'box tools' },
       h('div', { class: 'row' }, testTo, h('button', { type: 'button', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
@@ -228,7 +244,7 @@ function settingsSection(H) {
       h('dt', {}, 'Key'), h('dd', {}, S.stripe.key, h('small', {}, srcNote(F.STRIPE_SECRET_KEY))),
       h('dt', {}, 'Price'), h('dd', {}, S.stripe.priceId || '—'),
       h('dt', {}, 'Webhook'), h('dd', {}, S.stripe.webhook ? `${S.publicUrl}/api/stripe/webhook` : 'not set'),
-      h('dt', {}, 'Last event'), h('dd', {}, H.stripe.lastEvent ? ago(H.stripe.lastEvent) : 'none yet')) : h('p', { class: 'muted' }, 'Paste your Stripe secret key. Cabover makes the product, the $15/month price, the customer portal and the webhook, and saves what it needs. Safe to run again.'),
+      h('dt', {}, 'Last event'), h('dd', {}, H.stripe.lastEvent ? ago(H.stripe.lastEvent) : 'none yet')) : h('p', { class: 'muted small' }, 'Paste your Stripe secret key. Cabover makes the product, the $15/month price, the customer portal and the webhook, and saves what it needs. Safe to run again.'),
     h('form', { class: 'setp-form', onsubmit: e => { e.preventDefault(); if (!key.value.trim()) return toast('Paste the secret key first.');
       if (/_live_/.test(key.value) && !confirm('Connect the LIVE Stripe account? New sign-ups will pay real money.')) return;
       saveSetting({ action: 'stripe-connect', secretKey: key.value.trim() }, e.submitter, sOut); } },
@@ -288,5 +304,5 @@ function settingsSection(H) {
     backupForm, bOut);
 
   return h('section', { class: 'sec' }, h('h2', {}, 'Settings', h('small', {}, S.pendingRestart ? 'saved changes wait for a restart' : 'saved encrypted; they win over the settings file')),
-    h('div', { class: 'setgrid' }, stripeP, emailP, backupP));
+    h('div', { class: 'setwrap' }, h('div', { class: 'setgrid' }, stripeP, emailP, backupP)));
 }

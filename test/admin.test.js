@@ -104,6 +104,25 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   r = await adm.get('/api/overview');
   assert.ok(r.json.log.some(l => /admin boss: acme status active -> readonly/.test(l.msg)), 'actions are logged');
 
+  // Removing a customer for good: only once closed, not while Stripe can still charge them, and only with the address typed back.
+  const gone = s.app.control.create({ slug: 'goner', name: 'Goner Freight' });
+  const fs = require('node:fs');
+  assert.ok(fs.existsSync(s.app.control.workspaceDir(gone.id)));
+  r = await adm.post('/api/action', { action: 'remove-workspace', slug: 'goner', confirm: 'goner' });
+  assert.equal(r.status, 409, 'still open');
+  await adm.post('/api/action', { action: 'set-status', slug: 'goner', status: 'closed' });
+  s.app.control.setBilling(gone.id, { email: 'g@example.test', customer: 'cus_1', subscription: 'sub_1', status: 'active' });
+  r = await adm.post('/api/action', { action: 'remove-workspace', slug: 'goner', confirm: 'goner' });
+  assert.equal(r.status, 409); assert.match(r.json.error, /Cancel it in Stripe first/);
+  s.app.control.setBillingStatus(gone.id, 'canceled');
+  assert.equal((await adm.post('/api/action', { action: 'remove-workspace', slug: 'goner', confirm: 'gone' })).status, 400, 'the address must be typed exactly');
+  r = await adm.post('/api/action', { action: 'remove-workspace', slug: 'goner', confirm: 'goner' });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(s.app.control.bySlug('goner'), null);
+  assert.equal(s.app.control.billing(gone.id), null);
+  assert.ok(!fs.existsSync(s.app.control.workspaceDir(gone.id)), 'its files are gone');
+  assert.ok((await adm.get('/api/overview')).json.log.some(l => /removed workspace goner/.test(l.msg)));
+
   // Sign out, then sign in: password and a fresh code; a reused code is refused.
   await adm.post('/api/logout');
   assert.equal((await adm.get('/api/overview')).status, 401);
