@@ -212,15 +212,49 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       return send(res, 200, { ok: true });
     }
 
+    /* ---- people: invite, roles, switch off, password links (admins; only owners touch owners) ---- */
+    const linkBase = () => trustedBase(record) || `${isHttps(req) ? 'https' : 'http'}://${req.headers.host}`;
+    const sendLink = (u, token, invite) => {
+      const to = acc.emailOf(u.id), base = trustedBase(record); // emails only ever use the configured address
+      if (!to || !mailer.enabled || !base) return false;
+      const link = `${base}/reset?t=${token}${invite ? '&w=1' : ''}`;
+      mail(to, invite ? `You’re invited to ${record.name} on Cabover` : `Choose a new Cabover password`,
+        invite ? `${user.displayName} added you to ${record.name} on Cabover.\n\nYour username: ${u.username}\n\nChoose your password here (the link works once, for 7 days):\n${link}\n\nCabover`
+          : `${user.displayName} sent you a link to choose a new password for ${u.username} at ${record.name}.\n\nThe link works once, for 24 hours:\n${link}\n\nIf you didn’t expect this, you can ignore it.\n\nCabover`);
+      return true;
+    };
     if (route === '/api/users') {
       need('admin');
-      if (method === 'GET') return send(res, 200, { users: acc.list(), roles: ROLES });
+      if (method === 'GET') return send(res, 200, { users: acc.list().map(u => ({ ...u, email: acc.emailOf(u.id) })), roles: ROLES, me: user.id, emailOn: mailer.enabled && !!trustedBase(record) });
       if (method === 'POST') {
         writable();
         const b = await readJSON(req);
         if (b.role === 'owner') need('owner');
-        return send(res, 200, { user: acc.create(b) });
+        if (b.password) return send(res, 200, { user: acc.create(b) });
+        const { user: u, token: t } = acc.invite(b);
+        if (b.email) { try { acc.setEmail(u.id, b.email); } catch (e) { acc.update(user, u.id, { disabled: true }); throw e; } }
+        const emailed = sendLink(u, t, true);
+        control.addLog('info', `${record.slug}: ${user.username} invited ${u.username} (${u.role})`);
+        return send(res, 200, { user: acc.list().find(x => x.id === u.id), link: `${linkBase()}/reset?t=${t}&w=1`, emailed });
       }
+    }
+    const userMatch = route.match(/^\/api\/users\/([a-f0-9]{18})(\/link)?$/);
+    if (userMatch) {
+      need('admin'); writable();
+      const target = acc.list().find(x => x.id === userMatch[1]);
+      if (!target) return send(res, 404, { error: 'That person isn’t here.' });
+      if (method === 'PATCH' && !userMatch[2]) {
+        const b = await readJSON(req);
+        return send(res, 200, { user: acc.update(user, target.id, { role: b.role, disabled: b.disabled, displayName: b.displayName }) });
+      }
+      if (method === 'POST' && userMatch[2]) {
+        if (target.role === 'owner' && user.role !== 'owner') return send(res, 403, { error: 'Only an owner can change an owner.' });
+        if (target.disabled) return send(res, 409, { error: 'Switch them back on first.' });
+        const invite = target.invited, t = acc.issueReset(target.id, invite ? 7 * 864e5 : 864e5);
+        const emailed = sendLink(target, t, invite);
+        return send(res, 200, { link: `${linkBase()}/reset?t=${t}${invite ? '&w=1' : ''}`, emailed, hours: invite ? 168 : 24 });
+      }
+      return send(res, 405, { error: 'Not allowed.' });
     }
 
     if (method === 'POST' && route === '/api/billing/portal') {

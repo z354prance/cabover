@@ -1,7 +1,7 @@
 // The app's screens. Each takes the app context and returns an element.
 import { h, icon, money, moneyK, signed, num, fmtDate, fmtLong, today, daysUntil, MONTHS, toast, field } from './ui.mjs';
 import { store, load, saveMeta } from './store.mjs';
-import { post } from './api.mjs';
+import { post, api } from './api.mjs';
 import * as C from './calc.mjs';
 
 const D = () => store.data;
@@ -247,6 +247,7 @@ export function settings(ctx) {
     h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of your reports.'), co),
   ];
   const bill = cards.billingCard(); if (bill) sections.push(bill);
+  if (ctx.isAdmin) sections.push(peopleCard(ctx));
   if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
   sections.push(cards.emailCard(), cards.passwordCard());
   sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
@@ -254,6 +255,77 @@ export function settings(ctx) {
   const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
   if (ctx.isAdmin) cards.brandingCard().then(b => root.insertBefore(b, root.children[2] || null));
   return root;
+}
+
+const ROLE_INFO = {
+  owner: ['Owner', 'Everything, including billing and people'],
+  admin: ['Admin', 'Everything but billing; manages people'],
+  member: ['Member', 'Adds and edits entries'],
+  viewer: ['Viewer', 'Sees everything, changes nothing'],
+};
+
+/** Who can use this business's Cabover: invite, change roles, switch off, send a password link. */
+function peopleCard(ctx) {
+  const list = h('div', { class: 'people' });
+  const out = h('div', { 'aria-live': 'polite' });
+  const card = h('section', { class: 'card' }, h('h2', {}, 'People'), list);
+  const showLink = (who, r, verb) => out.replaceChildren(h('div', { class: 'linkbox' },
+    h('p', { style: 'margin:0' }, r.emailed ? `Emailed ${who} a link to ${verb}. You can also send it yourself:` : `Send ${who} this link to ${verb}. It works once, for ${r.hours === 24 ? '24 hours' : '7 days'}:`),
+    h('input', { value: r.link, readonly: true, 'aria-label': 'Link', onfocus: e => e.target.select() }),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'quiet', onclick: async e => { try { await navigator.clipboard.writeText(r.link); e.target.textContent = 'Copied'; } catch { e.target.previousSibling?.focus?.(); } } }, 'Copy link'),
+      navigator.share ? h('button', { type: 'button', class: 'quiet', onclick: () => navigator.share({ text: `Your Cabover link for ${ctx.session.workspace.name}: ${r.link}` }).catch(() => {}) }, 'Share…') : null),
+    h('p', { class: 'muted', style: 'margin:0' }, 'Anyone with the link can set the password, so send it only to them.')));
+
+  async function refresh() {
+    let d;
+    try { d = await api('/api/users'); } catch (x) { list.replaceChildren(h('p', { class: 'error' }, x.message)); return; }
+    const amOwner = ctx.session.user.role === 'owner';
+    const roles = d.roles.slice().reverse().filter(r => r !== 'owner' || amOwner);
+    list.replaceChildren(...d.users.map(u => {
+      const me = u.id === d.me, locked = me || (u.role === 'owner' && !amOwner) || !ctx.canWrite;
+      const err = h('p', { class: 'error', role: 'alert', style: 'margin:0' });
+      const change = async body => { err.textContent = ''; try { await post(`/api/users/${u.id}`, body, 'PATCH'); refresh(); } catch (x) { err.textContent = x.message; refresh(); } };
+      const roleSel = h('select', { 'aria-label': `Role for ${u.displayName}`, disabled: locked, onchange: e => change({ role: e.target.value }) },
+        (locked && !roles.includes(u.role) ? [u.role, ...roles] : roles).map(r => h('option', { value: r, selected: r === u.role }, ROLE_INFO[r][0])));
+      const tags = [me ? 'you' : '', u.invited ? 'hasn’t signed in yet' : '', u.disabled ? 'switched off' : ''].filter(Boolean);
+      return h('div', { class: `person${u.disabled ? ' off' : ''}` },
+        h('div', { class: 'pwho' }, h('b', {}, u.displayName), h('span', { class: 'muted' }, [`@${u.username}`, u.email, ...tags].filter(Boolean).join(' · '))),
+        h('div', { class: 'row' }, roleSel,
+          locked ? null : h('button', { type: 'button', class: 'quiet small-btn', disabled: u.disabled, onclick: async () => {
+            try { showLink(u.displayName, await post(`/api/users/${u.id}/link`, {}), u.invited ? 'choose a password' : 'choose a new password'); } catch (x) { err.textContent = x.message; }
+          } }, u.invited ? 'New invite link' : 'Password link'),
+          locked ? null : h('button', { type: 'button', class: 'quiet small-btn', onclick: () => change({ disabled: !u.disabled }) }, u.disabled ? 'Switch on' : 'Switch off')),
+        err);
+    }));
+  }
+
+  // Inviting someone: they choose their own password from the link.
+  const roleOpts = Object.keys(ROLE_INFO).reverse().filter(r => r !== 'owner' || ctx.session.user.role === 'owner');
+  const form = h('form', { class: 'invite' },
+    h('h3', { style: 'margin:0' }, 'Add someone'),
+    h('div', { class: 'row' },
+      field('Name', h('input', { name: 'displayName', required: true, maxlength: 60, autocomplete: 'off' })),
+      field('Username', h('input', { name: 'username', required: true, maxlength: 40, autocapitalize: 'none', autocomplete: 'off', pattern: '[a-z0-9][a-z0-9._\\-]{1,39}', title: 'Lowercase letters, numbers, dots, dashes or underscores' }))),
+    h('div', { class: 'row' },
+      h('label', {}, 'Role', h('select', { name: 'role' }, roleOpts.map(r => h('option', { value: r, selected: r === 'member' }, `${ROLE_INFO[r][0]}: ${ROLE_INFO[r][1]}`)))),
+      field('Email (optional)', h('input', { name: 'email', type: 'email', maxlength: 200, autocomplete: 'off' }))),
+    h('p', { class: 'error', role: 'alert', style: 'margin:0' }),
+    h('button', { type: 'submit', disabled: !ctx.canWrite }, 'Add and get their link'));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = form.querySelector('.error'); err.textContent = '';
+    const d = Object.fromEntries(new FormData(form));
+    try {
+      const r = await post('/api/users', { ...d, username: d.username.trim().toLowerCase() });
+      form.reset();
+      showLink(r.user.displayName, { ...r, hours: 168 }, 'choose a password and sign in');
+      refresh();
+    } catch (x) { err.textContent = x.message; }
+  });
+  card.append(out, form);
+  refresh();
+  return card;
 }
 
 function yourDataCard(ctx) {

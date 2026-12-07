@@ -31,6 +31,9 @@ INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
     const cols = this.db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
     if (!cols.includes('email_hash')) this.db.exec('ALTER TABLE users ADD COLUMN email_hash TEXT; ALTER TABLE users ADD COLUMN email_enc BLOB; CREATE INDEX IF NOT EXISTS users_email ON users(email_hash);');
     this.db.exec("UPDATE meta SET value='2' WHERE key='schema' AND value='1'");
+    // Schema 3: people added by invitation who haven't chosen a password yet.
+    if (!cols.includes('invited')) this.db.exec('ALTER TABLE users ADD COLUMN invited INTEGER NOT NULL DEFAULT 0');
+    this.db.exec("UPDATE meta SET value='3' WHERE key='schema' AND value='2'");
     this.q = {
       get: this.db.prepare('SELECT data FROM docs WHERE path=?'),
       list: this.db.prepare('SELECT id, path, data FROM docs WHERE coll=? ORDER BY id'),

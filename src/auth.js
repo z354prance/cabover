@@ -42,7 +42,7 @@ class Accounts {
       count: db.prepare('SELECT COUNT(*) AS n FROM users'),
       byName: db.prepare('SELECT * FROM users WHERE username=?'),
       byId: db.prepare('SELECT * FROM users WHERE id=?'),
-      all: db.prepare('SELECT id, username, display_name, role, disabled, created FROM users ORDER BY created'),
+      all: db.prepare('SELECT id, username, display_name, role, disabled, created, email_enc, invited FROM users ORDER BY created'),
       add: db.prepare('INSERT INTO users(id,username,display_name,role,pw_hash,created) VALUES(?,?,?,?,?,?)'),
       setPw: db.prepare('UPDATE users SET pw_hash=? WHERE id=?'),
       sesAdd: db.prepare('INSERT INTO sessions(token_hash,user_id,created,expires,agent) VALUES(?,?,?,?,?)'),
@@ -58,6 +58,11 @@ class Accounts {
       rsGet: db.prepare('SELECT * FROM resets WHERE token_hash=?'),
       rsDelUser: db.prepare('DELETE FROM resets WHERE user_id=?'),
       rsPurge: db.prepare('DELETE FROM resets WHERE expires<?'),
+      setRole: db.prepare('UPDATE users SET role=? WHERE id=?'),
+      setDisabled: db.prepare('UPDATE users SET disabled=? WHERE id=?'),
+      setName: db.prepare('UPDATE users SET display_name=? WHERE id=?'),
+      setInvited: db.prepare('UPDATE users SET invited=? WHERE id=?'),
+      activeOwners: db.prepare("SELECT COUNT(*) AS n FROM users WHERE role='owner' AND disabled=0"),
     };
   }
 
@@ -74,6 +79,46 @@ class Accounts {
     const id = crypto.randomBytes(9).toString('hex');
     this.q.add.run(id, username, name, role, hashPassword(password), Date.now());
     return publicUser(this.q.byId.get(id));
+  }
+
+  /**
+   * Adds someone without a password: they choose their own from a one-time link (returned, valid 7 days).
+   * Nobody else ever sees or sets their password.
+   */
+  invite({ username, displayName, role }) {
+    const u = this.create({ username, displayName, role, password: randomToken(24) + 'Aa1!' });
+    this.q.setInvited.run(1, u.id);
+    return { user: publicUser(this.q.byId.get(u.id)), token: this.issueReset(u.id, 7 * 864e5) };
+  }
+
+  /**
+   * Changes someone's role, name or on/off switch. `actor` is the signed-in user making the change.
+   * Admins manage everyone but owners; only owners touch owners. Nobody changes their own role or switches
+   * themselves off, and there is always at least one active owner.
+   */
+  update(actor, id, { role, disabled, displayName } = {}) {
+    const u = this.q.byId.get(String(id || ''));
+    if (!u) throw userError('That person isn’t here.', 404);
+    const self = u.id === actor.id;
+    if ((u.role === 'owner' || role === 'owner') && actor.role !== 'owner') throw userError('Only an owner can change an owner.', 403);
+    if (role !== undefined && role !== u.role) {
+      if (!ROLES.includes(role)) throw userError('Unknown role.');
+      if (self) throw userError('You can’t change your own role. Ask another owner or admin.', 409);
+    }
+    if (disabled !== undefined && !!disabled !== !!u.disabled && self) throw userError('You can’t switch yourself off.', 409);
+    const losingOwner = u.role === 'owner' && !u.disabled && ((role !== undefined && role !== 'owner') || disabled === true);
+    if (losingOwner && this.q.activeOwners.get().n <= 1) throw userError('There has to be at least one owner. Make someone else an owner first.', 409);
+    if (displayName !== undefined) {
+      const name = String(displayName).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
+      if (!name) throw userError('Enter a name.');
+      this.q.setName.run(name, u.id);
+    }
+    if (role !== undefined && role !== u.role) this.q.setRole.run(role, u.id);
+    if (disabled !== undefined && !!disabled !== !!u.disabled) {
+      this.q.setDisabled.run(disabled ? 1 : 0, u.id);
+      if (disabled) { this.q.sesDelUser.run(u.id); this.q.rsDelUser.run(u.id); }
+    }
+    return publicUser(this.q.byId.get(u.id));
   }
 
   /** Returns the user if the password is right. Always does the same amount of work. */
@@ -127,10 +172,10 @@ class Accounts {
     const rows = who.includes('@') ? this.q.byEmail.all(sha256(who.toLowerCase())) : [this.q.byName.get(who.toLowerCase())].filter(Boolean);
     return rows.filter(u => !u.disabled && u.email_enc).map(u => ({ user: publicUser(u), email: this.emailOf(u) }));
   }
-  /** A one-time reset token, valid for an hour. Only its hash is stored. */
-  issueReset(userId) {
+  /** A one-time reset token, valid for an hour unless given longer. Only its hash is stored. */
+  issueReset(userId, ttlMs = 3600e3) {
     const token = randomToken(32);
-    this.q.rsAdd.run(sha256(token), userId, Date.now() + 3600e3);
+    this.q.rsAdd.run(sha256(token), userId, Date.now() + ttlMs);
     return token;
   }
   /** Sets a new password from a reset token; signs the user out everywhere and voids their other reset links. */
@@ -138,7 +183,10 @@ class Accounts {
     const r = /^[a-f0-9]{64}$/.test(String(token || '')) ? this.q.rsGet.get(sha256(token)) : null;
     if (!r || r.expires < Date.now()) throw userError('This reset link has expired or was already used. Ask for a new one.', 400);
     const bad = checkPassword(password); if (bad) throw userError(bad);
+    const target = this.q.byId.get(r.user_id);
+    if (!target || target.disabled) throw userError('This reset link has expired or was already used. Ask for a new one.', 400);
     this.q.setPw.run(hashPassword(password), r.user_id);
+    this.q.setInvited.run(0, r.user_id);
     this.q.rsDelUser.run(r.user_id);
     this.q.sesDelUser.run(r.user_id);
     return publicUser(this.q.byId.get(r.user_id));
@@ -162,7 +210,7 @@ class Accounts {
 }
 
 const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created, hasEmail: !!u.email_enc });
+const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created, hasEmail: !!u.email_enc, invited: !!u.invited });
 function userError(message, status = 400) { return Object.assign(new Error(message), { status, expose: true }); }
 
 /* ---------- guessing limits ---------- */

@@ -96,7 +96,7 @@ function showForgot(s) {
 }
 
 function showReset(s) {
-  const token = new URLSearchParams(location.search).get('t') || '';
+  const q = new URLSearchParams(location.search), token = q.get('t') || '', welcome = q.has('w');
   history.replaceState(null, '', '/reset'); // keep the token out of the address bar and history
   const form = h('form', {},
     field('New password (10 characters or more)', { name: 'password', type: 'password', required: true, minlength: 10, autocomplete: 'new-password', autofocus: true }),
@@ -104,11 +104,12 @@ function showReset(s) {
   onSubmit(form, async d => {
     await post('/api/password/reset', { token, password: d.password });
     history.replaceState(null, '', '/');
-    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Password changed'),
-      h('p', { class: 'muted' }, 'Every device was signed out. Sign in with your new password.'),
+    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? 'You’re all set' : 'Password changed'),
+      h('p', { class: 'muted' }, welcome ? 'Sign in with your username and the password you just chose.' : 'Every device was signed out. Sign in with your new password.'),
       h('button', { type: 'button', onclick: () => start() }, 'Sign in')));
   });
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Choose a new password'), h('p', { class: 'muted' }, s.workspace.name), form));
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? `Welcome to ${s.workspace.name}` : 'Choose a new password'),
+    h('p', { class: 'muted' }, welcome ? 'Choose a password to finish setting up your account. Then sign in with your username and this password.' : s.workspace.name), form));
 }
 
 async function showHome(s) {

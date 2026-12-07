@@ -104,11 +104,11 @@ function copyWorkspace(src, record, dataDir) {
     try {
       for (const p of allDocPaths(src)) dst.putDoc(p, src.getDoc(p), { quiet: true });
       for (const k of allSettingKeys(src)) dst.setSetting(k, src.getSetting(k));
-      const cols = 'id, username, display_name, role, pw_hash, disabled, created, email_hash, email_enc';
-      const ins = dst.db.prepare(`INSERT INTO users(${cols}) VALUES(?,?,?,?,?,?,?,?,?)`);
+      const cols = 'id, username, display_name, role, pw_hash, disabled, created, email_hash, email_enc, invited';
+      const ins = dst.db.prepare(`INSERT INTO users(${cols}) VALUES(?,?,?,?,?,?,?,?,?,?)`);
       for (const u of src.db.prepare(`SELECT ${cols} FROM users`).all()) {
         const email = u.email_enc ? seal(dst.key, open(src.key, toBuffer(u.email_enc), `${src.id}:email:${u.id}`), `${dst.id}:email:${u.id}`) : null;
-        ins.run(u.id, u.username, u.display_name, u.role, u.pw_hash, u.disabled, u.created, u.email_hash, email);
+        ins.run(u.id, u.username, u.display_name, u.role, u.pw_hash, u.disabled, u.created, u.email_hash, email, u.invited || 0);
       }
       dst.db.exec('COMMIT');
     } catch (e) { dst.db.exec('ROLLBACK'); throw e; }

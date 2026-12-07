@@ -155,3 +155,17 @@ dialog.sheet::backdrop{background:color-mix(in srgb,var(--c-ink) 55%,transparent
 .morelist a{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 14px;border-bottom:1px solid var(--c-line);color:var(--c-ink);text-decoration:none;font-weight:600}
 .morelist a:last-child{border-bottom:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.people{display:flex;flex-direction:column}
+.person{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 0;border-top:1px solid var(--c-line)}
+.person:first-child{border-top:0}
+.person .pwho{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;flex:1 1 160px}
+.person .pwho span{font-size:13px;overflow-wrap:anywhere}
+.person.off .pwho b{text-decoration:line-through;opacity:.7}
+.person select{min-height:44px}
+.person .error{flex-basis:100%}
+.linkbox{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px dashed var(--c-accent);border-radius:calc(var(--radius) * .6);margin:8px 0}
+.linkbox input{font:inherit;font-size:13px;min-height:44px}
+.invite{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--c-line);padding-top:14px;margin-top:6px}
+.invite .row>label{flex:1 1 200px;min-width:0}
+.invite select{width:100%;max-width:100%;min-width:0}

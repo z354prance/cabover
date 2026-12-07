@@ -27,12 +27,12 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [ ] Read receipt photos to fill in entries; fill the fuel stop from location
 
 ## 3. Accounts, the rest
-- [ ] Users screen: invite, change role, disable, reset
+- [x] People screen: invite with a one-time link, change role, switch off, send a password link
 - [ ] Authenticator-app codes and recovery codes
 - [ ] Passkeys
 
 ## 4. Moving between hosted and self-hosted
-- [ ] Export package: passphrase-locked workspace, start scripts, instructions
+- [x] Export package: start scripts and instructions (a passphrase-locked option is still open)
 - [ ] Desktop executables (Windows, macOS, Linux) built per release
 - [ ] Docker image tarball, compose file and Unraid template in the package
 - [ ] Import a package into a hosted workspace
