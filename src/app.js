@@ -15,7 +15,7 @@ const { createPasskeys } = require('./passkeys');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
-const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes|features|categories|home|carriers))$/;
+const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|studentpay|receipts|meta)\/[A-Za-z0-9_\-.~:@+]{1,200}|meta\/(?:years|fixedTemplate|company|primeCodes|features|categories|home|carriers|maintenance))$/;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 

@@ -11,11 +11,13 @@ export const FEATURES = [
   { id: 'perDiem', name: 'Per diem', note: 'Days on the road and the meal deduction in tax estimates', on: true },
 ];
 export const HOME_CARDS = [
+  { id: 'week', name: 'This week' },
   { id: 'kpis', name: 'Revenue, fuel and costs' },
   { id: 'chart', name: 'What you kept, by month' },
   { id: 'latest', name: 'Latest entries' },
   { id: 'tax', name: 'Tax set-aside' },
   { id: 'receipts', name: 'Receipts to sort' },
+  { id: 'service', name: 'Maintenance coming due' },
 ];
 
 /** Is a feature on? Trainer & students turns itself on once there are student records, unless switched off. */

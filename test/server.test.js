@@ -175,3 +175,13 @@ test('receipt files are encrypted on disk; JSON record backups import', async t 
   assert.equal((await member.post('/api/import/records', backup)).status, 403, 'only the owner imports');
   assert.equal((await web.get('/js/main.mjs')).headers['content-type'], 'text/javascript; charset=utf-8');
 });
+
+test('the offline helper (service worker) is served from the root', async t => {
+  const { start } = require('./helpers');
+  const s = await start({}); t.after(() => s.stop());
+  const r = await s.client().get('/sw.js');
+  assert.equal(r.status, 200);
+  assert.match(r.headers['content-type'], /javascript/);
+  assert.match(r.text, /KEEP_API/);
+  for (const f of ['/js/outbox.mjs', '/js/tools.mjs']) assert.equal((await s.client().get(f)).status, 200, f);
+});

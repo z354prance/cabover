@@ -121,3 +121,84 @@ export function taxes(D, year, settings = {}) {
 export function nextPayment(tax, today) {
   return tax.quarters.find(q => q.due >= today) || null;
 }
+
+/* ---------- the week, a load check, and maintenance ---------- */
+const addDays = (d, k) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + k); return x.toISOString().slice(0, 10); };
+
+/** The Monday–Sunday week holding `day` (YYYY-MM-DD). */
+export function weekOf(day) {
+  const dow = (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7; // Monday = 0
+  const from = addDays(day, -dow);
+  return { from, to: addDays(from, 6) };
+}
+
+/** Only the records dated from..to (inclusive). */
+export function inRange(D, from, to) {
+  const keep = r => r.date && r.date >= from && r.date <= to;
+  return Object.fromEntries(Object.entries(D).map(([k, v]) => [k, Array.isArray(v) ? v.filter(keep) : v]));
+}
+
+/** This week so far against all of last week: what was kept, miles, rate, fuel, and the best-paying load. */
+export function weekSummary(D, today) {
+  const cur = weekOf(today), prev = weekOf(addDays(cur.from, -7));
+  const now = inRange(D, cur.from, today), before = inRange(D, prev.from, prev.to);
+  const idx = byTrip(D);
+  const best = now.trips.map(t => ({ t, c: tripCalc(t, idx) })).filter(x => x.c.rpm != null).sort((a, b) => b.c.rpm - a.c.rpm)[0] || null;
+  const fixedIn = r => r.fixed.length > 0;
+  return { from: cur.from, to: cur.to, prevFrom: prev.from, prevTo: prev.to, now: totals(now), before: totals(before), best, loads: now.trips.length, settled: fixedIn(now) };
+}
+
+/** What this business's loads cost per mile, from its own records: the starting point for a load check. */
+export function costRates(D) {
+  const T = totals(D);
+  const diesel = D.fuel.filter(f => f.type === 'diesel');
+  const gal = diesel.reduce((a, f) => a + n(f.gal), 0), dCost = diesel.reduce((a, f) => a + n(f.cost), 0);
+  const otherFuel = T.fuelLog - dCost; // reefer and DEF
+  return {
+    year: { miles: T.miles, breakEven: T.breakEven },
+    mpg: T.mpg ? Math.round(T.mpg * 10) / 10 : null,
+    price: gal ? Math.round(Math.max(0, dCost - T.disc) / gal * 1000) / 1000 : null, // after fuel discounts
+    running: T.miles ? Math.round((T.exp + otherFuel) / T.miles * 1000) / 1000 : null, // road expenses, reefer, DEF
+    fixed: T.miles ? Math.round((T.fixed + T.stud) / T.miles * 1000) / 1000 : null, // truck, insurance and other weekly costs
+  };
+}
+
+/** Is this load worth it? Pay against fuel, running costs, its share of fixed costs and any extras. */
+export function loadCheck({ pay, loaded, deadhead = 0, extra = 0 }, r) {
+  const miles = n(loaded) + n(deadhead);
+  const gal = n(r.mpg) ? miles / n(r.mpg) : 0;
+  const fuel = gal * n(r.price), running = miles * n(r.running), fixed = miles * n(r.fixed);
+  const costs = fuel + running + fixed + n(extra);
+  return {
+    miles, gal, fuel, running, fixed, extra: n(extra), costs,
+    kept: n(pay) - costs, beforeFixed: n(pay) - costs + fixed,
+    perMile: miles ? n(pay) / miles : null, perLoaded: n(loaded) ? n(pay) / n(loaded) : null,
+    breakEvenPay: costs, breakEvenRate: miles ? costs / miles : null,
+  };
+}
+
+/** The highest odometer reading logged (fuel stops), the truck's current miles as far as Cabover knows. */
+export const lastOdometer = D => D.fuel.reduce((a, f) => Math.max(a, n(f.odo)), 0) || null;
+
+/** Where a service item stands: miles and days left until it's due (negative when overdue). */
+export function serviceDue(item, odo, today) {
+  const miles = n(item.everyMiles) && n(item.lastOdo) && odo ? n(item.lastOdo) + n(item.everyMiles) - odo : null;
+  let days = null;
+  if (n(item.everyMonths) && item.lastDate) {
+    const d = new Date(item.lastDate + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n(item.everyMonths));
+    days = Math.round((d - new Date(today + 'T12:00:00Z')) / 864e5);
+  }
+  const over = (miles != null && miles < 0) || (days != null && days < 0);
+  const soon = !over && ((miles != null && miles <= Math.max(1000, n(item.everyMiles) * 0.1)) || (days != null && days <= 14));
+  return { miles, days, state: over ? 'over' : soon ? 'soon' : miles == null && days == null ? 'unknown' : 'ok' };
+}
+
+/** Starting intervals for a typical over-the-road diesel tractor. Every truck's manual differs: edit to match. */
+export const SERVICE_STARTERS = [
+  { name: 'Oil and filters', everyMiles: 25000, everyMonths: 6 },
+  { name: 'Fuel filters', everyMiles: 50000, everyMonths: 12 },
+  { name: 'Grease the chassis', everyMiles: 15000, everyMonths: 3 },
+  { name: 'Air dryer cartridge', everyMiles: 100000, everyMonths: 12 },
+  { name: 'Annual DOT inspection', everyMonths: 12 },
+  { name: 'Coolant check', everyMiles: 50000, everyMonths: 12 },
+];

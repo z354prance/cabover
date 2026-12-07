@@ -2,13 +2,14 @@
 import { h, icon, sheet, toast, shrinkImage, today } from './ui.mjs';
 import { store, load, live, onChange, save } from './store.mjs';
 import { uploadFile } from './api.mjs';
+import * as outbox from './outbox.mjs';
 import * as screens from './screens.mjs';
 import * as P from './prefs.mjs';
 import * as forms from './forms.mjs';
 
 const NAV = [
   ['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['fuel', 'Fuel', 'fuel'], ['expenses', 'Expenses', 'receipt'],
-  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'], ['reports', 'Reports', 'doc'],
+  ['fixed', 'Truck & fixed costs', 'week'], ['receipts', 'Receipts', 'camera'], ['money', 'Money & taxes', 'money'], ['loadcheck', 'Load check', 'calc'], ['maintenance', 'Maintenance', 'wrench'], ['reports', 'Reports', 'doc'],
 ];
 const TABS = [['', 'Home', 'home'], ['trips', 'Trips', 'truck'], ['+'], ['money', 'Money', 'money'], ['more', 'More', 'more']];
 
@@ -42,8 +43,38 @@ export async function mount(session, cards) {
   // Re-draw on changes, except over a form someone may be typing in.
   onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash) || !mainEl.querySelector('form')) render(); });
   mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
+  signalBar(shell);
   await load();
   live();
+  sendWaiting();
+}
+
+/* ---------- no signal: entries wait on the phone, and go out when it's back ---------- */
+let bar, sending = false;
+function signalBar(shell) {
+  bar = h('div', { class: 'signal-bar', role: 'status', hidden: true });
+  shell.before(bar);
+  const paint = async () => {
+    const n = await outbox.count(), off = navigator.onLine === false;
+    bar.hidden = !off && !n;
+    const waiting = n ? `${n} entr${n === 1 ? 'y' : 'ies'} waiting to send.` : '';
+    bar.replaceChildren(off
+      ? h('span', {}, h('b', {}, 'No signal.'), ' Keep logging: entries are saved on this phone and sent when you’re back online. ', waiting)
+      : h('span', {}, h('b', {}, 'Sending…'), ' ', waiting));
+  };
+  addEventListener('outbox', paint); addEventListener('online', () => { paint(); sendWaiting(); }); addEventListener('offline', paint);
+  setInterval(() => { if (navigator.onLine !== false) sendWaiting(); }, 20e3);
+  paint();
+}
+async function sendWaiting() {
+  if (sending || !(await outbox.count())) return;
+  sending = true;
+  try {
+    const r = await outbox.flush();
+    for (const m of r.dropped) toast(m);
+    if (r.stuck === 'signin') toast('Sign in again to send the entries saved without signal.');
+    if (r.sent) { toast(`Back online: sent ${r.sent} entr${r.sent === 1 ? 'y' : 'ies'}.`); load().catch(() => {}); }
+  } catch { /* try again on the next round */ } finally { sending = false; }
 }
 
 function sideNav() {
@@ -66,7 +97,7 @@ function tabBar() {
 
 function markNav(route) {
   const top = route.split('/')[0];
-  const moreRoutes = ['fuel', 'expenses', 'fixed', 'statements', 'students', 'search', 'receipts', 'reports', 'settings', 'more'];
+  const moreRoutes = ['fuel', 'expenses', 'fixed', 'loadcheck', 'maintenance', 'statements', 'students', 'search', 'receipts', 'reports', 'settings', 'more'];
   for (const a of document.querySelectorAll('[data-route]')) {
     const r = a.dataset.route;
     const on = a.closest('.tabs') ? (r === top || (r === 'more' && moreRoutes.includes(top))) : r === top;
@@ -146,6 +177,7 @@ export function snapReceipt(link) {
       toast('Saving receipt…');
       const f = await uploadFile(await shrinkImage(file));
       const id = await save('receipts', { date: link?.date || today(), asset: f.id, type: f.type, name: f.name, size: f.size, expense: link?.id || '', kind: link?.kind || '', note: '', ts: Date.now() });
+      if (f.queued) { toast('No signal: the receipt is saved on this phone and uploads when you’re back online.'); link?.onSaved?.(id); return; }
       toast('Receipt saved.');
       link?.onSaved?.(id);
       // From the + sheet: show it, with buttons to turn it into a fuel stop or expense (read from the photo).

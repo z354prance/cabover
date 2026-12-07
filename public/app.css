@@ -229,3 +229,21 @@ pre.codes{font-size:16px;margin:0;padding:10px;background:var(--c-bg);border-rad
 /* The live demo's notice above the app. */
 .demo-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 16px;padding:8px 16px;background:var(--c-panel);border-bottom:2px solid var(--c-accent);font-size:14px;text-align:center}
 .demo-bar .button{min-height:36px;padding:6px 14px}
+/* This week, load check, maintenance */
+.week .wkrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.wk{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wk span{font-size:12px;color:var(--c-muted);font-weight:600}
+.wk b{font-size:20px}
+.wk small{font-size:12px;color:var(--c-muted)}
+.hero.neg .big{color:color-mix(in srgb,var(--c-negative) 55%,var(--c-bg))}
+table.ledger tr.sub td{font-weight:600;color:var(--c-muted)}
+.form details summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;color:var(--c-ink)}
+.chip{display:inline-flex;align-items:center;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--c-muted) 14%,var(--c-panel));color:var(--c-muted);white-space:nowrap}
+.chip.ok{background:color-mix(in srgb,var(--c-positive) 14%,var(--c-panel));color:var(--c-positive)}
+.chip.warn{background:color-mix(in srgb,var(--c-chart2) 30%,var(--c-panel));color:var(--c-ink)}
+.chip.bad{background:color-mix(in srgb,var(--c-negative) 14%,var(--c-panel));color:var(--c-negative)}
+.item .ic.bad{background:color-mix(in srgb,var(--c-negative) 14%,var(--c-panel));color:var(--c-negative)}
+.signal-bar{display:flex;justify-content:center;padding:8px 16px;background:color-mix(in srgb,var(--c-chart2) 30%,var(--c-panel));border-bottom:1px solid var(--c-line);font-size:14px;text-align:center}
+.signal-bar[hidden]{display:none}
+.form details summary::before{content:'▸';margin-right:8px;color:var(--c-accent)}
+.form details[open] summary::before{content:'▾'}

@@ -1,5 +1,6 @@
 // One year's records, kept in memory and refreshed live. Paths: years/<year>/<kind>/<id>.
 import { api, post } from './api.mjs';
+import * as outbox from './outbox.mjs';
 
 export const KINDS = ['fuel', 'trips', 'expenses', 'fixed', 'receipts', 'students', 'studentpay'];
 const listeners = new Set();
@@ -18,12 +19,12 @@ const coll = (y, k) => api(`/api/collection?p=${encodeURIComponent(`years/${y}/$
 const doc = p => api(`/api/doc?p=${encodeURIComponent(p)}`).then(r => (r.exists ? r.data : null));
 
 export async function load(year = store.year) {
-  const [lists, settings, template, company, years, features, categories, home, carriers, primeCodes] = await Promise.all([
+  const [lists, settings, template, company, years, features, categories, home, carriers, primeCodes, maintenance] = await Promise.all([
     Promise.all(KINDS.map(k => coll(year, k))),
     doc(`years/${year}/meta/settings`), doc('meta/fixedTemplate'), doc('meta/company'), doc('meta/years'),
-    doc('meta/features'), doc('meta/categories'), doc('meta/home'), doc('meta/carriers'), doc('meta/primeCodes'),
+    doc('meta/features'), doc('meta/categories'), doc('meta/home'), doc('meta/carriers'), doc('meta/primeCodes'), doc('meta/maintenance'),
   ]);
-  store.prefs = { features: features || {}, categories: categories || {}, home: home || {}, carriers: carriers || {}, primeCodes: primeCodes || {} };
+  store.prefs = { features: features || {}, categories: categories || {}, home: home || {}, carriers: carriers || {}, primeCodes: primeCodes || {}, maintenance: maintenance || { items: [] } };
   store.year = String(year);
   KINDS.forEach((k, i) => { store.data[k] = lists[i].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); });
   store.settings = settings || {};
@@ -31,6 +32,7 @@ export async function load(year = store.year) {
   store.company = company || {};
   const now = String(new Date().getFullYear());
   store.years = [...new Set([...(years?.years || []), now, store.year])].sort().reverse();
+  await applyWaiting(year);
   store.loaded = true;
   notify();
 }
@@ -71,7 +73,7 @@ export async function saveMeta(path, data) {
   if (path === 'meta/fixedTemplate') store.template = data;
   else if (path === 'meta/company') store.company = data;
   else if (path.endsWith('/meta/settings')) store.settings = data;
-  else if (/^meta\/(features|categories|home|carriers|primeCodes)$/.test(path)) store.prefs[path.slice(5)] = data;
+  else if (/^meta\/(features|categories|home|carriers|primeCodes|maintenance)$/.test(path)) store.prefs[path.slice(5)] = data;
   notify();
 }
 
@@ -88,4 +90,26 @@ export function live() {
       timer = setTimeout(() => load().catch(() => {}), 400);
     }
   };
+}
+
+/** Shows changes still waiting in the outbox (made without signal) on top of what the server last sent. */
+async function applyWaiting(year) {
+  let waiting = [];
+  try { waiting = await outbox.all(); } catch { return; }
+  for (const it of waiting) {
+    if (it.type !== 'doc') continue;
+    const p = new URLSearchParams(it.url.split('?')[1] || '').get('p') || '';
+    const m = /^years\/(\d{4})\/(\w+)\/(.+)$/.exec(p);
+    let data = null; try { data = it.body ? JSON.parse(it.body) : null; } catch {}
+    if (m && m[1] === String(year) && store.data[m[2]]) {
+      const list = store.data[m[2]].filter(r => r.id !== m[3]);
+      if (it.method === 'PUT' && data) list.push({ ...data, id: m[3] });
+      store.data[m[2]] = list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    } else if (it.method === 'PUT' && data) {
+      if (p === 'meta/fixedTemplate') store.template = data;
+      else if (p === 'meta/company') store.company = data;
+      else if (p === `years/${year}/meta/settings`) store.settings = data;
+      else if (/^meta\/(features|categories|home|carriers|primeCodes|maintenance)$/.test(p)) store.prefs[p.slice(5)] = data;
+    }
+  }
 }

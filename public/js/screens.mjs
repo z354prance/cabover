@@ -5,6 +5,9 @@ import { post, api } from './api.mjs';
 import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
 
+import { serviceAlerts } from './tools.mjs';
+export { loadcheck, maintenance } from './tools.mjs';
+
 const D = () => store.data;
 
 function head(title, sub, ...right) {
@@ -44,6 +47,8 @@ export function home(ctx) {
   const m = C.monthly(d), max = Math.max(1, ...m.map(x => Math.abs(x.net)));
   const lastMonth = isThisYear ? +today().slice(5, 7) - 1 : 11;
   const nothing = !d.trips.length && !d.fuel.length && !d.expenses.length && !d.fixed.length;
+  const service = P.homeShows('service') ? serviceAlerts() : [];
+  const wk = isThisYear && P.homeShows('week') && !nothing ? C.weekSummary(d, today()) : null;
 
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head(isThisYear ? 'This year so far' : `${store.year} at a glance`, ctx.session.workspace.name, yearPicker()),
@@ -57,6 +62,7 @@ export function home(ctx) {
         T.miles ? h('span', {}, h('b', {}, num(T.miles)), ' miles') : null,
         T.mpg ? h('span', {}, h('b', {}, num(T.mpg, 1)), ' mpg') : null),
       h('span', { class: 'bar', 'aria-hidden': 'true' })),
+    wk ? weekCard(ctx, wk) : null,
     !P.homeShows('kpis') ? null : h('section', { class: 'kpis' },
       kpi('Revenue', moneyK(T.rev), T.revPerMile ? money(T.revPerMile, true) + '/mi' : ''),
       kpi('Fuel', moneyK(T.fuel), T.ppg ? money(T.ppg, true) + '/gal' : ''),
@@ -81,9 +87,28 @@ export function home(ctx) {
           h('b', { style: 'font-size:24px' }, next.aside > 0 ? money(next.aside) : 'Nothing to set aside'),
           h('span', { class: 'muted', style: 'font-size:14px' }, next.aside > 0 ? `Set aside by ${fmtLong(next.due)} · ${daysUntil(next.due)} days` : `No profit this quarter so far. Due date: ${fmtLong(next.due)}.`),
           h('a', { href: '#/money' }, 'See how it’s worked out')) : null,
-        (losing.length || loose.length) ? h('section', { class: 'panel' }, h('h2', {}, 'Needs a look'),
+        (losing.length || loose.length || service.length) ? h('section', { class: 'panel' }, h('h2', {}, 'Needs a look'),
+          service.map(({ i, s }) => h('a', { href: '#/maintenance' }, `${i.name}: ${s.state === 'over' ? 'overdue' : 'due soon'}${s.miles != null ? ` (${s.miles < 0 ? num(-s.miles) + ' mi over' : num(s.miles) + ' mi left'})` : ''}`)),
           loose.length ? h('a', { href: '#/receipts' }, `${loose.length} receipt${loose.length > 1 ? 's' : ''} not attached to anything`) : null,
           losing.length ? h('a', { href: '#/trips?sort=worst' }, `${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`) : null) : null)));
+}
+/** This week so far, next to last week. */
+function weekCard(ctx, w) {
+  const a = w.now, b = w.before;
+  const cell = (k, v, sub) => h('div', { class: 'wk' }, h('span', {}, k), h('b', {}, v), sub ? h('small', {}, sub) : null);
+  const vs = (x, y, fmt) => (y ? `last week ${fmt(y)}` : '');
+  return h('section', { class: 'panel week' },
+    h('div', { class: 'pagehead', style: 'align-items:baseline' },
+      h('h2', {}, 'This week'),
+      h('span', { class: 'muted', style: 'font-size:13px' }, `${fmtDate(w.from)} – ${fmtDate(w.to)}`)),
+    !a.rev && !a.costs ? h('p', { class: 'muted', style: 'margin:0' }, `Nothing logged since Monday yet.${b.rev ? ` Last week you kept ${money(b.net)}.` : ''}`) : [
+      h('div', { class: 'wkrow' },
+        cell('Kept so far', money(a.net), b.rev || b.costs ? `last week ${money(b.net)}` : ''),
+        cell('Loads', String(w.loads), a.miles ? `${num(a.miles)} mi` : ''),
+        cell('Per mile', a.revPerMile ? money(a.revPerMile, true) : '—', vs(a.revPerMile, b.revPerMile, v => money(v, true))),
+        cell('Fuel', money(a.fuel), a.mpg ? `${num(a.mpg, 1)} mpg` : '')),
+      w.best ? h('a', { href: `#/edit/trips/${w.best.t.id}`, class: 'muted', style: 'font-size:14px' }, `Best load: ${[w.best.t.pickup, w.best.t.delivery].filter(Boolean).join(' → ') || 'Trip ' + w.best.t.trip} at ${money(w.best.c.rpm, true)}/mi`) : null,
+      !w.settled ? h('span', { class: 'hint', style: 'margin:0' }, 'This week’s fixed costs show up once the settlement week is logged.') : null]);
 }
 const kpi = (k, v, s) => h('div', { class: 'kpi' }, h('span', {}, k), h('b', {}, v), s ? h('small', {}, s) : null);
 
@@ -298,7 +323,7 @@ export function more(ctx) {
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head('More', ctx.session.workspace.name),
     h('nav', { class: 'list morelist', 'aria-label': 'More' },
-      link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'),
+      link('loadcheck', 'calc', 'Is this load worth it?'), link('fuel', 'fuel', 'Fuel'), link('expenses', 'receipt', 'Expenses'), link('fixed', 'week', 'Truck & fixed costs'), link('maintenance', 'wrench', 'Maintenance'),
       P.on('students') ? link('students', 'user', 'Students') : null, link('search', 'search', 'Search'),
       link('receipts', 'camera', 'Receipts'), link('reports', 'doc', 'Reports'), link('settings', 'gear', 'Settings')));
 }

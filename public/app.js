@@ -136,7 +136,15 @@ async function showHome(s) {
   const ledger = await import('/js/main.mjs');
   ledger.mount(s, {
     brandingCard, emailCard: () => emailCard(s.user), passwordCard, securityCard, billingCard: () => billingCard(s),
-    signOut: async () => { await post('/api/logout', {}); location.href = '/'; },
+    signOut: async () => {
+      const { count } = await import('/js/outbox.mjs');
+      const n = await count();
+      if (n && !confirm(`${n} entr${n === 1 ? 'y hasn’t' : 'ies haven’t'} been sent yet (no signal). Signing out now loses ${n === 1 ? 'it' : 'them'}. Sign out anyway?`)) return;
+      await post('/api/logout', {});
+      if (n) indexedDB.deleteDatabase('cabover-outbox');
+      navigator.serviceWorker?.controller?.postMessage('clear');
+      location.href = '/';
+    },
   });
 }
 
@@ -399,4 +407,10 @@ function passwordCard() {
   return h('section', { class: 'card' }, h('h2', {}, 'Your password'), form);
 }
 
-start().catch(e => $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Couldn’t load Cabover'), h('p', { class: 'error' }, e.message))));
+// Keeps the app on the phone so it opens without signal (see /sw.js).
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || /(^|\.)localhost$/.test(location.hostname))) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+start().catch(e => $main.replaceChildren(h('section', { class: 'card narrow' },
+  h('h1', {}, navigator.onLine === false || e instanceof TypeError ? 'No signal' : 'Couldn’t load Cabover'),
+  h('p', { class: 'error' }, navigator.onLine === false || e instanceof TypeError ? 'Cabover needs signal the first time it opens on this device. After that it works offline too.' : e.message),
+  h('button', { type: 'button', onclick: () => location.reload() }, 'Try again'))));

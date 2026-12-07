@@ -5,7 +5,7 @@
 const crypto = require('node:crypto');
 
 const SLUG = 'demo';
-const SEED_VERSION = 2;
+const SEED_VERSION = 3;
 const NAME = 'Red Oak Freight (demo)';
 
 /** A small repeatable random number source, so the sample is the same every time. */
@@ -114,8 +114,19 @@ function createDemo({ config, control, pool, accountsFor, proxy, log }) {
     const want = `${SEED_VERSION}:${year}`;
     if (ws.getSetting('demo_seed') !== want) {
       ws.db.exec("DELETE FROM docs");
+      const rows = sampleYear(year, now);
+      const odo = rows.reduce((a, [p, d]) => (p.includes('/fuel/') && d.odo > a ? d.odo : a), 0);
+      const ago = (days) => new Date(now.getTime() - days * 864e5).toISOString().slice(0, 10);
+      const service = [
+        { id: 'oil', name: 'Oil and filters', everyMiles: 25000, everyMonths: 6, lastOdo: odo - 23400, lastDate: ago(95) },
+        { id: 'grease', name: 'Grease the chassis', everyMiles: 15000, everyMonths: 3, lastOdo: odo - 16100, lastDate: ago(70) },
+        { id: 'fuelf', name: 'Fuel filters', everyMiles: 50000, everyMonths: 12, lastOdo: odo - 31000, lastDate: ago(130) },
+        { id: 'dryer', name: 'Air dryer cartridge', everyMiles: 100000, everyMonths: 12, lastOdo: odo - 41000, lastDate: ago(160) },
+        { id: 'dot', name: 'Annual DOT inspection', everyMonths: 12, lastOdo: null, lastDate: ago(300) },
+      ];
       ws.putMany([
-        ...sampleYear(year, now),
+        ...rows,
+        ['meta/maintenance', { items: service }],
         ['meta/fixedTemplate', { items: TEMPLATE }],
         ['meta/years', { years: [String(year)] }],
         ['meta/company', { name: 'Red Oak Freight', owner: 'Sam Rivera' }],

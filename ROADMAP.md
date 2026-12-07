@@ -28,6 +28,10 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Scanned statements (read on the device; Prime totals still checked)
 - [x] Search (and a Students screen)
 - [x] Read receipt photos into fuel stops and expenses; the state from the phone's location (on the device)
+- [x] Works without signal: the app opens offline, entries and receipt photos wait on the phone and are sent when it's back
+- [x] "Is this load worth it?" load check from the business's own costs
+- [x] Maintenance log counted down from the odometer, with a starter list; due items on Home
+- [x] This week on Home, next to last week
 
 ## 3. Accounts, the rest
 - [x] People screen: invite with a one-time link, change role, switch off, send a password link
