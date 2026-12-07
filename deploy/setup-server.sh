@@ -10,6 +10,7 @@
 #
 # Safe to run again: steps that are already done are skipped. It never prints your mail password.
 set -euo pipefail
+cd /   # the cabover user can't enter the folder this was started from
 
 DOMAIN="${DOMAIN:-cabover.cc}"
 REPO="${REPO:-https://github.com/z354prance/cabover.git}"
@@ -29,7 +30,7 @@ case "${ID:-}:${VERSION_ID%%.*}" in
   *) die "this script is for Debian 13 or Ubuntu 24.04 and newer (found ${PRETTY_NAME:-unknown})." ;;
 esac
 
-as_app() { sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$(id -u "$APP_USER")" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$APP_USER")/bus" "$@"; }
+as_app() { (cd / && sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$(id -u "$APP_USER")" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$APP_USER")/bus" "$@"); }
 
 say "1/8  System updates and basic tools"
 export DEBIAN_FRONTEND=noninteractive
@@ -99,6 +100,7 @@ systemctl restart caddy
 ok "Caddy serves ${DOMAIN}, www.${DOMAIN} and admin.${DOMAIN}; its admin API stays on 127.0.0.1"
 
 say "6/8  Building Cabover (a few minutes the first time)"
+as_app podman system migrate >/dev/null 2>&1 || true   # clears a half-started state from an earlier failed run
 as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
 ok "image built"
 

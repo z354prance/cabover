@@ -3,10 +3,11 @@
 #   sudo bash /home/cabover/cabover/deploy/update.sh            # pull, rebuild, restart
 #   sudo bash /home/cabover/cabover/deploy/update.sh --restart  # just restart (after editing the settings file)
 set -euo pipefail
+cd /   # the cabover user can't enter the folder this was started from
 APP_USER="${APP_USER:-cabover}"
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo."; exit 1; }
 UID_N=$(id -u "$APP_USER"); HOME_DIR=$(getent passwd "$APP_USER" | cut -d: -f6); SRC="$HOME_DIR/cabover"
-as_app() { sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$UID_N" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_N/bus" "$@"; }
+as_app() { (cd / && sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$UID_N" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID_N/bus" "$@"); }
 
 if [ "${1:-}" != "--restart" ]; then
   before=$(as_app git -C "$SRC" rev-parse --short HEAD)
