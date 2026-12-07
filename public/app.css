@@ -359,3 +359,101 @@ main:has(> .card.signin){padding-top:clamp(24px,6vh,72px)}
 .rbtn:hover{border-color:var(--c-muted)}
 .rbtn.seen{color:var(--c-positive);border-color:color-mix(in srgb,var(--c-positive) 45%,var(--c-line))}
 @media (max-width:560px){.rbtn .rlab{display:none}.racts{gap:2px;padding-right:6px}.rbtn{min-width:40px;padding:0 8px}.erow .item .ic{display:none}}
+
+/* ---------- top bar on every page ---------- */
+.app-body{display:flex;flex-direction:column;min-width:0}
+.topbar{position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:8px;padding:10px 16px;background:color-mix(in srgb,var(--c-bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--c-line)}
+.topbar .tb-brand{display:flex;align-items:center;flex:none}
+.topbar .tb-brand img{height:30px;width:auto;max-width:90px;object-fit:contain}
+.tb-search{flex:1 1 auto;min-width:0;max-width:520px;display:flex;align-items:center;gap:10px;min-height:42px;padding:0 12px;border-radius:12px;border:1px solid var(--c-line);background:var(--c-panel);color:var(--c-muted);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.tb-search span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-search kbd{font:600 12px/1 inherit;padding:4px 7px;border:1px solid var(--c-line);border-radius:6px;color:var(--c-muted)}
+.tb-search:hover{border-color:color-mix(in srgb,var(--c-ink) 30%,var(--c-line));color:var(--c-ink)}
+.tb-icon{flex:none;width:42px;height:42px;min-height:42px;padding:0;border-radius:12px;display:flex;align-items:center;justify-content:center;background:transparent;color:var(--c-ink);border:1px solid var(--c-line)}
+.tb-icon:hover{background:var(--c-panel)}
+.tb-year{flex:none;min-height:42px}
+.tb-add{flex:none;display:flex;align-items:center;gap:6px;min-height:42px;padding:0 16px;border-radius:12px;font-weight:700}
+.topbar > .tb-search{margin-right:auto}
+@media (max-width:899px){
+  .topbar{padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top))}
+  .tb-search kbd{display:none}
+  .tb-add{display:none}  /* the round + in the tab bar does this on phones */
+}
+@media (max-width:420px){.tb-search span{font-size:14px}.topbar .tb-brand img{height:26px}}
+@media (min-width:900px){
+  .topbar{padding:12px clamp(20px,3vw,40px)}
+  .topbar .tb-brand{display:none} /* the side bar already carries the logo */
+  .app-main{padding-top:22px}
+}
+
+/* ---------- the guide ---------- */
+.guide{display:flex;flex-direction:column;gap:8px}
+.guide details{border:1px solid var(--c-line);border-radius:14px;background:var(--c-panel)}
+.guide summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:700;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.guide summary::-webkit-details-marker{display:none}
+.guide summary::after{content:'+';font-size:20px;font-weight:400;color:var(--c-muted)}
+.guide details[open] summary::after{content:'–'}
+.guide .gbody{padding:0 16px 14px;font-size:15px;line-height:1.55}
+.guide .gbody p{margin:0 0 10px}
+.guide .gbody ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+
+/* ---------- settings ---------- */
+.settings{display:flex;flex-direction:column;gap:16px;max-width:1100px}
+.set-who{display:flex;align-items:center;gap:14px;padding:14px 18px;border:1px solid var(--c-line);border-radius:var(--radius);background:var(--c-panel)}
+.set-who > div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.set-who b{font-size:17px}
+.set-who small{color:var(--c-muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-av{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--c-accent);color:var(--c-accent-ink,#fff);font-weight:800;font-size:19px}
+.set-layout{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
+.set-nav{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
+.set-nav::-webkit-scrollbar{display:none}
+.set-nav a{flex:none;display:flex;align-items:center;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--c-line);background:var(--c-panel);color:var(--c-ink);text-decoration:none;font-size:15px}
+.set-nav a small{display:none}
+.set-nav a[aria-current=page]{background:var(--c-ink);color:var(--c-bg);border-color:var(--c-ink)}
+.set-body{display:flex;flex-direction:column;gap:14px;min-width:0}
+.set-title{display:none}
+.settings .card > h2{margin:0 0 4px;font-size:19px;letter-spacing:-.005em}
+.settings .card > h2 + p.muted{margin:0 0 16px;font-size:14px;max-width:62ch}
+.settings .card h3{font-size:15px;margin:18px 0 8px}
+.set-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:14px;margin-top:4px;border-top:1px solid var(--c-line)}
+.set-foot button:disabled{opacity:.45}
+.set-add{margin-top:10px;max-width:420px}
+.set-add input{flex:1;min-width:0}
+.switches.two-col{display:grid;grid-template-columns:1fr;column-gap:28px}
+.switches.two-col .switch-row:nth-child(2){border-top:1px solid var(--c-line)}
+@media (min-width:640px){.switches.two-col{grid-template-columns:1fr 1fr}.switches.two-col .switch-row:nth-child(2){border-top:0}}
+/* checkboxes in settings rows become switches */
+.switch-row input[type=checkbox]{appearance:none;-webkit-appearance:none;width:46px;height:28px;border-radius:999px;background:color-mix(in srgb,var(--c-ink) 18%,var(--c-panel));position:relative;cursor:pointer;transition:background .15s;margin:0}
+.switch-row input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}
+.switch-row input[type=checkbox]:checked{background:var(--c-accent)}
+.switch-row input[type=checkbox]:checked::after{transform:translateX(18px)}
+.switch-row input[type=checkbox]:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
+.switch-row input[type=checkbox]:disabled{opacity:.5;cursor:default}
+.switch-row{cursor:pointer}
+@media (prefers-reduced-motion:reduce){.switch-row input[type=checkbox],.switch-row input[type=checkbox]::after{transition:none}}
+/* file pickers match the buttons */
+input[type=file]{font:inherit;font-size:14px;color:var(--c-muted);max-width:100%}
+input[type=file]::file-selector-button{font:inherit;font-weight:600;font-size:14px;min-height:40px;padding:0 14px;margin-right:10px;border-radius:10px;border:1px solid var(--c-line);background:var(--c-bg);color:var(--c-ink);cursor:pointer}
+@media (min-width:900px){
+  .set-layout{grid-template-columns:250px minmax(0,1fr);gap:28px}
+  .set-nav{flex-direction:column;gap:2px;margin:0;padding:0;position:sticky;top:90px}
+  .set-nav a{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:0;padding:11px 14px;border-radius:12px;border:0;background:transparent}
+  .set-nav a small{display:block;color:var(--c-muted);font-size:12.5px;line-height:1.35}
+  .set-nav a:hover{background:color-mix(in srgb,var(--c-ink) 6%,transparent)}
+  .set-nav a[aria-current=page]{background:var(--c-panel);color:var(--c-ink);box-shadow:inset 3px 0 0 var(--c-accent);border:0}
+  .set-title{display:block;padding:2px 2px 4px}
+  .set-title h2{margin:0;font-size:22px}
+  .set-title p{margin:2px 0 0;color:var(--c-muted);font-size:14px}
+}
+.switch-row input[type=checkbox]{min-height:0;min-width:0;padding:0;border:0;flex:none}
+.set-foot{justify-content:flex-start}
+.settings .cat-row{gap:0;border:1px solid var(--c-line);border-radius:12px;background:var(--c-bg);overflow:hidden}
+.settings .cat-row input{border:0;background:transparent;border-radius:0}
+.settings .cat-row input:focus-visible{outline:2px solid var(--c-accent);outline-offset:-2px}
+.settings .cat-row button{min-height:44px;border:0;border-radius:0;background:transparent;color:var(--c-muted);font-size:13px;font-weight:600;padding:0 14px}
+.settings .cat-row button:hover{color:var(--c-ink);background:color-mix(in srgb,var(--c-ink) 6%,transparent)}
+.settings .cat-row > span.muted{padding:0 8px}
+.settings .cat-row.off{border-style:dashed}
+.settings .card p.muted{font-size:14px}
+.settings .card h3 + p{margin-top:0;font-size:14px;color:var(--c-muted)}
+.settings .card h3{margin-top:20px}

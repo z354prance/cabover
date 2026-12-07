@@ -14,11 +14,9 @@ const D = () => store.data;
 function head(title, sub, ...right) {
   return h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null), h('div', { class: 'row', style: 'gap:8px' }, right));
 }
-function yearPicker() {
-  return h('select', { class: 'pill', 'aria-label': 'Year', onchange: e => load(e.target.value).catch(x => toast(x.message)) },
-    store.years.map(y => h('option', { value: y, selected: y === store.year }, y)));
-}
-const addBtn = (ctx, kind, label) => (ctx.canWrite ? h('button', { type: 'button', onclick: () => ctx.go('new/' + kind) }, '+ ' + label) : null);
+// The year and the Add button live in the bar at the top of every page now.
+const yearPicker = () => null;
+const addBtn = () => null;
 const empty = msg => h('div', { class: 'empty' }, msg);
 
 function entryRow(ctx, kind, r) {
@@ -334,41 +332,59 @@ export function more(ctx) {
 }
 
 /* ---------------- Settings ---------------- */
-export function settings(ctx) {
-  const c = store.company || {};
-  const co = h('form', { class: 'form', style: 'max-width:none' },
-    h('div', { class: 'two' },
-      field('Business name', h('input', { name: 'name', value: c.name || ctx.session.workspace.name, maxlength: 80 })),
-      field('Phone', h('input', { name: 'phone', value: c.phone || '', autocomplete: 'tel' }))),
-    h('div', { class: 'two' }, field('USDOT number', h('input', { name: 'usdot', value: c.usdot || '', inputmode: 'numeric' })), field('MC number', h('input', { name: 'mc', value: c.mc || '' }))),
-    field('Address', h('input', { name: 'address', value: c.address || '', autocomplete: 'street-address' })),
-    field('Email on reports', h('input', { name: 'email', value: c.email || '', type: 'email' })),
-    ctx.canWrite ? h('div', { class: 'actions' }, h('button', { type: 'submit' }, 'Save business details')) : null);
-  co.addEventListener('submit', async e => {
-    e.preventDefault();
-    try { await saveMeta('meta/company', Object.fromEntries(new FormData(co))); toast('Saved.'); } catch (x) { toast(x.message); }
-  });
+const SET_TABS = [
+  ['business', 'Business', 'Details on your reports, your logo and colours'],
+  ['run', 'How you run', 'Features, expense categories and what Home shows'],
+  ['people', 'People', 'Who can sign in, and what they can do'],
+  ['account', 'Your sign-in', 'Email, password, authenticator and passkeys'],
+  ['data', 'Your data', 'Backups, importing records and updates'],
+];
+export function settings(ctx, q = {}) {
+  const tabs = SET_TABS.filter(([id]) => (id !== 'people' || ctx.isAdmin) && (id !== 'data' || ctx.isOwner || (ctx.isAdmin && ctx.session.workspace.mode === 'selfhost')));
+  const tab = tabs.some(t => t[0] === q.s) ? q.s : tabs[0][0];
   const cards = ctx.cards;
-  const sections = [
-    h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of your reports.'), co),
-  ];
-  const bill = cards.billingCard(); if (bill) sections.push(bill);
-  if (ctx.isAdmin) sections.push(howYouRunCard(ctx), peopleCard(ctx));
-  if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
-  if (ctx.isAdmin && ctx.session.workspace.mode === 'selfhost') sections.push(updatesCard());
-  sections.push(cards.emailCard(), cards.passwordCard());
-  const secSlot = h('div'); sections.push(secSlot);
-  cards.securityCard().then(c => secSlot.replaceWith(c)).catch(() => secSlot.remove());
-  sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
-    h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out')));
-  const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
-  if (ctx.isAdmin) cards.brandingCard().then(b => root.insertBefore(b, root.children[2] || null));
-  return root;
+  const slot = (promise) => { const el = h('div'); promise.then(c => el.replaceWith(c)).catch(() => el.remove()); return el; };
+  let body = [];
+  if (tab === 'business') {
+    const c = store.company || {};
+    const save = h('button', { type: 'submit', disabled: true }, 'Save business details');
+    const co = h('form', { class: 'form', style: 'max-width:none', oninput: () => { save.disabled = false; } },
+      h('div', { class: 'two' },
+        field('Business name', h('input', { name: 'name', value: c.name || ctx.session.workspace.name, maxlength: 80 })),
+        field('Phone', h('input', { name: 'phone', value: c.phone || '', autocomplete: 'tel', type: 'tel' }))),
+      h('div', { class: 'two' }, field('USDOT number', h('input', { name: 'usdot', value: c.usdot || '', inputmode: 'numeric' })), field('MC number', h('input', { name: 'mc', value: c.mc || '' }))),
+      field('Address', h('input', { name: 'address', value: c.address || '', autocomplete: 'street-address' })),
+      field('Email on reports', h('input', { name: 'email', value: c.email || '', type: 'email' })),
+      ctx.canWrite ? h('div', { class: 'set-foot' }, save) : null);
+    if (!ctx.canWrite) for (const el of co.elements) el.disabled = true;
+    co.addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await saveMeta('meta/company', Object.fromEntries(new FormData(co))); save.disabled = true; toast('Business details saved.'); } catch (x) { toast(x.message); }
+    });
+    body = [h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of every report and the tax package.'), co),
+      ctx.isAdmin ? slot(cards.brandingCard()) : null, cards.billingCard()];
+  } else if (tab === 'run') body = howYouRunCards(ctx);
+  else if (tab === 'people') body = [peopleCard(ctx)];
+  else if (tab === 'account') body = [cards.emailCard(), cards.passwordCard(), slot(cards.securityCard())];
+  else if (tab === 'data') body = [ctx.isOwner ? yourDataCard(ctx) : null, ctx.isOwner ? importCard(ctx) : null, ctx.isAdmin && ctx.session.workspace.mode === 'selfhost' ? updatesCard() : null];
+  const u = ctx.session.user, role = ROLE_INFO[u.role]?.[0] || u.role;
+  const who = h('div', { class: 'set-who' },
+    h('span', { class: 'set-av', 'aria-hidden': 'true' }, (u.name || u.username).trim().slice(0, 1).toUpperCase()),
+    h('div', {}, h('b', {}, u.name || u.username), h('small', {}, `@${u.username} · ${role} of ${ctx.session.workspace.name}`)),
+    h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out'));
+  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings sections' }, tabs.map(([id, label, note]) =>
+    h('a', { href: `#/settings?s=${id}`, 'aria-current': id === tab ? 'page' : null }, h('b', {}, label), h('small', {}, note))));
+  const cur = tabs.find(t => t[0] === tab);
+  return h('div', { class: 'settings' },
+    h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, 'Settings'))),
+    who,
+    h('div', { class: 'set-layout' }, nav,
+      h('div', { class: 'set-body' }, h('div', { class: 'set-title' }, h('h2', {}, cur[1]), h('p', {}, cur[2])), body)));
 }
 
 /** Features on or off, expense categories (rename, hide, add), and what Home shows. */
-function howYouRunCard(ctx) {
-  const card = h('section', { class: 'card' });
+function howYouRunCards(ctx) {
+  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' });
   const ro = !ctx.canWrite;
   const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
   function paint() {
@@ -394,28 +410,28 @@ function howYouRunCard(ctx) {
         } }, hidden ? 'Show' : mine && !used.has(key) ? 'Remove' : 'Hide'));
     };
     const newCat = h('input', { placeholder: 'New category', maxlength: 40, 'aria-label': 'New category', disabled: ro });
-    card.replaceChildren(h('h2', {}, 'How you run'),
-      h('h3', {}, 'Features'),
-      h('div', { class: 'switches' }, P.FEATURES.map(f => toggle(f.name, f.note, P.on(f.id), v => save('meta/features', { ...feats, [f.id]: v })))),
-      h('h3', {}, 'Expense categories'),
-      h('p', { class: 'muted', style: 'margin:0' }, 'Rename one to fit how you talk about it, hide what you never use, or add your own. Past entries keep their category.'),
+    fc.replaceChildren(h('h2', {}, 'Features'),
+      h('p', { class: 'muted' }, 'Turn on what fits how you run. Off hides the screens and report lines for it; nothing you’ve logged is lost.'),
+      h('div', { class: 'switches' }, P.FEATURES.map(f => toggle(f.name, f.note, P.on(f.id), v => save('meta/features', { ...feats, [f.id]: v }, `${f.name} ${v ? 'on' : 'off'}.`)))));
+    cc.replaceChildren(h('h2', {}, 'Expense categories'),
+      h('p', { class: 'muted' }, 'Rename one to fit how you talk about it, hide what you never use, or add your own. Past entries keep their category.'),
       h('div', { class: 'cats' }, [...P.allCats().filter((k, i, a) => a.indexOf(k) === i && k !== 'Other' && (k !== 'Students' || P.on('students'))), 'Other'].map(catRow)),
-      ro ? null : h('form', { class: 'row', onsubmit: e => {
+      ro ? null : h('form', { class: 'row set-add', onsubmit: e => {
         e.preventDefault();
         const v = newCat.value.trim();
         if (!v) return;
         if (P.allCats().some(k => k.toLowerCase() === v.toLowerCase())) { toast('That category is already there.'); return; }
-        save('meta/categories', { ...cfg, custom: [...cfg.custom, v] }, 'Added.');
-      } }, newCat, h('button', { type: 'submit', class: 'quiet' }, 'Add')),
-      h('h3', {}, 'Home shows'),
-      h('div', { class: 'switches' }, P.HOME_CARDS.map(c => toggle(c.name, '', P.homeShows(c.id), v => {
+        save('meta/categories', { ...cfg, custom: [...cfg.custom, v] }, 'Category added.');
+      } }, newCat, h('button', { type: 'submit', class: 'quiet' }, 'Add category')));
+    hc.replaceChildren(h('h2', {}, 'Home page'),
+      h('p', { class: 'muted' }, '“You keep, after every cost” always stays at the top. Choose what shows under it.'),
+      h('div', { class: 'switches two-col' }, P.HOME_CARDS.map(c => toggle(c.name, '', P.homeShows(c.id), v => {
         const hidden = new Set(home.hidden || []); if (v) hidden.delete(c.id); else hidden.add(c.id);
-        save('meta/home', { ...home, hidden: [...hidden] });
-      }))),
-      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, '“You keep, after every cost” always stays at the top.'));
+        save('meta/home', { ...home, hidden: [...hidden] }, v ? 'Shown on Home.' : 'Hidden from Home.');
+      }))));
   }
   paint();
-  return card;
+  return [fc, cc, hc];
 }
 
 const ROLE_INFO = {
@@ -429,7 +445,7 @@ const ROLE_INFO = {
 function peopleCard(ctx) {
   const list = h('div', { class: 'people' });
   const out = h('div', { 'aria-live': 'polite' });
-  const card = h('section', { class: 'card' }, h('h2', {}, 'People'), list);
+  const card = h('section', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'muted' }, 'Everyone signs in with their own username and password. Viewers can look; members can log; admins can also change settings.'), list);
   const showLink = (who, r, verb) => out.replaceChildren(h('div', { class: 'linkbox' },
     h('p', { style: 'margin:0' }, r.emailed ? `Emailed ${who} a link to ${verb}. You can also send it yourself:` : `Send ${who} this link to ${verb}. It works once, for ${r.hours === 24 ? '24 hours' : '7 days'}:`),
     h('input', { value: r.link, readonly: true, 'aria-label': 'Link', onfocus: e => e.target.select() }),
@@ -528,7 +544,7 @@ function yourDataCard(ctx) {
     finally { btn.disabled = false; }
   } }, 'Restore');
   const dl = (href, label, primary) => h('a', { class: `button${primary ? '' : ' quiet'}`, href, download: '', onclick: () => { out.textContent = 'Preparing your download. Large ones take a minute…'; } }, label);
-  return h('section', { class: 'card' }, h('h2', {}, 'Your data'),
+  return h('section', { class: 'card' }, h('h2', {}, 'Backup and restore'),
     h('p', { class: 'muted' }, 'A backup is one zip with every record and your receipt photos, readable on any computer. It isn’t encrypted, so keep it somewhere private.'),
     h('div', { class: 'row' }, dl('/api/export/data', 'Download a backup', true)),
     h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Restore puts a backup back. Records with the same ID are replaced; nothing else is removed.'),

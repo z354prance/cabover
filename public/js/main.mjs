@@ -29,7 +29,7 @@ export async function mount(session, cards) {
   document.body.classList.add('app-on');
   const shell = h('div', { class: 'app' });
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
-  shell.append(sideNav(), mainEl, tabBar());
+  shell.append(sideNav(), h('div', { class: 'app-body' }, topBar(), mainEl), tabBar());
   document.getElementById('main').replaceWith(shell);
   if (session.demo) shell.before(h('div', { class: 'demo-bar', role: 'note' },
     h('span', {}, h('b', {}, 'Live demo.'), ' A made-up driver’s year to look around in. Nothing here can be changed.'),
@@ -77,6 +77,31 @@ async function sendWaiting() {
   } catch { /* try again on the next round */ } finally { sending = false; }
 }
 
+/* ---------- the bar at the top of every page: search, help, year, add ---------- */
+const ADD_HERE = { fuel: 'new/fuel', trips: 'new/trips', expenses: 'new/expenses', fixed: 'new/fixed', students: 'new/studentpay' };
+function topBar() {
+  const year = h('select', { class: 'pill tb-year', 'aria-label': 'Year', onchange: e => load(e.target.value).catch(x => toast(x.message)) });
+  const paintYears = () => year.replaceChildren(...store.years.map(y => h('option', { value: y, selected: y === store.year }, y)));
+  onChange(paintYears);
+  const add = () => {
+    const here = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
+    if (here === 'receipts') return snapReceipt();
+    if (ADD_HERE[here]) return ctx.go(ADD_HERE[here]);
+    openAdd();
+  };
+  const bar = h('header', { class: 'topbar' },
+    h('a', { href: '#/', class: 'tb-brand', 'aria-label': `${ctx.session.workspace.name} home` }, ctx.session.logo
+      ? h('img', { src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
+      : h('img', { src: '/brand/cabover-icon.svg', alt: '' })),
+    h('button', { type: 'button', class: 'tb-search', onclick: () => ctx.go('search') },
+      icon('search', 18), h('span', {}, 'Search everything'), h('kbd', { 'aria-hidden': 'true' }, '/')),
+    h('button', { type: 'button', class: 'tb-icon', 'aria-label': 'Help: how Cabover works', title: 'Help', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 20)),
+    year,
+    ctx.canWrite ? h('button', { type: 'button', class: 'tb-add', onclick: add }, icon('plus', 18), h('span', {}, 'Add')) : null);
+  paintYears();
+  return bar;
+}
+
 function sideNav() {
   const nav = h('nav', { class: 'side', 'aria-label': 'Main' },
     h('div', { class: 'brand' }, ctx.session.logo
@@ -84,7 +109,6 @@ function sideNav() {
       : h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), h('span', {}, ctx.session.workspace.name)),
     NAV.map(([r, label, ic]) => h('a', { href: '#/' + r, 'data-route': r }, icon(ic, 20), label)),
     P.on('students') ? h('a', { href: '#/students', 'data-route': 'students' }, icon('user', 20), 'Students') : null,
-    h('a', { href: '#/search', 'data-route': 'search' }, icon('search', 20), 'Search'),
     h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
   return nav;
 }

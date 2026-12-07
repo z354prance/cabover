@@ -261,14 +261,14 @@ async function brandingCard() {
 
   const form = h('form', {},
     h('div', { class: 'row' },
-      field('Business name', { name: 'name', value: b.name, maxlength: 60, required: true }),
+      field('Name in the app and on the sign-in page', { name: 'name', value: b.name, maxlength: 60, required: true }),
       field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) })),
     h('h3', {}, 'Look'), presetGrid,
     h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover adjusts it so text stays readable in light and dark mode.'), accentRow,
     h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow), h('label', {}, 'Font', fontSel)),
     warnings,
     h('p', { class: 'error', role: 'alert' }),
-    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save branding'),
+    h('div', { class: 'row set-foot' }, h('button', { type: 'submit' }, 'Save branding'),
       h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
   onSubmit(form, async d => afterSave(await post('/api/branding', { name: d.name, shortName: d.shortName, look }, 'PUT')));
 
@@ -291,7 +291,7 @@ async function brandingCard() {
     adv.append(f2);
   });
 
-  return h('section', { class: 'card' }, h('h2', {}, 'Branding'), logoSection, form, adv);
+  return h('section', { class: 'card' }, h('h2', {}, 'Logo and colours'), h('p', { class: 'muted' }, 'How Cabover looks for everyone in your business, and on your reports.'), logoSection, form, adv);
 }
 
 function emailCard(user) {
@@ -343,7 +343,7 @@ function showCode(s, ticket) {
 
 /** Each person's own sign-in security: authenticator codes, recovery codes and passkeys. */
 async function securityCard() {
-  const card = h('section', { class: 'card' }, h('h2', {}, 'Sign-in security'));
+  const card = h('section', { class: 'card' }, h('h2', {}, 'Sign-in security'), h('p', { class: 'muted' }, 'A second step after your password, so a stolen password isn’t enough on its own.'));
   const out = h('div', { 'aria-live': 'polite' });
   const showCodes = codes => out.replaceChildren(h('div', { class: 'linkbox' },
     h('p', { style: 'margin:0' }, h('b', {}, 'Your recovery codes. '), 'Each works once, if you lose your phone. Save them somewhere safe (a password manager, or printed). They won’t be shown again.'),
@@ -406,7 +406,7 @@ function passwordCard() {
     h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Change password'),
       h('button', { type: 'button', class: 'quiet', onclick: async () => { await post('/api/logout-others', {}); done.textContent = 'Signed out everywhere else.'; } }, 'Sign out other devices'), done));
   onSubmit(form, async d => { await post('/api/password', d); form.reset(); done.textContent = 'Password changed. Other devices were signed out.'; });
-  return h('section', { class: 'card' }, h('h2', {}, 'Your password'), form);
+  return h('section', { class: 'card' }, h('h2', {}, 'Your password'), h('p', { class: 'muted' }, 'Ten characters or more. A short sentence is easy to remember and hard to guess.'), form);
 }
 
 // Keeps the app on the phone so it opens without signal (see /sw.js).

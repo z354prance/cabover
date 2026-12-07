@@ -1,10 +1,10 @@
 // Lets the Cabover app open without signal. Everything is fetched fresh when there's signal (so updates and other
 // people's changes show at once); a copy is kept on the phone for when there isn't. Writes are never cached here:
 // the app's outbox holds those. Signing out clears the copy.
-const CACHE = 'cabover-1';
+const CACHE = 'cabover-2';
 const SHELL = ['/', '/app.js', '/app.css', '/theme.css', '/manifest.webmanifest', '/brand/cabover-logo.svg', '/brand/cabover-icon.svg',
   '/js/main.mjs', '/js/screens.mjs', '/js/forms.mjs', '/js/store.mjs', '/js/api.mjs', '/js/outbox.mjs', '/js/ui.mjs', '/js/calc.mjs',
-  '/js/prefs.mjs', '/js/tools.mjs'];
+  '/js/prefs.mjs', '/js/tools.mjs', '/js/help.mjs', '/js/dash.mjs'];
 // Records and the session are kept so the app can show your numbers offline. Nothing else under /api/.
 const KEEP_API = /^\/api\/(session|collection|doc)$/;
 
