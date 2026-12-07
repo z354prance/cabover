@@ -18,7 +18,7 @@ export function open(ctx, kind, id, q = {}) {
 
 /* ---------- shared pieces ---------- */
 const inp = (name, value, attrs = {}) => h('input', { name, value: value ?? '', ...attrs });
-const money_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'decimal', step: '0.01', min: '0', ...attrs });
+const money_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'decimal', step: '0.01', min: '0', 'data-money': '', ...attrs });
 const miles_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: '0', ...attrs });
 const tripList = () => h('datalist', { id: 'tripnums' }, [...new Set(store.data.trips.map(t => C.tripKey(t.trip)).filter(Boolean))].slice(0, 60).map(t => h('option', { value: t })));
 /** The trip number used most recently on anything (trips, fuel, expenses): new entries start with it. */
@@ -63,9 +63,14 @@ function frame(ctx, kind, rec, body, onSave, opts = {}) {
     if (!armed) { armed = setTimeout(() => { armed = 0; b.textContent = 'Delete'; b.classList.remove('armed'); }, 4000); b.textContent = 'Tap again to delete'; b.classList.add('armed'); return; }
     clearTimeout(armed);
     try {
+      // Its receipt photos stay, back in Receipts to sort; Undo attaches them again.
+      const pics = store.data.receipts.filter(x => x.expense === rec.id);
       await remove(kind, rec);
+      for (const x of pics) await save('receipts', { ...x, expense: '', kind: '' });
       back();
-      toast(`${NOUN[kind]} deleted.`, { label: 'Undo', run: () => save(kind, rec).then(() => toast('Put back.')).catch(x => toast(x.message)) });
+      toast(pics.length ? `${NOUN[kind]} deleted. Its receipt is back in Receipts to sort.` : `${NOUN[kind]} deleted.`, { label: 'Undo', run: async () => {
+        try { await save(kind, rec); for (const x of pics) await save('receipts', x); toast('Put back.'); } catch (x) { toast(x.message); }
+      } });
     } catch (x) { err.textContent = x.message; }
   } }, 'Delete') : null;
   const bar = ro ? h('div', { class: 'formbar' }, h('p', { class: 'muted', style: 'margin:0' }, 'You can look at this but not change it.'))
@@ -83,6 +88,9 @@ function frame(ctx, kind, rec, body, onSave, opts = {}) {
     e.preventDefault(); err.textContent = '';
     for (const b of bar.querySelectorAll('button')) b.disabled = true;
     try {
+      // A slipped finger (an extra zero or three) shouldn't land in the books.
+      const huge = [...form.querySelectorAll('input[data-money]')].find(i => Math.abs(+i.value) >= 1e6);
+      if (huge) { huge.focus(); throw new Error(`${money(+huge.value)} looks like a typo. Check the amount and try again.`); }
       const d = Object.fromEntries(new FormData(form));
       const id = await onSave(d, form);
       if (opts.afterSave) await opts.afterSave(id, d);
@@ -160,11 +168,12 @@ function fuelForm(ctx, rec, q = {}) {
   const types = { ...P.fuelTypes(), ...(type === 'reefer' ? { reefer: C.FUEL_TYPES.reefer } : {}) };
   const seg = h('div', { class: 'seg wide', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
     h('button', { type: 'button', 'aria-pressed': String(k === type), onclick: e => { type = k; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); update(); } }, label)));
-  const gal = money_('gal', r.gal, { class: 'big', step: '0.001', placeholder: '0.0' });
-  const ppg = money_('ppg', r.ppg ?? (r.cost && r.gal ? (r.cost / r.gal).toFixed(3) : ''), { class: 'big', step: '0.001', placeholder: '0.000' });
+  const gal = money_('gal', r.gal, { class: 'big', step: '0.001', placeholder: '0.0', 'data-money': null });
+  const ppg = money_('ppg', r.ppg ?? (r.cost && r.gal ? (r.cost / r.gal).toFixed(3) : ''), { class: 'big', step: '0.001', placeholder: '0.000', 'data-money': null });
   const cost = money_('cost', r.cost, { class: 'big', placeholder: '0.00' });
   // Any two of gallons, price and total work out the third: whichever you typed longest ago is the one filled in.
-  const order = rec ? ['ppg', 'gal', 'cost'] : [];
+  // On an edit the total is the one to work out (change the price or gallons and the total follows); change the total and the price follows.
+  const order = rec ? ['cost', 'ppg', 'gal'] : [];
   const els = { gal, ppg, cost };
   for (const [k, el] of Object.entries(els)) el.addEventListener('input', () => {
     const i = order.indexOf(k); if (i >= 0) order.splice(i, 1); order.push(k);

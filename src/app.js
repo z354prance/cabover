@@ -424,8 +424,9 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         need('admin'); writable();
         const b = await readJSON(req);
         // Either the simple choices (a look, accent, corners, font) or every colour by hand (Advanced).
-        const theme = b.look ? validateTheme(buildTheme({ ...b.look, font: b.look.font || 'system' })) : validateTheme(b.theme);
-        ws.setSetting('theme', theme);
+        // A name-only change (from Business details) leaves the look alone.
+        const theme = b.look ? validateTheme(buildTheme({ ...b.look, font: b.look.font || 'system' })) : b.theme ? validateTheme(b.theme) : validateTheme(ws.getSetting('theme', DEFAULT_THEME));
+        if (b.look || b.theme) ws.setSetting('theme', theme);
         if (b.name) control.rename(record.id, b.name);
         if (b.shortName !== undefined) {
           const sn = String(b.shortName || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12);

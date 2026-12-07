@@ -111,8 +111,12 @@ export function home(ctx) {
 
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, yearPicker()),
-    nothing ? h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
-      h('p', { style: 'margin:0' }, ctx.canWrite ? 'Tap + to log your first fuel stop, trip or expense. Have a backup? Import it in Settings.' : 'Nothing has been logged for this year yet.')) : null,
+    // "Welcome" only for a brand-new business; a new year for an existing one just says it's empty.
+    nothing ? (store.years.filter(y => y !== store.year).length
+      ? h('section', { class: 'panel note' }, h('h2', {}, `Nothing in ${store.year} yet`),
+        h('p', { style: 'margin:0' }, ctx.canWrite ? 'Use + to log a fuel stop, trip or expense. Earlier years are in the year menu at the top.' : 'Earlier years are in the year menu at the top.'))
+      : h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
+        h('p', { style: 'margin:0' }, ctx.canWrite ? 'Use + to log your first fuel stop, trip or expense. Have a backup? Import it in Settings.' : 'Nothing has been logged for this year yet.'))) : null,
     h('section', { class: 'hero' },
       h('span', { class: 'k' }, 'You keep, after every cost'),
       h('span', { class: 'big' }, money(T.net)),
@@ -129,9 +133,10 @@ export function home(ctx) {
       losing.length ? [`${losing.length} trip${losing.length > 1 ? 's' : ''} below your break-even rate`, '#/trips?sort=worst'] : null,
     ].filter(Boolean)),
     !P.homeShows('kpis') || nothing ? null : Dash.minis(d, T, store.year, today()),
-    h('div', { class: 'cols' },
+    // A brand-new year has nothing to list yet; the welcome note above says how to start.
+    nothing ? null : h('div', { class: 'cols' },
       h('div', { style: 'display:flex;flex-direction:column;gap:14px;min-width:0' },
-        !P.homeShows('chart') || nothing ? null : Dash.inOut(d, store.year, today()),
+        !P.homeShows('chart') ? null : Dash.inOut(d, store.year, today()),
         !P.homeShows('latest') ? null : h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
           h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
           h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.')))),
@@ -277,7 +282,6 @@ export function expenses(ctx, q) {
     monthList({ items: list, noun: 'expenses', row: r => entryRow(ctx, 'expenses', r), amount: r => C.n(r.cost), text: r => [P.catLabel(r.cat), r.desc, r.trip, r.cost].join(' ') }));
 }
 
-/** An expense, with its receipt: take a photo or upload one right from the list, or open the one attached. */
 /* ---------------- Search ---------------- */
 let lastQuery = '';
 export function search(ctx, q) {
@@ -342,14 +346,15 @@ export function students(ctx) {
     const ex = d.expenses.filter(e => e.student === s.id).reduce((a, e) => a + C.n(e.cost), 0), tp = p.reduce((a, x) => a + C.n(x.trainingPay), 0);
     const g = w + tx + ex || 1, n = w + tx + ex - tp, on = !s.end || s.end >= t0;
     const ini = (s.name || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-    const dl = (c, label, v) => [h('dt', {}, h('i', { style: `background:${c}` }), label), h('dd', {}, money(v, true))];
+    // Costs read as money out (−), training pay as money in (+), so the lines add up to the figure above.
+    const dl = (c, label, v) => [h('dt', {}, h('i', { style: `background:${c}` }), label), h('dd', { class: v > 0 ? 'in' : '' }, signed(v))];
     return h('button', { type: 'button', class: 'stu', onclick: () => ctx.go(`edit/students/${s.id}`) },
       h('div', { class: 'stu-hd' }, h('span', { class: 'stu-av', 'aria-hidden': 'true' }, ini),
         h('span', { class: 'stu-nm' }, h('b', {}, s.name), h('small', {}, `${s.start ? fmtDate(s.start) : 'Start ?'} – ${s.end ? fmtDate(s.end) : 'now'} · ${p.length} week${p.length === 1 ? '' : 's'}`)),
         h('span', { class: 'stu-pill' + (on ? ' on' : '') }, on ? 'Training' : 'Done')),
       h('div', { class: 'stu-net' }, h('span', {}, n > 0 ? 'Net cost' : 'Training paid you'), h('b', { class: n > 0 ? 'out' : 'in' }, money(Math.abs(n)))),
       h('div', { class: 'split' }, [[w, SC.w], [tx, SC.t], [ex, SC.e]].map(([v, c]) => (v > 0 ? h('i', { style: `width:${v / g * 100}%;background:${c}` }) : null))),
-      h('dl', {}, ...dl(SC.w, 'Wages', w), ...dl(SC.t, 'Taxes, comp & fees', tx), ...dl(SC.e, 'Tagged expenses', ex), ...(tp ? dl(SC.p, 'Training pay', -tp) : [])),
+      h('dl', {}, ...(tp ? dl(SC.p, 'Training pay', tp) : []), ...dl(SC.w, 'Wages', -w), ...dl(SC.t, 'Taxes, comp & fees', -tx), ...(ex ? dl(SC.e, 'Tagged expenses', -ex) : [])),
       s.notes ? h('small', { class: 'stu-note' }, s.notes) : null);
   };
   const list = [...d.students].sort((a, b) => String(b.start || '').localeCompare(String(a.start || '')));
@@ -546,17 +551,25 @@ export function settings(ctx, q = {}) {
     const c = store.company || {};
     const save = h('button', { type: 'submit', disabled: true }, 'Save business details');
     const co = h('form', { class: 'form', style: 'max-width:none', oninput: () => { save.disabled = false; } },
-      h('div', { class: 'two' },
-        field('Business name', h('input', { name: 'name', value: c.name || ctx.session.workspace.name, maxlength: 80 })),
-        field('Phone', h('input', { name: 'phone', value: c.phone || '', autocomplete: 'tel', type: 'tel' }))),
+      field('Business name', h('input', { name: 'name', value: c.name || ctx.session.workspace.name, maxlength: 60, required: true }), ctx.isAdmin ? 'Shown in the app, on the sign-in page and on reports.' : 'Shown in the app and on reports.'),
       h('div', { class: 'two' }, field('USDOT number', h('input', { name: 'usdot', value: c.usdot || '', inputmode: 'numeric' })), field('MC number', h('input', { name: 'mc', value: c.mc || '' }))),
       field('Address', h('input', { name: 'address', value: c.address || '', autocomplete: 'street-address' })),
-      field('Email on reports', h('input', { name: 'email', value: c.email || '', type: 'email' })),
+      h('div', { class: 'two' }, field('Phone', h('input', { name: 'phone', value: c.phone || '', autocomplete: 'tel', type: 'tel' })), field('Email on reports', h('input', { name: 'email', value: c.email || '', type: 'email' }))),
       ctx.canWrite ? h('div', { class: 'set-foot' }, save) : null);
     if (!ctx.canWrite) for (const el of co.elements) el.disabled = true;
     co.addEventListener('submit', async e => {
       e.preventDefault();
-      try { await saveMeta('meta/company', Object.fromEntries(new FormData(co))); save.disabled = true; toast('Business details saved.'); } catch (x) { toast(x.message); }
+      try {
+        const d = Object.fromEntries(new FormData(co));
+        d.name = String(d.name || '').trim() || ctx.session.workspace.name;
+        await saveMeta('meta/company', d);
+        // One name everywhere: admins renaming the business also rename the workspace (sign-in page, page titles).
+        if (ctx.isAdmin && !ctx.demo && d.name !== ctx.session.workspace.name) {
+          const r = await post('/api/branding', { name: d.name }, 'PUT');
+          ctx.session.workspace.name = r.name;
+        }
+        save.disabled = true; toast('Business details saved.');
+      } catch (x) { toast(x.message); }
     });
     body = [h('section', { class: 'card' }, h('h2', {}, 'Business details'), h('p', { class: 'muted' }, 'Printed at the top of every report and the tax package.'), co),
       ctx.isAdmin || ctx.demo ? slot(cards.brandingCard({ demo: ctx.demo })) : null, cards.billingCard()];
@@ -571,6 +584,10 @@ export function settings(ctx, q = {}) {
     ctx.demo ? h('button', { type: 'button', class: 'quiet', onclick: ctx.exitDemo }, 'Exit demo') : h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out'));
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings sections' }, tabs.map(([id, label, note]) =>
     h('a', { href: `#/settings?s=${id}`, 'aria-current': id === tab ? 'page' : null }, h('b', {}, label), h('small', {}, note))));
+  // Phones: the tabs scroll sideways; the right edge fades while there are more, and the open tab is scrolled into view.
+  const edge = () => nav.classList.toggle('end', nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2);
+  nav.addEventListener('scroll', edge, { passive: true });
+  requestAnimationFrame(() => { const a = nav.querySelector('[aria-current]'); if (a && nav.scrollWidth > nav.clientWidth) nav.scrollLeft += a.getBoundingClientRect().left - nav.getBoundingClientRect().left - 16; edge(); });
   const cur = tabs.find(t => t[0] === tab);
   return h('div', { class: 'settings' },
     h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, 'Settings'))),

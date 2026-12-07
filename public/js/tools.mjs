@@ -37,6 +37,14 @@ export function loadcheck(ctx) {
     const d = Object.fromEntries(new FormData(form));
     const L = C.loadCheck(d, d);
     const be = C.n(d.price) / (C.n(d.mpg) || 1) + C.n(d.running) + C.n(d.fixed);
+    // Without a diesel price there's no honest answer: fuel would count as free.
+    if (!C.n(d.price)) {
+      side.replaceChildren(h('section', { class: 'sumcard full' },
+        h('span', { class: 'sum-k' }, 'Break-even on your numbers'),
+        h('b', { class: 'sum-big' }, '—'),
+        h('p', { class: 'sum-note' }, 'Fill in your diesel price and costs a mile under Your costs. Once you log fuel and settlement weeks, Cabover fills these in for you.')));
+      return;
+    }
     if (!C.n(d.pay) || !L.miles) {
       side.replaceChildren(h('section', { class: 'sumcard full' },
         h('span', { class: 'sum-k' }, 'Break-even on your numbers'),

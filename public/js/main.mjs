@@ -52,8 +52,11 @@ export async function mount(session, cards) {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
     e.preventDefault(); ctx.go('search');
   });
-  // Re-draw on changes, except over a form someone may be typing in.
-  onChange(() => { if (!/^#\/(new|edit)\//.test(location.hash) || !mainEl.querySelector('form')) render(); });
+  // Re-draw on changes, except over a form someone may be typing in: an entry form, or any page
+  // (Settings, Load check, Maintenance) where text has been typed and not yet saved.
+  mainEl.addEventListener('input', e => { if (e.target.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]),textarea')) typing = true; });
+  mainEl.addEventListener('submit', () => { typing = false; }, true);
+  onChange(() => { if (typing || (/^#\/(new|edit)\//.test(location.hash) && mainEl.querySelector('form'))) return; render(); });
   mainEl.replaceChildren(h('p', { class: 'muted' }, 'Loading your books…'));
   signalBar(shell);
   await load();
@@ -99,7 +102,7 @@ async function sendWaiting() {
 /* ---------- the bar at the top of every page: search, help, year, add ---------- */
 const ADD_HERE = { fuel: 'new/fuel', trips: 'new/trips', expenses: 'new/expenses', fixed: 'new/fixed', students: 'new/studentpay' };
 function topBar() {
-  const year = h('select', { class: 'pill tb-year', 'aria-label': 'Year', onchange: e => load(e.target.value).catch(x => toast(x.message)) });
+  const year = h('select', { class: 'pill tb-year', 'aria-label': 'Year', onchange: e => load(e.target.value).then(() => { typing = false; render(); }).catch(x => toast(x.message)) });
   const paintYears = () => year.replaceChildren(...store.years.map(y => h('option', { value: y, selected: y === store.year }, y)));
   onChange(paintYears);
   const add = () => {
@@ -183,6 +186,7 @@ function markNav(route) {
   }
 }
 
+let typing = false;
 export function render() {
   if (!ctx || !store.loaded) return;
   const route = location.hash.replace(/^#\/?/, '');
@@ -199,11 +203,12 @@ export function render() {
     console.error(e);
     view = h('section', { class: 'panel' }, h('h1', {}, 'Something went wrong'), h('p', { class: 'error' }, e.message));
   }
+  typing = false;
   const y = scrollY, same = mainEl.dataset.route === path;
   mainEl.dataset.route = path;
   mainEl.replaceChildren(view);
   if (same) scrollTo(0, y); else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
-  document.title = `${titleOf(parts[0])} · ${ctx.session.workspace.name}`;
+  document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
 const titleOf = r => (NAV.find(n => n[0] === (r || ''))?.[1]) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
@@ -233,7 +238,6 @@ function openAdd() {
   });
 }
 
-/** Opens the camera (phones) or a file picker, and saves the receipt to the vault. */
 /** Adds a receipt: from the camera (the default) or, with link.from === 'file', a photo or PDF already on the device. */
 export function snapReceipt(link) {
   const input = h('input', { type: 'file', accept: 'image/*,application/pdf', style: 'display:none' });

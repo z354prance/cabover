@@ -220,7 +220,7 @@ async function brandingCard({ demo = false } = {}) {
   showWarnings(b.warnings);
   const done = h('p', { class: 'ok', 'aria-live': 'polite' });
   const afterSave = r => {
-    showWarnings(r.warnings); done.textContent = 'Saved.'; document.title = r.name;
+    showWarnings(r.warnings); done.textContent = 'Saved.';
     root.removeAttribute('style');
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
   };
@@ -280,7 +280,6 @@ async function brandingCard({ demo = false } = {}) {
 
   const form = h('form', {},
     h('div', { class: 'row' },
-      field('Name in the app and on the sign-in page', { name: 'name', value: b.name, maxlength: 60, required: true }),
       field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) })),
     h('h3', {}, 'Look'), presetGrid,
     h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover adjusts it so text stays readable in light and dark mode.'), accentRow,
@@ -291,7 +290,7 @@ async function brandingCard({ demo = false } = {}) {
       demo ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
         : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
   if (demo) form.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
-  else onSubmit(form, async d => afterSave(await post('/api/branding', { name: d.name, shortName: d.shortName, look }, 'PUT')));
+  else onSubmit(form, async d => afterSave(await post('/api/branding', { shortName: d.shortName, look }, 'PUT')));
 
   /* --- Advanced: every colour by hand --- */
   const adv = h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: every colour'));
@@ -308,7 +307,7 @@ async function brandingCard({ demo = false } = {}) {
     if (demo) f2.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
     else onSubmit(f2, async () => {
       const { look: _drop, ...custom } = theme;
-      afterSave(await post('/api/branding', { name: form.elements.name.value, theme: { ...custom, font: look.font } }, 'PUT'));
+      afterSave(await post('/api/branding', { theme: { ...custom, font: look.font } }, 'PUT'));
     });
     adv.append(f2);
   });
