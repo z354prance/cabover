@@ -56,32 +56,36 @@ async function fakeSmtp({ starttls = false } = {}) {
 
 const until = async (fn, ms = 3000) => { const end = Date.now() + ms; while (!fn() && Date.now() < end) await new Promise(r => setTimeout(r, 20)); return fn(); };
 
-test('sign up, pay, provision, choose a password, get signed in, and billing follows Stripe', async t => {
+test('pay first, then choose address and login; the proxy step runs; billing follows Stripe', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const stripe = await fakeStripe(), smtp = await fakeSmtp();
   const secret = 'whsec_test_secret';
+  // A proxy step that records what it was asked to do.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-proxy-'));
+  const hookLog = path.join(dir, 'calls.txt'), hook = path.join(dir, 'hook.sh');
+  fs.writeFileSync(hook, `#!/bin/sh\necho "$1 $2 $3 $4 $CABOVER_SLUG" >> ${hookLog}\n`, { mode: 0o755 });
+  // And a webhook receiver for the same step.
+  const hooks = [];
+  const hookSrv = http.createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => { hooks.push({ body: b, sig: req.headers['x-cabover-signature'] }); res.end('ok'); }); });
+  await new Promise(r => hookSrv.listen(0, '127.0.0.1', r));
   const s = await start({
     CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', PUBLIC_URL: 'https://cabover.test',
     STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_WEBHOOK_SECRET: secret, STRIPE_PRICE_ID: 'price_15',
     STRIPE_API_BASE: stripe.base, SMTP_URL: `smtp://cabover:mailpass@127.0.0.1:${smtp.port}?insecure=1`, MAIL_FROM: 'Cabover <hello@cabover.test>',
+    PROXY_HOOK_CMD: hook, PROXY_HOOK_URL: `http://127.0.0.1:${hookSrv.address().port}/route`, PROXY_HOOK_SECRET: 'hooksecret',
   });
-  t.after(async () => { await s.stop(); await stripe.close(); await smtp.close(); });
+  t.after(async () => { await s.stop(); await stripe.close(); await smtp.close(); await new Promise(r => hookSrv.close(r)); fs.rmSync(dir, { recursive: true, force: true }); });
   const site = s.client('cabover.test');
-  const hook = (event, extra = {}) => {
-    const raw = JSON.stringify(event);
-    return site.post('/api/stripe/webhook', event, { 'Stripe-Signature': signWebhook(raw, secret), ...extra });
-  };
+  const send = event => site.post('/api/stripe/webhook', event, { 'Stripe-Signature': signWebhook(JSON.stringify(event), secret) });
 
   // The front door.
   assert.match((await site.get('/')).text, /owner-operators/);
-  assert.match((await site.get('/signup')).text, /Start your free trial/);
-  assert.equal((await site.get('/site/site.js')).status, 200);
-  assert.deepEqual((await site.get('/api/site')).json.open, true);
-  assert.equal((await site.get('/api/signup/check?slug=www')).json.available, false);
-  assert.equal((await site.get('/api/signup/check?slug=acme')).json.available, true);
+  assert.doesNotMatch((await site.get('/signup')).text, /name="slug"/, 'no address before paying');
+  assert.equal((await site.get('/api/site')).json.open, true);
 
-  // Sign up: Cabover asks Stripe for a subscription checkout with the trial.
-  assert.equal((await site.post('/api/signup', { slug: 'acme', businessName: 'Acme Freight', email: 'not-an-email' })).status, 400);
-  let r = await site.post('/api/signup', { slug: 'acme', businessName: 'Acme Freight', email: 'jo@acme.test' });
+  // Sign up with just a business name and email; Stripe gets a subscription checkout with the trial.
+  assert.equal((await site.post('/api/signup', { businessName: 'Acme Freight', email: 'not-an-email' })).status, 400);
+  let r = await site.post('/api/signup', { businessName: 'Acme Freight', email: 'jo@acme.test' });
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.url, 'https://checkout.stripe.test/pay/1');
   const call = stripe.calls[0];
@@ -90,55 +94,60 @@ test('sign up, pay, provision, choose a password, get signed in, and billing fol
   assert.equal(call.params.get('line_items[0][price]'), 'price_15');
   assert.equal(call.params.get('subscription_data[trial_period_days]'), '14');
   assert.equal(call.params.get('customer_email'), 'jo@acme.test');
-  assert.match(call.params.get('success_url'), /^https:\/\/cabover\.test\/welcome\?session_id=\{CHECKOUT_SESSION_ID\}$/);
   const signupId = call.params.get('client_reference_id');
-
-  // The address is held while they pay.
-  assert.equal((await site.get('/api/signup/check?slug=acme')).json.available, false);
-  assert.equal((await site.post('/api/signup', { slug: 'acme', businessName: 'Other', email: 'x@y.test' })).status, 409);
   assert.equal((await site.get('/api/signup/status?session_id=cs_test_1')).json.state, 'waiting');
-  assert.equal((await site.get('/acme')).status, 404);
+  assert.equal((await site.post('/api/signup/claim', { session_id: 'cs_test_1', slug: 'acme', username: 'jo', password: 'a good long password' })).status, 404, 'nothing to finish before payment');
 
-  // Stripe's webhook: unsigned or stale is refused; a signed one creates the workspace, once.
-  const paid = { id: 'evt_1', type: 'checkout.session.completed', data: { object: {
+  // Stripe's webhook: unsigned or stale is refused; a signed one marks it paid, once. No workspace yet.
+  const paidEvt = { id: 'evt_1', type: 'checkout.session.completed', data: { object: {
     id: 'cs_test_1', object: 'checkout.session', mode: 'subscription', status: 'complete', payment_status: 'no_payment_required',
     client_reference_id: signupId, customer: 'cus_123', subscription: 'sub_123' } } };
-  assert.equal((await site.post('/api/stripe/webhook', paid)).status, 400);
-  const old = signWebhook(JSON.stringify(paid), secret, Math.floor(Date.now() / 1000) - 3600);
-  assert.equal((await site.post('/api/stripe/webhook', paid, { 'Stripe-Signature': old })).status, 400);
-  assert.equal((await hook(paid)).status, 200);
-  assert.equal((await hook(paid)).json.duplicate, true);
-  assert.equal(s.app.control.list().length, 1);
+  assert.equal((await site.post('/api/stripe/webhook', paidEvt)).status, 400);
+  const old = signWebhook(JSON.stringify(paidEvt), secret, Math.floor(Date.now() / 1000) - 3600);
+  assert.equal((await site.post('/api/stripe/webhook', paidEvt, { 'Stripe-Signature': old })).status, 400);
+  assert.equal((await send(paidEvt)).status, 200);
+  assert.equal((await send(paidEvt)).json.duplicate, true);
+  assert.equal(s.app.control.list().length, 0, 'the workspace waits for the customer to pick an address');
+
+  // The "finish setting up" email, in case they close the tab.
+  assert.ok(await until(() => smtp.messages.length === 1), 'email sent');
+  assert.equal(smtp.auths[0], '\0cabover\0mailpass');
+  assert.match(smtp.messages[0], /^Subject: Finish setting up Cabover$/m);
+  const claim = smtp.body(smtp.messages[0]).match(/welcome\?claim=([a-f0-9]+)/)[1];
+
+  // Welcome page: address, username and password together.
+  r = await site.get('/api/signup/status?claim=' + claim);
+  assert.deepEqual([r.json.state, r.json.businessName, r.json.baseDomain], ['ready', 'Acme Freight', 'cabover.test']);
+  assert.equal((await site.post('/api/signup/claim', { claim, slug: 'www', username: 'jo', password: 'a good long password' })).status, 409, 'reserved address');
+  assert.equal((await site.post('/api/signup/claim', { claim, slug: 'acme', username: 'jo', password: 'short' })).status, 400);
+  assert.equal(s.app.control.list().length, 0, 'a refused attempt leaves nothing behind');
+  r = await site.post('/api/signup/claim', { session_id: 'cs_test_1', slug: 'acme', username: 'jo', password: 'a good long password', displayName: 'Jo' });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.routed, true);
+  const handoff = new URL(r.json.url);
+  assert.equal(handoff.host, 'acme.cabover.test');
+  assert.equal((await site.get('/api/signup/check?slug=acme')).json.available, false);
+  assert.equal((await site.post('/api/signup/claim', { claim, slug: 'acme2', username: 'eve', password: 'a good long password' })).status, 404, 'finishing works once');
+  assert.equal((await site.get('/api/signup/status?claim=' + claim)).json.state, 'claimed');
   const ws = s.app.control.bySlug('acme');
   assert.equal(ws.name, 'Acme Freight');
   assert.equal(s.app.control.billing(ws.id).stripe_customer, 'cus_123');
 
-  // The welcome email: workspace address and a claim link, sent through SMTP with the login.
-  assert.ok(await until(() => smtp.messages.length === 1), 'welcome email sent');
-  assert.equal(smtp.auths[0], '\0cabover\0mailpass');
-  assert.match(smtp.messages[0], /^Subject: Your Cabover workspace is ready$/m);
-  const mail1 = smtp.body(smtp.messages[0]);
-  assert.match(mail1, /https:\/\/acme\.cabover\.test/);
-  const claim = mail1.match(/welcome\?claim=([a-f0-9]+)/)[1];
+  // The proxy step ran both ways: the command and the signed webhook.
+  assert.equal(fs.readFileSync(hookLog, 'utf8').trim(), 'add acme acme.cabover.test https://acme.cabover.test acme');
+  assert.equal(hooks.length, 1);
+  assert.deepEqual(JSON.parse(hooks[0].body), { action: 'add', slug: 'acme', host: 'acme.cabover.test', url: 'https://acme.cabover.test' });
+  const crypto = require('node:crypto');
+  assert.equal(hooks[0].sig, 'sha256=' + crypto.createHmac('sha256', 'hooksecret').update(hooks[0].body).digest('hex'));
 
-  // Welcome page: choose username and password, then a one-time pass signs them in.
-  r = await site.get('/api/signup/status?session_id=cs_test_1');
-  assert.deepEqual([r.json.state, r.json.url], ['ready', 'https://acme.cabover.test']);
-  assert.equal((await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'jo', password: 'short' })).status, 400);
-  r = await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'jo', password: 'a good long password', displayName: 'Jo' });
-  assert.equal(r.status, 200, r.text);
-  const handoff = new URL(r.json.url);
-  assert.equal(handoff.host, 'acme.cabover.test');
-  assert.equal((await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'eve', password: 'a good long password' })).status, 404, 'claim works once');
-  assert.equal((await site.get('/api/signup/status?claim=' + claim)).json.state, 'claimed');
-
+  // Signed straight in by the one-time pass.
   const acme = s.client('acme.cabover.test');
   r = await acme.get(handoff.pathname + handoff.search);
   assert.equal(r.status, 302);
-  assert.ok(acme.cookie, 'signed in by the pass');
   r = await acme.get('/api/session');
   assert.equal(r.json.user.username, 'jo');
   assert.equal(r.json.user.role, 'owner');
+  assert.equal(r.json.user.email, 'jo@acme.test', 'sign-up email saved for resets');
   assert.equal(r.json.billing, true);
   const again = s.client('acme.cabover.test');
   await again.get(handoff.pathname + handoff.search);
@@ -152,13 +161,29 @@ test('sign up, pay, provision, choose a password, get signed in, and billing fol
   assert.equal(r.json.url, 'https://billing.stripe.test/p/1');
   assert.equal(stripe.calls.at(-1).params.get('customer'), 'cus_123');
   assert.equal((await acme.put('/api/doc?p=fuel/1', { gallons: 100 })).status, 200);
-  await hook({ id: 'evt_2', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'unpaid' } } });
+  await send({ id: 'evt_2', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'unpaid' } } });
   assert.equal(s.app.control.bySlug('acme').status, 'readonly');
   assert.equal((await acme.put('/api/doc?p=fuel/1', { gallons: 1 })).status, 423);
   assert.equal((await acme.get('/api/doc?p=fuel/1')).json.data.gallons, 100, 'still readable');
-  await hook({ id: 'evt_3', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'active' } } });
+  await send({ id: 'evt_3', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'active' } } });
   assert.equal(s.app.control.bySlug('acme').status, 'active');
-  assert.equal(s.app.control.billing(ws.id).sub_status, 'active');
+
+  // Re-running the proxy step from the command line.
+  const { main: cli } = require('../src/cli');
+  const out = [];
+  const code = await cli(['proxy-sync', 'acme'], { CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', DATA_DIR: s.dataDir, PROXY_HOOK_CMD: hook }, l => out.push(l));
+  assert.equal(code, 0, out.join('\n'));
+  assert.equal(fs.readFileSync(hookLog, 'utf8').trim().split('\n').length, 2);
+});
+
+test('a failing proxy step still finishes sign-up and says how to retry', async () => {
+  const { createProxyHook } = require('../src/proxy');
+  const logs = [];
+  const hook = createProxyHook({ cmd: '/bin/false', log: l => logs.push(l), retryDelayMs: 1 });
+  const r = await hook.add('acme', 'acme.cabover.test', 'https://acme.cabover.test');
+  assert.equal(r.ok, false);
+  assert.equal(logs.filter(l => /attempt \d failed/.test(l)).length, 3);
+  assert.deepEqual(await createProxyHook({}).add('a', 'b', 'c'), { ok: true, skipped: true });
 });
 
 test('sign-ups are closed without Stripe settings', async t => {

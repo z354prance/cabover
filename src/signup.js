@@ -3,7 +3,8 @@
 // that creates the workspace, and the welcome page where the new owner picks a username and password.
 const path = require('node:path');
 const { send, readJSON, readBody, serveStatic } = require('./http');
-const { Limiter, clientIp } = require('./auth');
+const { Limiter, clientIp, checkPassword, userError } = require('./auth');
+const fs = require('node:fs');
 const { sha256, randomToken } = require('./crypto');
 const { DEFAULT_THEME, themeCss } = require('./theme');
 const { verifyWebhook, workspaceStatusFor } = require('./stripe');
@@ -11,10 +12,9 @@ const { verifyWebhook, workspaceStatusFor } = require('./stripe');
 const PUBLIC = path.join(__dirname, '..', 'public');
 const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html' };
 const CLAIM_DAYS = 7;
-const HOLD_MS = 65 * 60e3; // an address is held while its checkout page is open (Stripe's page expires after 60 minutes)
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 
-function createSite({ config, control, pool, accountsFor, stripe, mailer, log }) {
+function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) {
   const pub = new URL(config.publicUrl || `https://${config.baseDomain}`);
   const workspaceUrl = slug => `${pub.protocol}//${slug}.${config.baseDomain}${pub.port ? ':' + pub.port : ''}`;
   const signupLimit = new Limiter({ max: 10, windowMs: 60 * 60e3 });
@@ -28,28 +28,60 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
     return null;
   }
 
-  /** Creates the workspace for a paid sign-up. Safe to run twice: only a pending sign-up is provisioned. */
-  function provision(su, session) {
-    if (su.state !== 'pending') return;
-    let slug = su.slug;
-    if (control.bySlug(slug)) slug = (slug.slice(0, 27) + '-' + randomToken(2)).replace(/-+/g, '-');
-    const ws = control.create({ slug, name: su.business_name });
-    control.setBilling(ws.id, {
-      email: su.email, customer: session.customer, subscription: session.subscription,
-      status: config.trialDays ? 'trialing' : 'active',
-    });
+  /** Payment went through. The customer picks their address and sign-in next; this emails them the link. */
+  function paid(su, session) {
     const claim = randomToken(24);
-    control.markProvisioned(su.id, ws.id, ws.slug, sha256(claim), Date.now() + CLAIM_DAYS * 864e5);
-    log(`New workspace ${ws.slug} for ${su.email}`);
+    if (!control.markPaid(su.id, { customer: session.customer, subscription: session.subscription }, sha256(claim), Date.now() + CLAIM_DAYS * 864e5)) return;
+    log(`Paid sign-up for ${su.email}`);
     const trialEnd = new Date(Date.now() + config.trialDays * 864e5).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-    mail(su.email, 'Your Cabover workspace is ready', [
-      'Thanks for signing up for Cabover.', '',
-      `Your workspace for ${su.business_name} is ready at:`, workspaceUrl(ws.slug), '',
-      `If you haven't already, choose your username and password here (this link works for ${CLAIM_DAYS} days):`,
+    mail(su.email, 'Finish setting up Cabover', [
+      `Thanks for signing up for Cabover, ${su.business_name}.`, '',
+      `If you haven't already, choose your workspace address, username and password here (this link works for ${CLAIM_DAYS} days):`,
       `${config.publicUrl}/welcome?claim=${claim}`, '',
       config.trialDays ? `Your ${config.trialDays}-day free trial has started. Your card won't be charged until ${trialEnd}.` : 'Your subscription is active.',
       'You can change your card or cancel any time from Billing in your workspace.', '', 'Cabover',
     ].join('\n'));
+  }
+
+  /**
+   * The customer finished the welcome page: create the workspace at the address they chose, its owner account
+   * and billing record, then tell the reverse proxy about the new address.
+   */
+  async function finish(su, b) {
+    const slug = String(b.slug || '').trim().toLowerCase();
+    const problem = control.slugProblem(slug);
+    if (problem) throw userError(problem, 409);
+    const username = String(b.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{1,39}$/.test(username)) throw userError('Usernames are 2–40 lowercase letters, numbers, dots, dashes or underscores.');
+    const bad = checkPassword(b.password); if (bad) throw userError(bad);
+
+    const record = control.create({ slug, name: su.business_name });
+    let owner;
+    try {
+      const acc = accountsFor(pool.get(record));
+      owner = acc.create({ username, password: b.password, displayName: b.displayName, role: 'owner' });
+      acc.setEmail(owner.id, su.email); // for password resets
+      if (!control.markClaimed(su.id, record.id, record.slug)) throw userError('This sign-up was just finished somewhere else. Sign in at your workspace instead.', 409);
+    } catch (e) {
+      // Undo the half-made workspace so the address is free again.
+      pool.open.get(record.id)?.close(); pool.open.delete(record.id);
+      control.deleteWorkspaceRecord(record.id);
+      fs.rmSync(control.workspaceDir(record.id), { recursive: true, force: true });
+      throw e;
+    }
+    control.setBilling(record.id, { email: su.email, customer: su.stripe_customer, subscription: su.stripe_subscription, status: config.trialDays ? 'trialing' : 'active' });
+    log(`New workspace ${record.slug} for ${su.email}`);
+
+    const host = `${record.slug}.${config.baseDomain}`;
+    const routed = await proxy.add(record.slug, host, workspaceUrl(record.slug));
+    if (!routed.ok) log(`ATTENTION: ${host} was created but the reverse proxy step failed. Fix it, then run: node src/cli.js proxy-sync ${record.slug}`);
+
+    mail(su.email, 'You’re all set on Cabover', [
+      `Your Cabover workspace for ${su.business_name} is set up.`, '',
+      `Address:  ${workspaceUrl(record.slug)}`, `Username: ${owner.username}`, '',
+      'Keep your password somewhere safe; we never send it by email.', '', 'Cabover',
+    ].join('\n'));
+    return { record, owner, routed };
   }
 
   function subscriptionChanged(sub) {
@@ -68,7 +100,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
     const obj = event.data && event.data.object || {};
     if (event.type === 'checkout.session.completed' && obj.mode === 'subscription' && obj.status === 'complete') {
       const su = control.signup(obj.client_reference_id) || control.signupBySession(obj.id);
-      if (su) provision(su, obj);
+      if (su) paid(su, obj);
     } else if (event.type.startsWith('customer.subscription.')) {
       subscriptionChanged(obj);
     }
@@ -107,9 +139,9 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
       const email = String(b.email || '').trim();
       if (!EMAIL.test(email) || email.length > 200) { send(res, 400, { error: 'Enter a valid email address.' }); return true; }
       if (!String(b.businessName || '').trim()) { send(res, 400, { error: 'Enter your business name.' }); return true; }
-      const su = control.startSignup({ slug: String(b.slug || ''), businessName: b.businessName, email, holdMs: HOLD_MS });
+      const su = control.startSignup({ businessName: b.businessName, email });
       const session = await stripe.checkoutSession({
-        priceId: config.stripe.priceId, trialDays: config.trialDays, email, signupId: su.id, slug: su.slug,
+        priceId: config.stripe.priceId, trialDays: config.trialDays, email, signupId: su.id, slug: '',
         successUrl: `${config.publicUrl}/welcome?session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: `${config.publicUrl}/signup?canceled=1`,
         expiresAt: Math.floor((Date.now() + 60 * 60e3) / 1000),
@@ -121,7 +153,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
     if (method === 'GET' && route === '/api/signup/status') {
       const su = findSignup(Object.fromEntries(url.searchParams));
       if (!su) { send(res, 404, { error: 'We couldn’t find that sign-up. Use the link in your email, or contact support.' }); return true; }
-      const base = { businessName: su.business_name, url: su.workspace_id ? workspaceUrl(su.slug) : null };
+      const base = { businessName: su.business_name, baseDomain: config.baseDomain, url: su.workspace_id ? workspaceUrl(su.slug) : null };
       if (su.state === 'pending') send(res, 200, { state: 'waiting', ...base });
       else if (su.state === 'claimed') send(res, 200, { state: 'claimed', ...base });
       else if (su.claim_until < Date.now()) send(res, 200, { state: 'expired', ...base });
@@ -138,21 +170,11 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, log })
         claimLimit.fail(ip);
         send(res, 404, { error: 'This setup link has already been used or has expired. Sign in at your workspace instead.' }); return true;
       }
-      const record = control.byId(su.workspace_id);
-      const ws = pool.get(record), acc = accountsFor(ws);
-      if (acc.count() > 0) { control.markClaimed(su.id); send(res, 409, { error: 'This workspace already has an owner. Sign in instead.' }); return true; }
-      const owner = acc.create({ username: b.username, password: b.password, displayName: b.displayName, role: 'owner' });
-      acc.setEmail(owner.id, su.email); // for password resets
-      control.markClaimed(su.id);
+      const { record, owner, routed } = await finish(su, b);
       // A one-time pass that signs them straight in at their own address (cookies can't cross subdomains).
       const pass = randomToken(24);
-      ws.setSetting('handoff', { hash: sha256(pass), until: Date.now() + 10 * 60e3, user: owner.id });
-      mail(su.email, 'You’re all set on Cabover', [
-        `Your Cabover workspace for ${su.business_name} is set up.`, '',
-        `Address:  ${workspaceUrl(record.slug)}`, `Username: ${owner.username}`, '',
-        'Keep your password somewhere safe; we never send it by email.', '', 'Cabover',
-      ].join('\n'));
-      send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}` }); return true;
+      pool.get(record).setSetting('handoff', { hash: sha256(pass), until: Date.now() + 10 * 60e3, user: owner.id });
+      send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}`, routed: routed.ok }); return true;
     }
 
     if ((method === 'GET' || method === 'HEAD') && PAGES[route] && serveStatic(res, PUBLIC, PAGES[route])) return true;

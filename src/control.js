@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS signups(
   stripe_session TEXT UNIQUE, workspace_id TEXT, claim_hash TEXT UNIQUE, claim_until INTEGER);
 CREATE INDEX IF NOT EXISTS signups_slug ON signups(slug);
 CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL, received INTEGER NOT NULL);`);
+    const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
+    if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
     this.q = {
       add: this.db.prepare('INSERT INTO workspaces(id,slug,name,status,wrapped_key,created) VALUES(?,?,?,?,?,?)'),
       bySlug: this.db.prepare('SELECT id,slug,name,status,created FROM workspaces WHERE slug=?'),
@@ -49,8 +51,8 @@ CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL
       suByClaim: this.db.prepare('SELECT * FROM signups WHERE claim_hash=?'),
       suHeld: this.db.prepare("SELECT id FROM signups WHERE slug=? AND state='pending' AND hold_until>?"),
       suSession: this.db.prepare('UPDATE signups SET stripe_session=? WHERE id=?'),
-      suProvision: this.db.prepare("UPDATE signups SET state='ready', workspace_id=?, slug=?, claim_hash=?, claim_until=? WHERE id=?"),
-      suClaimed: this.db.prepare("UPDATE signups SET state='claimed' WHERE id=?"),
+      suPaid: this.db.prepare("UPDATE signups SET state='ready', stripe_customer=?, stripe_subscription=?, claim_hash=?, claim_until=? WHERE id=? AND state='pending'"),
+      suClaimed: this.db.prepare("UPDATE signups SET state='claimed', workspace_id=?, slug=? WHERE id=? AND state='ready'"),
       evSeen: this.db.prepare('INSERT OR IGNORE INTO stripe_events(id,type,received) VALUES(?,?,?)'),
       evHas: this.db.prepare('SELECT 1 FROM stripe_events WHERE id=?'),
     };
@@ -71,19 +73,21 @@ CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL
     if (this.q.bySlug.get(slug) || this.q.suHeld.get(slug, Date.now())) return 'That address is taken.';
     return null;
   }
-  startSignup({ slug, businessName, email, holdMs }) {
-    const problem = this.slugProblem(slug);
-    if (problem) throw Object.assign(new Error(problem), { status: 409, expose: true });
+  /** A sign-up waiting for payment. The workspace address is chosen after paying. */
+  startSignup({ businessName, email }) {
     const id = crypto.randomBytes(12).toString('hex');
-    this.q.suAdd.run(id, slug.toLowerCase(), cleanName(businessName) || slug, String(email).trim(), 'pending', Date.now(), Date.now() + holdMs);
+    this.q.suAdd.run(id, '', cleanName(businessName) || 'My business', String(email).trim(), 'pending', Date.now(), 0);
     return this.q.suGet.get(id);
   }
   signup(id) { return this.q.suGet.get(String(id || '')) || null; }
   signupBySession(sessionId) { return this.q.suBySession.get(String(sessionId || '')) || null; }
   signupByClaim(hash) { return this.q.suByClaim.get(String(hash || '')) || null; }
   attachSession(signupId, sessionId) { this.q.suSession.run(sessionId, signupId); }
-  markProvisioned(signupId, workspaceId, slug, claimHash, claimUntil) { this.q.suProvision.run(workspaceId, slug, claimHash, claimUntil, signupId); }
-  markClaimed(signupId) { this.q.suClaimed.run(signupId); }
+  /** Payment went through: the sign-up can now be finished. False if it was already handled. */
+  markPaid(signupId, { customer, subscription }, claimHash, claimUntil) { return this.q.suPaid.run(customer || null, subscription || null, claimHash, claimUntil, signupId).changes > 0; }
+  /** The customer finished setup: links the workspace. False if another request got there first. */
+  markClaimed(signupId, workspaceId, slug) { return this.q.suClaimed.run(workspaceId, slug, signupId).changes > 0; }
+  deleteWorkspaceRecord(id) { this.db.prepare('DELETE FROM billing WHERE workspace_id=?').run(id); this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
   /** Stripe may send an event more than once; these remember which ones were handled. */
   eventHandled(id) { return !!this.q.evHas.get(String(id)); }
   recordEvent(id, type) { this.q.evSeen.run(String(id), String(type), Date.now()); }

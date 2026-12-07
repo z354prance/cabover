@@ -28,35 +28,39 @@ async function home() {
 async function signup() {
   const s = await api('/api/site');
   $('[data-terms]').textContent = s.open ? terms(s) : 'Sign-ups aren’t open yet. Check back soon.';
-  $('[data-suffix]').textContent = '.' + s.baseDomain;
-  const form = $('#signup'), err = form.querySelector('.error'), help = $('#slugHelp');
-  const slug = form.elements.slug, biz = form.elements.businessName;
+  const form = $('#signup'), err = form.querySelector('.error');
   if (!s.open) form.querySelector('button').disabled = true;
   if (new URLSearchParams(location.search).has('canceled')) err.textContent = 'Payment was canceled, so nothing was charged. You can try again.';
-
-  let touched = false, timer;
-  const suggest = v => v.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
-  biz.addEventListener('input', () => { if (!touched) { slug.value = suggest(biz.value); check(); } });
-  slug.addEventListener('input', () => { touched = true; slug.value = slug.value.toLowerCase(); check(); });
-  function check() {
-    clearTimeout(timer);
-    if (!slug.value) { help.className = 'hint'; help.textContent = 'Lowercase letters, numbers and dashes.'; return; }
-    timer = setTimeout(async () => {
-      const r = await api('/api/signup/check?slug=' + encodeURIComponent(slug.value)).catch(() => null);
-      if (!r) return;
-      help.className = 'hint ' + (r.available ? 'good' : 'bad');
-      help.textContent = r.available ? `${slug.value}.${s.baseDomain} is available.` : r.problem;
-    }, 250);
-  }
   form.addEventListener('submit', async e => {
     e.preventDefault();
     err.textContent = '';
-    if (!form.checkValidity()) { err.textContent = 'Fill in every field. The address can use lowercase letters, numbers and dashes.'; return; }
+    if (!form.checkValidity()) { err.textContent = 'Fill in your business name and email.'; return; }
     const btn = form.querySelector('button'); btn.disabled = true;
     try { location.href = (await api('/api/signup', Object.fromEntries(new FormData(form)))).url; }
     catch (x) { err.textContent = x.message; btn.disabled = false; }
   });
 }
+
+/** Live "is this address free?" check under an address field. */
+function addressField(baseDomain, initial) {
+  const input = h('input', { name: 'slug', required: true, maxlength: 32, autocomplete: 'off', spellcheck: 'false', value: initial, pattern: '[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?', 'aria-describedby': 'slugHelp' });
+  const help = h('span', { id: 'slugHelp', class: 'hint', 'aria-live': 'polite' }, 'Lowercase letters, numbers and dashes.');
+  let timer;
+  const check = () => {
+    clearTimeout(timer);
+    if (!input.value) { help.className = 'hint'; help.textContent = 'Lowercase letters, numbers and dashes.'; return; }
+    timer = setTimeout(async () => {
+      const r = await api('/api/signup/check?slug=' + encodeURIComponent(input.value)).catch(() => null);
+      if (!r) return;
+      help.className = 'hint ' + (r.available ? 'good' : 'bad');
+      help.textContent = r.available ? `${input.value}.${baseDomain} is available.` : r.problem;
+    }, 250);
+  };
+  input.addEventListener('input', () => { input.value = input.value.toLowerCase().replace(/[^a-z0-9-]/g, ''); check(); });
+  if (initial) check();
+  return h('label', {}, 'Your workspace address', h('span', { class: 'address' }, input, h('span', { class: 'suffix' }, '.' + baseDomain)), help);
+}
+const suggestSlug = v => v.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
 
 async function welcome() {
   const q = new URLSearchParams(location.search);
@@ -71,25 +75,26 @@ async function welcome() {
     if (s.state !== 'waiting' || Date.now() > stop) break;
     await new Promise(r => setTimeout(r, 2000));
   }
-  if (s.state === 'waiting') return show(h('h1', {}, 'Still setting things up'), h('p', { class: 'muted' }, 'Your payment went through, but your workspace isn’t ready yet. We’ll email you a link to finish as soon as it is.'));
+  if (s.state === 'waiting') return show(h('h1', {}, 'Still confirming your payment'), h('p', { class: 'muted' }, 'This is taking longer than usual. We’ll email you a link to finish setting up as soon as Stripe confirms it.'));
   if (s.state === 'claimed') return show(h('h1', {}, 'You’re already set up'), h('p', {}, h('a', { href: s.url }, 'Sign in at ' + s.url.replace(/^https?:\/\//, ''))));
   if (s.state === 'expired') return show(h('h1', {}, 'This link has expired'), h('p', { class: 'muted' }, 'Contact support and we’ll send a new one.'));
 
   const field = (label, attrs) => h('label', {}, label, h('input', attrs));
   const err = h('p', { class: 'error', role: 'alert' });
   const form = h('form', {},
+    addressField(s.baseDomain, suggestSlug(s.businessName || '')),
     field('Your name', { name: 'displayName', autocomplete: 'name', maxlength: 60 }),
     field('Username', { name: 'username', required: true, autocomplete: 'username', pattern: '[a-z0-9][a-z0-9._\\-]{1,39}', title: 'Lowercase letters, numbers, dots, dashes or underscores' }),
     field('Password (10 characters or more)', { name: 'password', type: 'password', required: true, minlength: 10, autocomplete: 'new-password' }),
-    err, h('button', { type: 'submit' }, 'Finish and sign in'));
+    err, h('button', { type: 'submit' }, 'Create my workspace'));
   form.addEventListener('submit', async e => {
     e.preventDefault(); err.textContent = '';
     const btn = form.querySelector('button'); btn.disabled = true;
     try { location.href = (await api('/api/signup/claim', { ...key, ...Object.fromEntries(new FormData(form)) })).url; }
     catch (x) { err.textContent = x.message; btn.disabled = false; }
   });
-  show(h('h1', {}, 'Your workspace is ready'),
-    h('p', { class: 'muted' }, `${s.businessName} is set up at `, h('strong', {}, s.url.replace(/^https?:\/\//, '')), '. Choose how you’ll sign in.'),
+  show(h('h1', {}, 'Payment received. Let’s set you up'),
+    h('p', { class: 'muted' }, `Pick the web address for ${s.businessName} and how you’ll sign in. You can change the business name later; the address stays.`),
     form);
 }
 

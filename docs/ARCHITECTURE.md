@@ -84,9 +84,9 @@ receipts, reports, tax estimates) plus optional ones such as **Prime settlement 
 ## Hosted service and billing
 
 - Workspaces are found by subdomain of `BASE_DOMAIN`. The bare domain serves the landing and sign-up pages.
-- Sign-up: the customer picks an address (held while they pay), Stripe Checkout takes the payment, and Stripe's
-  signed webhook creates the workspace. The welcome page then lets them choose a username and password and signs
-  them in with a one-time pass. Full flow and setup: [HOSTING.md](HOSTING.md).
+- Sign-up: the customer pays first (Stripe Checkout), then picks their address, username and password on the
+  welcome page. Only then is the workspace created, and an optional proxy step (a command or a signed webhook)
+  tells the reverse proxy about the new address. Full flow and setup: [HOSTING.md](HOSTING.md).
 - The Stripe customer portal handles card changes and cancelation. Stripe's webhook sets the workspace status.
   Webhook events are recorded so a repeated delivery is handled once.
 - A workspace that stops paying becomes **read-only with export still available**. Data is never held

@@ -10,6 +10,7 @@ const { sha256 } = require('./crypto');
 const { createStripe } = require('./stripe');
 const { createMailer } = require('./mailer');
 const { createSite } = require('./signup');
+const { createProxyHook } = require('./proxy');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
@@ -17,7 +18,7 @@ const IMPORT_PATH = /^(?:years\/(\d{4})\/(fuel|trips|expenses|fixed|students|stu
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
-function createApp({ config, control, pool, log = console.log, stripe, mailer }) {
+function createApp({ config, control, pool, log = console.log, stripe, mailer, proxy }) {
   const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
   const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
   const forgotLimit = new Limiter({ max: 5, windowMs: 60 * 60e3 });
@@ -25,7 +26,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer })
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
   if (stripe === undefined) stripe = config.stripe ? createStripe(config.stripe) : null;
   if (mailer === undefined) mailer = createMailer({ url: config.smtpUrl, from: config.mailFrom, log });
-  const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, log }) : null;
+  if (proxy === undefined) proxy = createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, log });
+  const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) : null;
   // Links in emails are built only from configured addresses, never from the request's Host header.
   const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
   const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => log('email failed:', e.message));

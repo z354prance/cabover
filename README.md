@@ -51,6 +51,7 @@ npm test
 | `TRIAL_DAYS` | `14` | Free trial length for new sign-ups |
 | `PRICE_LABEL` | `$15/month` | Price shown on the sign-up pages (Stripe's price is what's charged) |
 | `SMTP_URL`, `MAIL_FROM` | (none) | Your mail server for sign-up emails, e.g. `smtps://user:pass@mail.example.com:465` |
+| `PROXY_HOOK_CMD`, `PROXY_HOOK_URL`, `PROXY_HOOK_SECRET` | (none) | Hosted mode: tell your reverse proxy about each new workspace address. See [docs/HOSTING.md](docs/HOSTING.md) |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
 Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.
@@ -61,8 +62,8 @@ address saved under **Your email**. Without them, print a one-hour link from the
 
 ## Hosted mode
 
-`cabover.cc` itself serves the landing page and paid sign-up: Stripe Checkout, then the workspace is created
-automatically and the customer picks their username and password. Setup steps for Stripe, wildcard DNS and email
+`cabover.cc` itself serves the landing page and paid sign-up: Stripe Checkout first, then the customer picks
+their workspace address, username and password, and the workspace is created and added to your reverse proxy. Setup steps for Stripe, wildcard DNS and email
 are in [docs/HOSTING.md](docs/HOSTING.md). You can also create workspaces by hand:
 
 ```
