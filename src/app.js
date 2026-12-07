@@ -11,6 +11,7 @@ const { createMailer } = require('./mailer');
 const fs = require('node:fs');
 const os = require('node:os');
 const exporter = require('./export');
+const { createPasskeys } = require('./passkeys');
 
 const COOKIE = 'cabover_session';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf']);
@@ -60,6 +61,22 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   const setSession = (req, res, token) => res.setHeader('Set-Cookie', cookie(COOKIE, token, { maxAge: config.sessionDays * 86400, secure: isHttps(req) }));
   const clearSession = (req, res) => res.setHeader('Set-Cookie', cookie(COOKIE, '', { maxAge: 0, secure: isHttps(req) }));
   const slow = () => new Promise(r => setTimeout(r, 400));
+  const passkeys = createPasskeys();
+  // After a right password, people with an authenticator app get a short-lived ticket to enter their code with.
+  const tickets = new Map();
+  const ticketFor = (wsId, userId) => {
+    const now = Date.now();
+    for (const [k, v] of tickets) if (v.until < now) tickets.delete(k);
+    const t = crypto.randomBytes(24).toString('hex');
+    tickets.set(t, { wsId, userId, until: now + 5 * 60e3, tries: 0 });
+    return t;
+  };
+  /** The site passkeys belong to, and the exact origin the browser reports. */
+  const rpOf = (req, record) => {
+    const base = trustedBase(record) || `${isHttps(req) ? 'https' : 'http'}://${req.headers.host}`;
+    const u = new URL(base);
+    return { rp: { id: u.hostname, name: record.name }, origin: u.origin };
+  };
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
@@ -174,6 +191,37 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       const u = acc.verify(b.username, b.password);
       if (!u) { byIp.fail(ip); byAccount.fail(key); await slow(); return send(res, 401, { error: 'That username or password isn’t right.' }); }
       byAccount.reset(key);
+      if (u.twoFactor) return send(res, 200, { needCode: true, ticket: ticketFor(record.id, u.id) });
+      setSession(req, res, acc.startSession(u.id, req.headers['user-agent']));
+      return send(res, 200, { user: u });
+    }
+    if (method === 'POST' && route === '/api/login/code') {
+      const ip = clientIp(req, config.trustProxy);
+      const b = await readJSON(req);
+      const t = tickets.get(String(b.ticket || ''));
+      if (!t || t.wsId !== record.id || t.until < Date.now()) return send(res, 401, { error: 'That sign-in timed out. Enter your password again.', restart: true });
+      const key = record.id + ':code:' + t.userId;
+      if (byIp.blocked(ip) || byAccount.blocked(key) || t.tries >= 5) { tickets.delete(String(b.ticket)); return send(res, 429, { error: 'Too many wrong codes. Wait 15 minutes and sign in again.', restart: true }); }
+      const how = acc.checkSecondFactor(t.userId, b.code);
+      if (!how) { t.tries++; byIp.fail(ip); byAccount.fail(key); await slow(); return send(res, 401, { error: 'That code isn’t right. Use the newest code from your app, or a recovery code.' }); }
+      tickets.delete(String(b.ticket)); byAccount.reset(key);
+      const u = acc.list().find(x => x.id === t.userId);
+      if (!u || u.disabled) return send(res, 401, { error: 'This account is switched off.', restart: true });
+      setSession(req, res, acc.startSession(u.id, req.headers['user-agent']));
+      return send(res, 200, { user: u, recoveryLeft: how === 'recovery' ? acc.recoveryLeft(u.id) : undefined });
+    }
+    // Signing in with a passkey (no password, no code: the device already checked it's you).
+    if (method === 'POST' && route === '/api/passkeys/login-options') {
+      return send(res, 200, passkeys.loginOptions(ws, rpOf(req, record).rp));
+    }
+    if (method === 'POST' && route === '/api/passkeys/login') {
+      const ip = clientIp(req, config.trustProxy);
+      if (byIp.blocked(ip)) return send(res, 429, { error: 'Too many tries. Wait 15 minutes and try again.' });
+      const { rp, origin } = rpOf(req, record);
+      let userId;
+      try { userId = passkeys.login(ws, rp, origin, await readJSON(req)); } catch (e) { byIp.fail(ip); throw e; }
+      const u = acc.list().find(x => x.id === userId);
+      if (!u || u.disabled) return send(res, 401, { error: 'This account is switched off.' });
       setSession(req, res, acc.startSession(u.id, req.headers['user-agent']));
       return send(res, 200, { user: u });
     }
@@ -223,6 +271,33 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       return send(res, 200, { ok: true, email: acc.emailOf(user.id) });
     }
     if (method === 'POST' && route === '/api/logout-others') { acc.endOtherSessions(user.id, token); return send(res, 200, { ok: true }); }
+
+    /* ---- sign-in security: authenticator codes, recovery codes, passkeys (each person's own) ---- */
+    const passwordOk = async b => { if (!acc.verify(user.username, b.password)) { await slow(); throw userError('Your password isn’t right.', 401); } };
+    if (method === 'GET' && route === '/api/security') {
+      return send(res, 200, { twoFactor: acc.hasTotp(user.id), recoveryLeft: acc.recoveryLeft(user.id), passkeys: passkeys.list(ws, user.id), secure: rpOf(req, record).origin.startsWith('https:') || ['localhost', '127.0.0.1'].includes(rpOf(req, record).rp.id) });
+    }
+    if (method === 'POST' && route === '/api/security/totp/start') { return send(res, 200, acc.startTotp(user.id)); }
+    if (method === 'POST' && route === '/api/security/totp/confirm') {
+      const b = await readJSON(req);
+      return send(res, 200, { codes: acc.confirmTotp(user.id, b.code) });
+    }
+    if (method === 'POST' && route === '/api/security/totp/off') { await passwordOk(await readJSON(req)); acc.disableTotp(user.id); return send(res, 200, { ok: true }); }
+    if (method === 'POST' && route === '/api/security/recovery') {
+      await passwordOk(await readJSON(req));
+      if (!acc.hasTotp(user.id)) return send(res, 409, { error: 'Set up an authenticator app first.' });
+      return send(res, 200, { codes: acc.newRecoveryCodes(user.id) });
+    }
+    if (method === 'POST' && route === '/api/passkeys/register-options') { return send(res, 200, passkeys.registerOptions(ws, user, rpOf(req, record).rp)); }
+    if (method === 'POST' && route === '/api/passkeys/register') {
+      const { rp, origin } = rpOf(req, record);
+      return send(res, 200, passkeys.register(ws, user, rp, origin, await readJSON(req)));
+    }
+    const pkMatch = route.match(/^\/api\/passkeys\/([A-Za-z0-9_-]{16,1400})$/);
+    if (method === 'DELETE' && pkMatch) {
+      if (!passkeys.remove(ws, user.id, pkMatch[1])) return send(res, 404, { error: 'That passkey isn’t here.' });
+      return send(res, 200, { ok: true });
+    }
     if (method === 'POST' && route === '/api/password') {
       const b = await readJSON(req);
       acc.changePassword(user.id, b.current, b.next, token);
@@ -262,6 +337,14 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (!target) return send(res, 404, { error: 'That person isn’t here.' });
       if (method === 'PATCH' && !userMatch[2]) {
         const b = await readJSON(req);
+        if (b.twoFactorOff) {
+          // For someone who lost their phone and recovery codes. Admins can't do it for owners.
+          if (target.role === 'owner' && user.role !== 'owner') return send(res, 403, { error: 'Only an owner can change an owner.' });
+          if (target.id === user.id) return send(res, 409, { error: 'Turn off your own codes under Sign-in security, with your password.' });
+          acc.disableTotp(target.id);
+          control.addLog('info', `${record.slug}: ${user.username} turned off authenticator codes for ${target.username}`);
+          return send(res, 200, { user: acc.list().find(x => x.id === target.id) });
+        }
         return send(res, 200, { user: acc.update(user, target.id, { role: b.role, disabled: b.disabled, displayName: b.displayName }) });
       }
       if (method === 'POST' && userMatch[2]) {

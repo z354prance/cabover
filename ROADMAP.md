@@ -26,13 +26,13 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - [x] Settlement statements: Prime read automatically and checked against its totals; any other carrier learned after the first week
 - [x] Branding: six ready-made looks, readable accent colours, corners, logo on the app, sign-in, home-screen icon and reports
 - [ ] Scanned (photographed) statements
-- [ ] Search
+- [x] Search (and a Students screen)
 - [ ] Read receipt photos to fill in entries; fill the fuel stop from location
 
 ## 3. Accounts, the rest
 - [x] People screen: invite with a one-time link, change role, switch off, send a password link
-- [ ] Authenticator-app codes and recovery codes
-- [ ] Passkeys
+- [x] Authenticator-app codes and recovery codes (admins can turn them off for someone; `codes-off` on the server)
+- [x] Passkeys
 
 ## 4. Moving between hosted and self-hosted
 - [x] Export package: start scripts and instructions (a passphrase-locked option is still open)

@@ -218,3 +218,11 @@ details.advanced summary{cursor:pointer;font-weight:700;min-height:44px;display:
 label.unk{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--c-line)}
 .card select{max-width:100%}
 .stmt-line .row select{flex:1 1 140px}
+
+.or{display:flex;align-items:center;gap:10px;color:var(--c-muted);font-size:13px}
+.or::before,.or::after{content:'';flex:1;border-top:1px solid var(--c-line)}
+.totp-setup{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.totp-setup svg.qr{width:180px;height:180px;flex:none;border-radius:8px}
+.totp-setup .stack{display:flex;flex-direction:column;gap:8px;flex:1 1 220px}
+code.key{font-size:16px;letter-spacing:.06em;overflow-wrap:anywhere}
+pre.codes{font-size:16px;margin:0;padding:10px;background:var(--c-bg);border-radius:8px;columns:2;line-height:1.8}

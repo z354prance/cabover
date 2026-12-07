@@ -12,6 +12,7 @@ const USAGE = `Usage: node src/cli.js <command>
   setup-code <slug>                 Print a new setup code (only while it has no users)
   status <slug> <${STATUSES.join('|')}>   Change a workspace's status
   reset-link <slug> <username>      Print a one-hour password reset link (self-hosted: slug is "default")
+  codes-off <slug> <username>       Turn off someone's authenticator codes (lost phone and recovery codes)
   backup-now                        Send an encrypted backup offsite now (needs BACKUP_S3_* or BACKUP_TO_DIR)
   backup-list                       List the backup snapshots offsite
   backup-restore <snapshot|latest> <new-dir> [--from <folder>]
@@ -86,6 +87,14 @@ function main(argv, env = process.env, out = console.log) {
       if (config.mode !== 'hosted') throw new Error('The admin dashboard is part of hosted mode (CABOVER_MODE=hosted).');
       out(`Open https://admin.${config.baseDomain} and enter this code within an hour: ${require('./admin').issueAdminSetupCode(control)}`);
       out('You will also need an authenticator app (Google Authenticator, Authy, 1Password, Bitwarden…).');
+      return 0;
+    }
+    if (cmd === 'codes-off') {
+      const w = need(), acc = new Accounts(pool.get(w), config);
+      const u = acc.q.byName.get(String(rest[0] || '').toLowerCase());
+      if (!u) throw new Error(`No user called "${rest[0]}" in ${w.slug}.`);
+      acc.disableTotp(u.id);
+      out(`Authenticator codes are off for ${u.username}. They sign in with their password and can set codes up again in Settings.`);
       return 0;
     }
     if (cmd === 'reset-link') {

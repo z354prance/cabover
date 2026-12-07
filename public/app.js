@@ -77,9 +77,19 @@ function showLogin(s) {
     field('Password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }),
     h('p', { class: 'error', role: 'alert' }),
     h('button', { type: 'submit' }, 'Sign in'));
-  onSubmit(form, async d => { await post('/api/login', d); start(); });
+  onSubmit(form, async d => {
+    const r = await post('/api/login', d);
+    if (r.needCode) return showCode(s, r.ticket);
+    start();
+  });
   const forgot = h('button', { type: 'button', class: 'link', onclick: () => showForgot(s) }, 'Forgot your password?');
-  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form, forgot),
+  const pkErr = h('p', { class: 'error', role: 'alert' });
+  const pk = window.PublicKeyCredential ? h('button', { type: 'button', class: 'quiet', onclick: async () => {
+    pkErr.textContent = '';
+    try { await passkeyLogin(); start(); } catch (x) { if (x.name !== 'NotAllowedError') pkErr.textContent = x.message; }
+  } }, 'Sign in with a passkey') : null;
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, s.workspace.name), h('p', { class: 'muted' }, 'Sign in to continue.'), form,
+    pk ? h('div', { class: 'or' }, h('span', {}, 'or')) : null, pk, pkErr, forgot),
     s.legal ? h('p', { class: 'muted', style: 'text-align:center;font-size:13px' }, h('a', { href: `${s.legal}/terms` }, 'Terms'), ' · ', h('a', { href: `${s.legal}/privacy` }, 'Privacy')) : null);
 }
 
@@ -120,7 +130,7 @@ async function showHome(s) {
   $who.hidden = true;
   const ledger = await import('/js/main.mjs');
   ledger.mount(s, {
-    brandingCard, emailCard: () => emailCard(s.user), passwordCard, billingCard: () => billingCard(s),
+    brandingCard, emailCard: () => emailCard(s.user), passwordCard, securityCard, billingCard: () => billingCard(s),
     signOut: async () => { await post('/api/logout', {}); location.href = '/'; },
   });
 }
@@ -276,6 +286,100 @@ function emailCard(user) {
     h('p', { class: 'error', role: 'alert' }), h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Save email'), done));
   onSubmit(form, async d => { await post('/api/me', { email: d.email }, 'PUT'); done.textContent = d.email ? 'Saved.' : 'Removed.'; });
   return h('section', { class: 'card' }, h('h2', {}, 'Your email'), h('p', { class: 'muted' }, 'Used only to send you a link if you forget your password.'), form);
+}
+
+/* ---- passkeys (WebAuthn) in the browser ---- */
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function passkeyLogin() {
+  const o = await post('/api/passkeys/login-options', {});
+  const cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout, allowCredentials: [] } });
+  const r = cred.response;
+  return post('/api/passkeys/login', { id: cred.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : null });
+}
+async function passkeyAdd(name) {
+  const o = await post('/api/passkeys/register-options', {});
+  const cred = await navigator.credentials.create({ publicKey: {
+    ...o, challenge: unb64u(o.challenge), user: { ...o.user, id: unb64u(o.user.id) },
+    excludeCredentials: o.excludeCredentials.map(c => ({ type: 'public-key', id: unb64u(c.id) })),
+  } });
+  const r = cred.response;
+  if (!r.getPublicKey) throw new Error('This browser can’t add passkeys to Cabover. Update it, or try another browser.');
+  return post('/api/passkeys/register', { id: cred.id, name, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.getAuthenticatorData()), publicKey: b64u(r.getPublicKey()), alg: r.getPublicKeyAlgorithm() });
+}
+
+/** The second step for people with an authenticator app: a 6-digit code, or a recovery code. */
+function showCode(s, ticket) {
+  const form = h('form', {},
+    field('Code from your authenticator app', { name: 'code', required: true, autocomplete: 'one-time-code', inputmode: 'numeric', autofocus: true, maxlength: 12 }),
+    h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Lost your phone? Enter one of your recovery codes instead.'),
+    h('p', { class: 'error', role: 'alert' }),
+    h('button', { type: 'submit' }, 'Sign in'));
+  onSubmit(form, async d => {
+    try {
+      const r = await post('/api/login/code', { ticket, code: d.code });
+      if (r.recoveryLeft !== undefined) alert(`You used a recovery code. ${r.recoveryLeft} left. Make new ones in Settings → Sign-in security.`);
+      start();
+    } catch (x) { if (/timed out|Too many/.test(x.message)) setTimeout(() => showLogin(s), 2500); throw x; }
+  });
+  $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'One more step'), h('p', { class: 'muted' }, s.workspace.name), form,
+    h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back')));
+}
+
+/** Each person's own sign-in security: authenticator codes, recovery codes and passkeys. */
+async function securityCard() {
+  const card = h('section', { class: 'card' }, h('h2', {}, 'Sign-in security'));
+  const out = h('div', { 'aria-live': 'polite' });
+  const showCodes = codes => out.replaceChildren(h('div', { class: 'linkbox' },
+    h('p', { style: 'margin:0' }, h('b', {}, 'Your recovery codes. '), 'Each works once, if you lose your phone. Save them somewhere safe (a password manager, or printed). They won’t be shown again.'),
+    h('pre', { class: 'codes' }, codes.join('\n')),
+    h('button', { type: 'button', class: 'quiet', onclick: e => { navigator.clipboard?.writeText(codes.join('\n')).then(() => { e.target.textContent = 'Copied'; }); } }, 'Copy codes')));
+  async function paint() {
+    const s = await api('/api/security');
+    const err = h('p', { class: 'error', role: 'alert' });
+    const pw = (label, url, then) => {
+      const f = h('form', { class: 'row' }, field('Password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }), h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit', class: 'quiet' }, label));
+      onSubmit(f, async d => { const r = await post(url, d); then(r); });
+      return f;
+    };
+    const totp = s.twoFactor
+      ? [h('p', { style: 'margin:0' }, `✓ On. Signing in asks for a code from your authenticator app. Recovery codes left: ${s.recoveryLeft}.`),
+        h('details', {}, h('summary', {}, 'New recovery codes'), pw('Make new codes', '/api/security/recovery', r => showCodes(r.codes))),
+        h('details', {}, h('summary', {}, 'Turn off'), pw('Turn off codes', '/api/security/totp/off', () => paint()))]
+      : [h('p', { style: 'margin:0' }, 'Add a code from an authenticator app (Google Authenticator, Authy, 1Password, Bitwarden…) to signing in, so a stolen password isn’t enough.'),
+        h('button', { type: 'button', onclick: async e => {
+          e.target.disabled = true;
+          const t = await post('/api/security/totp/start', {});
+          const { default: qrcode } = await import('/vendor/qrcode/qrcode.mjs');
+          const q = qrcode(0, 'M'); q.addData(t.uri); q.make();
+          const n = q.getModuleCount(), NS = 'http://www.w3.org/2000/svg';
+          const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR code for your authenticator app');
+          const bg = document.createElementNS(NS, 'rect'); bg.setAttribute('x', -4); bg.setAttribute('y', -4); bg.setAttribute('width', n + 8); bg.setAttribute('height', n + 8); bg.setAttribute('fill', '#fff'); svg.append(bg);
+          let d = '';
+          for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
+          const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', '#000'); svg.append(path);
+          const f = h('form', {}, field('Code shown in the app', { name: 'code', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6 }), h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Turn on'));
+          onSubmit(f, async dd => { const r = await post('/api/security/totp/confirm', dd); await paint(); showCodes(r.codes); });
+          e.target.replaceWith(h('div', { class: 'totp-setup' }, svg,
+            h('div', { class: 'stack' }, h('p', { style: 'margin:0' }, 'Scan this with your authenticator app, or on this phone tap ', h('a', { href: t.uri }, 'open in app'), '. Or type this key:'), h('code', { class: 'key' }, t.key.replace(/(.{4})/g, '$1 ').trim()), f)));
+        } }, 'Set up an authenticator app')];
+    const pks = s.passkeys.map(p => h('div', { class: 'person' }, h('div', { class: 'pwho' }, h('b', {}, p.name), h('span', { class: 'muted' }, `added ${new Date(p.created).toLocaleDateString()}${p.last_used ? ' · last used ' + new Date(p.last_used).toLocaleDateString() : ''}`)),
+      h('button', { type: 'button', class: 'quiet small-btn', onclick: async () => { if (confirm(`Remove the passkey “${p.name}”?`)) { await api(`/api/passkeys/${p.id}`, { method: 'DELETE' }); paint(); } } }, 'Remove')));
+    const nameIn = h('input', { placeholder: 'Name, e.g. Jerry’s iPhone', maxlength: 40, 'aria-label': 'Passkey name' });
+    const passkeySection = !window.PublicKeyCredential ? h('p', { class: 'muted' }, 'This browser doesn’t support passkeys.')
+      : !s.secure ? h('p', { class: 'muted' }, 'Passkeys need Cabover to be on a secure (https) address.')
+        : h('div', { class: 'row' }, nameIn, h('button', { type: 'button', class: 'quiet', onclick: async () => {
+          err.textContent = '';
+          try { await passkeyAdd(nameIn.value.trim() || 'Passkey'); paint(); } catch (x) { if (x.name !== 'NotAllowedError') err.textContent = x.message; }
+        } }, 'Add a passkey'));
+    card.replaceChildren(h('h2', {}, 'Sign-in security'),
+      h('h3', { style: 'margin:0' }, 'Authenticator app'), ...totp, out,
+      h('h3', { style: 'margin:10px 0 0' }, 'Passkeys'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Sign in with your fingerprint, face or phone PIN instead of a password. No code needed.'),
+      ...pks, passkeySection, err);
+  }
+  await paint();
+  return card;
 }
 
 function passwordCard() {

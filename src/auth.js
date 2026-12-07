@@ -2,6 +2,7 @@
 // Accounts, roles, sessions, setup codes and guessing limits. All of it lives in the workspace's own database.
 const crypto = require('node:crypto');
 const { sha256, randomToken, seal, open, toBuffer } = require('./crypto');
+const { base32, totpMatch } = require('./totp');
 
 const ROLES = ['viewer', 'member', 'admin', 'owner'];
 const can = (role, need) => ROLES.indexOf(role) >= ROLES.indexOf(need) && ROLES.includes(role);
@@ -42,7 +43,7 @@ class Accounts {
       count: db.prepare('SELECT COUNT(*) AS n FROM users'),
       byName: db.prepare('SELECT * FROM users WHERE username=?'),
       byId: db.prepare('SELECT * FROM users WHERE id=?'),
-      all: db.prepare('SELECT id, username, display_name, role, disabled, created, email_enc, invited FROM users ORDER BY created'),
+      all: db.prepare('SELECT id, username, display_name, role, disabled, created, email_enc, invited, totp_enc, (SELECT COUNT(*) FROM passkeys p WHERE p.user_id=users.id) AS passkeys FROM users ORDER BY created'),
       add: db.prepare('INSERT INTO users(id,username,display_name,role,pw_hash,created) VALUES(?,?,?,?,?,?)'),
       setPw: db.prepare('UPDATE users SET pw_hash=? WHERE id=?'),
       sesAdd: db.prepare('INSERT INTO sessions(token_hash,user_id,created,expires,agent) VALUES(?,?,?,?,?)'),
@@ -192,6 +193,60 @@ class Accounts {
     return publicUser(this.q.byId.get(r.user_id));
   }
 
+  /* ---- authenticator codes and recovery codes ---- */
+  hasTotp(userId) { return !!this.q.byId.get(userId)?.totp_enc; }
+  /** Starts setting up an authenticator app: a new secret, kept aside (15 minutes) until a code from it is entered. */
+  startTotp(userId) {
+    const u = this.q.byId.get(userId);
+    const secret = crypto.randomBytes(20);
+    this.ws.setSetting(`totp_pending:${userId}`, { secret: secret.toString('base64'), until: Date.now() + 15 * 60e3 });
+    const key = base32(secret);
+    const label = encodeURIComponent(`${this.ws.record?.name || 'Cabover'}:${u.username}`);
+    return { key, uri: `otpauth://totp/${label}?secret=${key}&issuer=${encodeURIComponent(this.ws.record?.name || 'Cabover')}&algorithm=SHA1&digits=6&period=30` };
+  }
+  /** Finishes setup with a code from the app. Returns the recovery codes, shown once. */
+  confirmTotp(userId, code) {
+    const p = this.ws.getSetting(`totp_pending:${userId}`);
+    if (!p || p.until < Date.now()) throw userError('That setup expired. Start again.', 400);
+    const secret = Buffer.from(p.secret, 'base64');
+    const step = totpMatch(secret, code);
+    if (step == null) throw userError('That code isn’t right. Check the time on your phone and try the newest code.', 400);
+    this.ws.db.prepare('UPDATE users SET totp_enc=?, totp_last=? WHERE id=?').run(seal(this.ws.key, secret, `${this.ws.id}:totp:${userId}`), step, userId);
+    this.ws.deleteSetting(`totp_pending:${userId}`);
+    return this.newRecoveryCodes(userId);
+  }
+  disableTotp(userId) { this.ws.db.prepare('UPDATE users SET totp_enc=NULL, totp_last=0, recovery_enc=NULL WHERE id=?').run(userId); }
+  /** Ten single-use recovery codes, for when the phone is lost. Only their hashes are kept. */
+  newRecoveryCodes(userId) {
+    const codes = Array.from({ length: 10 }, () => base32(crypto.randomBytes(5)).toLowerCase().replace(/(.{4})(.{4})/, '$1-$2'));
+    const hashes = codes.map(c => sha256(c.replace(/-/g, '')));
+    this.ws.db.prepare('UPDATE users SET recovery_enc=? WHERE id=?').run(seal(this.ws.key, JSON.stringify(hashes), `${this.ws.id}:recovery:${userId}`), userId);
+    return codes;
+  }
+  recoveryLeft(userId) {
+    const u = this.q.byId.get(userId);
+    return u?.recovery_enc ? JSON.parse(open(this.ws.key, toBuffer(u.recovery_enc), `${this.ws.id}:recovery:${userId}`).toString()).length : 0;
+  }
+  /** Checks the second step of signing in: a current authenticator code (each used once) or a recovery code. */
+  checkSecondFactor(userId, code) {
+    const u = this.q.byId.get(userId);
+    if (!u?.totp_enc) return null;
+    const c = String(code || '').trim().toLowerCase().replace(/[\s-]/g, '');
+    if (/^\d{6}$/.test(c)) {
+      const step = totpMatch(open(this.ws.key, toBuffer(u.totp_enc), `${this.ws.id}:totp:${userId}`), c);
+      if (step == null || step <= u.totp_last) return null;
+      this.ws.db.prepare('UPDATE users SET totp_last=? WHERE id=?').run(step, userId);
+      return 'code';
+    }
+    if (!u.recovery_enc || !/^[a-z2-7]{8}$/.test(c)) return null;
+    const hashes = JSON.parse(open(this.ws.key, toBuffer(u.recovery_enc), `${this.ws.id}:recovery:${userId}`).toString());
+    const i = hashes.indexOf(sha256(c));
+    if (i < 0) return null;
+    hashes.splice(i, 1);
+    this.ws.db.prepare('UPDATE users SET recovery_enc=? WHERE id=?').run(seal(this.ws.key, JSON.stringify(hashes), `${this.ws.id}:recovery:${userId}`), userId);
+    return 'recovery';
+  }
+
   /* ---- first-run setup code ---- */
   /** Makes a new one-time setup code (valid 7 days) if the workspace has no users yet. */
   issueSetupCode() {
@@ -210,7 +265,7 @@ class Accounts {
 }
 
 const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created, hasEmail: !!u.email_enc, invited: !!u.invited });
+const publicUser = u => u && ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role, disabled: !!u.disabled, created: u.created, hasEmail: !!u.email_enc, invited: !!u.invited, twoFactor: !!u.totp_enc, passkeys: u.passkeys ?? undefined });
 function userError(message, status = 400) { return Object.assign(new Error(message), { status, expose: true }); }
 
 /* ---------- guessing limits ---------- */

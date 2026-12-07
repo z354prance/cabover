@@ -326,6 +326,8 @@ export function settings(ctx) {
   if (ctx.isAdmin) sections.push(howYouRunCard(ctx), peopleCard(ctx));
   if (ctx.isOwner) sections.push(yourDataCard(ctx), importCard(ctx));
   sections.push(cards.emailCard(), cards.passwordCard());
+  const secSlot = h('div'); sections.push(secSlot);
+  cards.securityCard().then(c => secSlot.replaceWith(c)).catch(() => secSlot.remove());
   sections.push(h('section', { class: 'card' }, h('h2', {}, 'Sign out'), h('p', { class: 'muted' }, `Signed in as ${ctx.session.user.username} (${ctx.session.user.role}).`),
     h('button', { type: 'button', class: 'quiet', onclick: cards.signOut }, 'Sign out')));
   const root = h('div', { style: 'display:flex;flex-direction:column;gap:14px;max-width:960px' }, head('Settings', ctx.session.workspace.name), sections);
@@ -416,14 +418,15 @@ function peopleCard(ctx) {
       const change = async body => { err.textContent = ''; try { await post(`/api/users/${u.id}`, body, 'PATCH'); refresh(); } catch (x) { err.textContent = x.message; refresh(); } };
       const roleSel = h('select', { 'aria-label': `Role for ${u.displayName}`, disabled: locked, onchange: e => change({ role: e.target.value }) },
         (locked && !roles.includes(u.role) ? [u.role, ...roles] : roles).map(r => h('option', { value: r, selected: r === u.role }, ROLE_INFO[r][0])));
-      const tags = [me ? 'you' : '', u.invited ? 'hasn’t signed in yet' : '', u.disabled ? 'switched off' : ''].filter(Boolean);
+      const tags = [me ? 'you' : '', u.invited ? 'hasn’t signed in yet' : '', u.disabled ? 'switched off' : '', u.twoFactor ? 'codes on' : '', u.passkeys ? `${u.passkeys} passkey${u.passkeys > 1 ? 's' : ''}` : ''].filter(Boolean);
       return h('div', { class: `person${u.disabled ? ' off' : ''}` },
         h('div', { class: 'pwho' }, h('b', {}, u.displayName), h('span', { class: 'muted' }, [`@${u.username}`, u.email, ...tags].filter(Boolean).join(' · '))),
         h('div', { class: 'row' }, roleSel,
           locked ? null : h('button', { type: 'button', class: 'quiet small-btn', disabled: u.disabled, onclick: async () => {
             try { showLink(u.displayName, await post(`/api/users/${u.id}/link`, {}), u.invited ? 'choose a password' : 'choose a new password'); } catch (x) { err.textContent = x.message; }
           } }, u.invited ? 'New invite link' : 'Password link'),
-          locked ? null : h('button', { type: 'button', class: 'quiet small-btn', onclick: () => change({ disabled: !u.disabled }) }, u.disabled ? 'Switch on' : 'Switch off')),
+          locked ? null : h('button', { type: 'button', class: 'quiet small-btn', onclick: () => change({ disabled: !u.disabled }) }, u.disabled ? 'Switch on' : 'Switch off'),
+          !locked && u.twoFactor ? h('button', { type: 'button', class: 'quiet small-btn', onclick: () => { if (confirm(`Turn off authenticator codes for ${u.displayName}? Do this if they lost their phone and recovery codes.`)) change({ twoFactorOff: true }); } }, 'Turn off codes') : null),
         err);
     }));
   }

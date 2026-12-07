@@ -34,6 +34,13 @@ INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1');`);
     // Schema 3: people added by invitation who haven't chosen a password yet.
     if (!cols.includes('invited')) this.db.exec('ALTER TABLE users ADD COLUMN invited INTEGER NOT NULL DEFAULT 0');
     this.db.exec("UPDATE meta SET value='3' WHERE key='schema' AND value='2'");
+    // Schema 4: authenticator codes, recovery codes and passkeys.
+    if (!cols.includes('totp_enc')) this.db.exec('ALTER TABLE users ADD COLUMN totp_enc BLOB; ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN recovery_enc BLOB;');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS passkeys(
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, pubkey BLOB NOT NULL, alg INTEGER NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, created INTEGER NOT NULL, last_used INTEGER);
+CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);`);
+    this.db.exec("UPDATE meta SET value='4' WHERE key='schema' AND value='3'");
     this.q = {
       get: this.db.prepare('SELECT data FROM docs WHERE path=?'),
       list: this.db.prepare('SELECT id, path, data FROM docs WHERE coll=? ORDER BY id'),
