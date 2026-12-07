@@ -22,22 +22,35 @@ function loadConfig(env = process.env) {
   const trialDays = env.TRIAL_DAYS === undefined || env.TRIAL_DAYS === '' ? 14 : Number(env.TRIAL_DAYS);
   if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 90) throw new Error('TRIAL_DAYS must be 0 to 90.');
   const int = (v, d, min, max, name) => { if (v === undefined || v === '') return d; const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be a whole number from ${min} to ${max}.`); return n; };
-  const s3 = env.BACKUP_S3_BUCKET ? {
-    endpoint: env.BACKUP_S3_ENDPOINT || '', region: env.BACKUP_S3_REGION || 'us-east-1', bucket: env.BACKUP_S3_BUCKET,
-    accessKey: env.BACKUP_S3_ACCESS_KEY || '', secretKey: env.BACKUP_S3_SECRET_KEY || '', prefix: env.BACKUP_S3_PREFIX || 'cabover/',
-  } : null;
-  if (s3 && (!s3.endpoint || !s3.accessKey || !s3.secretKey)) throw new Error('With BACKUP_S3_BUCKET set, also set BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY.');
-  for (const old of ['BACKUP_DIR', 'BACKUP_KEEP', 'BACKUP_CMD']) if (env[old]) throw new Error(`${old} is no longer used: backups only go offsite now (BACKUP_S3_* or BACKUP_TO_DIR).`);
+  // Backup settings never stop Cabover from starting: anything wrong turns that part off and shows on the admin dashboard.
+  const backupProblems = [];
+  const bint = (v, d, min, max, name) => {
+    if (v === undefined || v === '') return d;
+    const n = Number(v);
+    if (Number.isInteger(n) && n >= min && n <= max) return n;
+    backupProblems.push(`${name} must be a whole number from ${min} to ${max}; using ${d}.`); return d;
+  };
+  let s3 = null;
+  if (env.BACKUP_S3_BUCKET) {
+    const endpoint = s3Endpoint(env.BACKUP_S3_ENDPOINT);
+    s3 = { endpoint, region: s3Region(endpoint) || env.BACKUP_S3_REGION || 'us-east-1', bucket: String(env.BACKUP_S3_BUCKET).trim(),
+      accessKey: String(env.BACKUP_S3_ACCESS_KEY || '').trim(), secretKey: String(env.BACKUP_S3_SECRET_KEY || '').trim(), prefix: env.BACKUP_S3_PREFIX || 'cabover/' };
+    if (!s3.endpoint) { backupProblems.push(`The bucket's address (BACKUP_S3_ENDPOINT) isn't a web address: "${String(env.BACKUP_S3_ENDPOINT || '').slice(0, 80)}". The bucket is off until it's fixed.`); s3 = null; }
+    else if (!s3.accessKey || !s3.secretKey) { backupProblems.push('The bucket needs its access key and secret key. The bucket is off until they’re set.'); s3 = null; }
+  }
+  for (const old of ['BACKUP_DIR', 'BACKUP_KEEP', 'BACKUP_CMD']) if (env[old]) backupProblems.push(`${old} is no longer used: backups go to a bucket, a mounted folder or this server.`);
+  let toDir = env.BACKUP_TO_DIR ? path.resolve(env.BACKUP_TO_DIR) : '';
+  if (toDir && (toDir === dataDir || toDir.startsWith(dataDir + path.sep))) { backupProblems.push('The backup folder can’t be inside Cabover’s data folder: it should be on another machine (a mounted share). It’s off until it’s changed.'); toDir = ''; }
   const backup = {
-    toDir: env.BACKUP_TO_DIR ? path.resolve(env.BACKUP_TO_DIR) : '',
-    keepRemote: int(env.BACKUP_KEEP_REMOTE, 30, 1, 3650, 'BACKUP_KEEP_REMOTE'),
-    everyHours: int(env.BACKUP_EVERY_HOURS, 24, 0, 24 * 30, 'BACKUP_EVERY_HOURS'),
+    toDir,
+    keepRemote: bint(env.BACKUP_KEEP_REMOTE, 30, 1, 3650, 'BACKUP_KEEP_REMOTE'),
+    everyHours: bint(env.BACKUP_EVERY_HOURS, 24, 0, 24 * 30, 'BACKUP_EVERY_HOURS'),
     passphrase: env.BACKUP_PASSPHRASE || '', s3,
     // A copy kept on this server too, to download from the admin dashboard. Not a backup on its own: it goes with the server.
     localDir: ['1', 'on', 'yes', 'true'].includes(String(env.BACKUP_LOCAL || '').toLowerCase()) ? path.join(dataDir, 'backups') : '',
-    keepLocal: int(env.BACKUP_KEEP_LOCAL, 7, 1, 365, 'BACKUP_KEEP_LOCAL'),
+    keepLocal: bint(env.BACKUP_KEEP_LOCAL, 7, 1, 365, 'BACKUP_KEEP_LOCAL'),
+    problems: backupProblems,
   };
-  if (backup.toDir && (backup.toDir === dataDir || backup.toDir.startsWith(dataDir + path.sep))) throw new Error('BACKUP_TO_DIR can’t be inside DATA_DIR: it should be a folder on another machine (a mounted share).');
   return {
     host: env.HOST || '',
     // Self-hosted: check once a day for a newer version (UPDATE_CHECK=0 turns it off).
@@ -70,3 +83,21 @@ function loadConfig(env = process.env) {
 }
 
 module.exports = { loadConfig };
+
+/** A bucket's address as a web address: "s3.us-west-004.backblazeb2.com" becomes https://…; anything unusable is ''. */
+function s3Endpoint(v) {
+  let t = String(v || '').trim().replace(/\/+$/, '');
+  if (!t) return '';
+  if (!/^https?:\/\//i.test(t)) t = 'https://' + t;
+  try { const u = new URL(t); return u.hostname.includes('.') || u.hostname === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(u.hostname) ? u.origin : ''; } catch { return ''; }
+}
+/** The region a bucket's address names (Backblaze B2: s3.<region>.backblazeb2.com; Cloudflare R2: auto). */
+function s3Region(endpoint) {
+  const h = endpoint ? new URL(endpoint).hostname : '';
+  const m = h.match(/^s3\.([a-z0-9-]+)\.(backblazeb2|wasabisys|amazonaws)\.com$/) || h.match(/^s3[.-]([a-z0-9-]+)\.amazonaws\.com$/);
+  if (m) return m[1];
+  if (h.endsWith('.r2.cloudflarestorage.com')) return 'auto';
+  return '';
+}
+module.exports.s3Endpoint = s3Endpoint;
+module.exports.s3Region = s3Region;

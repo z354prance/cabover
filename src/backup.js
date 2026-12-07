@@ -158,6 +158,7 @@ function s3Client({ endpoint, region, bucket, accessKey, secretKey, prefix = 'ca
       const lib = base.protocol === 'http:' ? http : https;
       const req = lib.request({ method, host: base.hostname, port: base.port || undefined, path: p + (qs ? '?' + qs : ''), headers, timeout: 300e3 }, res => {
         const chunks = []; res.on('data', c => chunks.push(c));
+        res.on('error', reject); res.on('aborted', () => reject(new Error('the bucket closed the connection')));
         res.on('end', () => {
           const buf = Buffer.concat(chunks);
           if (res.statusCode < 300) return resolve(buf);
@@ -219,7 +220,7 @@ function folderDest(root) {
 }
 function destinations(b) {
   const out = [];
-  if (b.s3) out.push(s3Client(b.s3));
+  if (b.s3) { try { out.push(s3Client(b.s3)); } catch (e) { (b.problems || []).push(`The bucket is off: ${e.message}`); } }
   if (b.toDir) out.push(folderDest(b.toDir));
   if (b.localDir) out.push({ ...folderDest(b.localDir), where: 'this server', local: true, keep: b.keepLocal });
   return out;

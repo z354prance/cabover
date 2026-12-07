@@ -11,7 +11,7 @@ const { hashPassword, verifyPassword, checkPassword, Limiter, clientIp, userErro
 const { seal, open, sha256, randomToken, toBuffer } = require('./crypto');
 const { DEFAULT_THEME, themeCss } = require('./theme');
 const { STATUSES } = require('./control');
-const { loadConfig } = require('./config');
+const { loadConfig, s3Endpoint, s3Region } = require('./config');
 const { readSettings, writeSettings, merged, fingerprint, KEYS, SECRET } = require('./server-settings');
 const { summarize, validateCosts, monthlyCost, moneyView } = require('./money');
 
@@ -218,6 +218,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const bk = health.backup;
     if (bk) {
       const fix = bk.destinations.length ? { action: 'backup-now', label: 'Back up now' } : null;
+      for (const p of config.backup?.problems || []) add('error', 'A backup setting needs fixing', `${p} Change it under Settings → Backups.`);
       if (bk.destinations.length && !bk.offsite) add('warn', 'Backups are only on this server', 'If the server is lost, so are they. Download one now and then, or add a bucket under Settings → Backups.');
       if (!bk.destinations.length) add('warn', 'Backups are off', 'Nothing is backed up yet. Turn on backups under Settings → Backups: on this server, to a bucket (Backblaze B2, Cloudflare R2…), or to a mounted folder.');
       else if (!bk.everyHours) add('warn', 'Automatic backups are off', 'BACKUP_EVERY_HOURS is 0.', fix);
@@ -334,7 +335,9 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         if (val('toDir') !== undefined) c.BACKUP_TO_DIR = val('toDir');
         if (b.s3Off) Object.assign(c, { BACKUP_S3_BUCKET: '', BACKUP_S3_ENDPOINT: '', BACKUP_S3_ACCESS_KEY: '', BACKUP_S3_SECRET_KEY: '', BACKUP_S3_REGION: '', BACKUP_S3_PREFIX: '' });
         else if (val('s3Bucket')) {
-          Object.assign(c, { BACKUP_S3_BUCKET: val('s3Bucket'), BACKUP_S3_ENDPOINT: val('s3Endpoint') || '', BACKUP_S3_REGION: val('s3Region') || 'us-east-1', BACKUP_S3_ACCESS_KEY: val('s3AccessKey') || '', BACKUP_S3_PREFIX: val('s3Prefix') || 'cabover/' });
+          const endpoint = s3Endpoint(val('s3Endpoint'));
+          if (!endpoint) throw userError('The bucket’s address should look like s3.us-west-004.backblazeb2.com or https://<account>.r2.cloudflarestorage.com.');
+          Object.assign(c, { BACKUP_S3_BUCKET: val('s3Bucket'), BACKUP_S3_ENDPOINT: endpoint, BACKUP_S3_REGION: val('s3Region') || s3Region(endpoint) || 'us-east-1', BACKUP_S3_ACCESS_KEY: val('s3AccessKey') || '', BACKUP_S3_PREFIX: val('s3Prefix') || 'cabover/' });
           if (val('s3SecretKey')) c.BACKUP_S3_SECRET_KEY = val('s3SecretKey');
         }
         if (val('passphrase')) c.BACKUP_PASSPHRASE = val('passphrase');

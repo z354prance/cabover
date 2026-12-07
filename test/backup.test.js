@@ -25,8 +25,14 @@ test('backups are off without an offsite destination', async t => {
   assert.equal(st.skipped, true);
   assert.equal(s.app.backups.configured, false);
   assert.ok(!fs.existsSync(path.join(s.dataDir, 'backups')), 'nothing written on the server');
-  assert.throws(() => require('../src/config').loadConfig({ DATA_DIR: s.dataDir, BACKUP_TO_DIR: path.join(s.dataDir, 'x') }), /can’t be inside DATA_DIR/);
-  assert.throws(() => require('../src/config').loadConfig({ BACKUP_DIR: '/tmp/x' }), /no longer used/);
+  // A wrong backup setting never stops Cabover from starting: that part is off, and the dashboard says why.
+  const inside = require('../src/config').loadConfig({ DATA_DIR: s.dataDir, BACKUP_TO_DIR: path.join(s.dataDir, 'x') }).backup;
+  assert.equal(inside.toDir, ''); assert.match(inside.problems[0], /can’t be inside Cabover’s data folder/);
+  assert.match(require('../src/config').loadConfig({ BACKUP_DIR: '/tmp/x' }).backup.problems[0], /no longer used/);
+  const badUrl = require('../src/config').loadConfig({ BACKUP_S3_BUCKET: 'b', BACKUP_S3_ENDPOINT: 'not a url', BACKUP_S3_ACCESS_KEY: 'k', BACKUP_S3_SECRET_KEY: 's', BACKUP_EVERY_HOURS: 'daily' }).backup;
+  assert.equal(badUrl.s3, null); assert.equal(badUrl.everyHours, 24); assert.equal(badUrl.problems.length, 2);
+  const b2 = require('../src/config').loadConfig({ BACKUP_S3_BUCKET: 'b', BACKUP_S3_ENDPOINT: 's3.us-west-004.backblazeb2.com', BACKUP_S3_REGION: 'us-east-1', BACKUP_S3_ACCESS_KEY: 'k', BACKUP_S3_SECRET_KEY: 's' }).backup.s3;
+  assert.deepEqual([b2.endpoint, b2.region], ['https://s3.us-west-004.backblazeb2.com', 'us-west-004'], 'the address can skip https:// and names its region');
 });
 
 test('backups: incremental receipts, encrypted, restorable, deleted receipts pruned later', async t => {
