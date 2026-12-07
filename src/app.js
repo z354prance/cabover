@@ -5,16 +5,24 @@ const { send, readJSON, parseCookies, cookie, serveStatic } = require('./http');
 const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
 const { DEFAULT_THEME, TOKENS, FONTS, validateTheme, themeCss, contrastWarnings } = require('./theme');
 const { splitPath } = require('./paths');
+const { sha256 } = require('./crypto');
+const { createStripe } = require('./stripe');
+const { createMailer } = require('./mailer');
+const { createSite } = require('./signup');
 
 const COOKIE = 'cabover_session';
 const PUBLIC = path.join(__dirname, '..', 'public');
 const BRAND = path.join(__dirname, '..', 'brand');
 
-function createApp({ config, control, pool, log = console.log }) {
+function createApp({ config, control, pool, log = console.log, stripe, mailer }) {
   const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
   const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
   const accounts = new WeakMap();
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
+  if (stripe === undefined) stripe = config.stripe ? createStripe(config.stripe) : null;
+  if (mailer === undefined) mailer = createMailer({ url: config.smtpUrl, from: config.mailFrom, log });
+  const site = config.mode === 'hosted' ? createSite({ config, control, pool, accountsFor, stripe, mailer, log }) : null;
+  const isRoot = req => { const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, ''); return h === config.baseDomain || h === 'www.' + config.baseDomain; };
   const streams = new Set();
   const ping = setInterval(() => { for (const s of streams) s.write(': ping\n\n'); }, 25e3); ping.unref();
   const purge = setInterval(() => { for (const ws of pool.open.values()) accountsFor(ws).purge(); byIp.prune(); byAccount.prune(); }, 6 * 3600e3); purge.unref();
@@ -40,6 +48,11 @@ function createApp({ config, control, pool, log = console.log }) {
     if (route === '/api/health') return send(res, 200, { ok: true, mode: config.mode });
     if (method === 'GET' && route === '/favicon.ico' && serveStatic(res, BRAND, '/favicon.ico')) return;
     if (method === 'GET' && route.startsWith('/brand/') && serveStatic(res, BRAND, route.slice(6))) return;
+
+    if (site && isRoot(req)) {
+      if (await site.handle(req, res, url)) return;
+      return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
+    }
 
     const record = workspaceFor(req);
     if (!record || record.status === 'closed') return send(res, 404, { error: 'There’s no Cabover workspace at this address.' });
@@ -69,6 +82,17 @@ function createApp({ config, control, pool, log = console.log }) {
       }, 'application/manifest+json');
     }
 
+    // One-time pass from the sign-up page: signs the new owner in at their own address.
+    if (method === 'GET' && route === '/api/handoff') {
+      const h = ws.getSetting('handoff');
+      const t = url.searchParams.get('t') || '';
+      if (h && h.until > Date.now() && /^[a-f0-9]{48}$/.test(t) && sha256(t) === h.hash) {
+        ws.deleteSetting('handoff');
+        setSession(req, res, acc.startSession(h.user, req.headers['user-agent']));
+      }
+      res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end();
+    }
+
     const token = parseCookies(req)[COOKIE];
     const user = acc.sessionUser(token);
 
@@ -76,6 +100,7 @@ function createApp({ config, control, pool, log = console.log }) {
       return send(res, 200, {
         workspace: { name: record.name, slug: record.slug, status: record.status, mode: config.mode },
         setupNeeded: acc.count() === 0, user,
+        billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
       });
     }
 
@@ -127,6 +152,15 @@ function createApp({ config, control, pool, log = console.log }) {
         if (b.role === 'owner') need('owner');
         return send(res, 200, { user: acc.create(b) });
       }
+    }
+
+    if (method === 'POST' && route === '/api/billing/portal') {
+      need('owner');
+      const b = control.billing(record.id);
+      if (!stripe || !b || !b.stripe_customer) return send(res, 404, { error: 'This workspace has no billing account.' });
+      const proto = isHttps(req) ? 'https' : 'http';
+      const portal = await stripe.portalSession({ customer: b.stripe_customer, returnUrl: `${proto}://${req.headers.host}/` });
+      return send(res, 200, { url: portal.url });
     }
 
     if (route === '/api/branding') {

@@ -1,0 +1,188 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const net = require('node:net');
+const { start } = require('./helpers');
+const { signWebhook, verifyWebhook, formEncode } = require('../src/stripe');
+const { createMailer } = require('../src/mailer');
+
+/** A stand-in for api.stripe.com that records what Cabover asks for. */
+async function fakeStripe() {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = ''; req.on('data', d => body += d); req.on('end', () => {
+      calls.push({ path: req.url, auth: req.headers.authorization, params: new URLSearchParams(body) });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/checkout/sessions') res.end(JSON.stringify({ id: 'cs_test_' + calls.length, url: 'https://checkout.stripe.test/pay/' + calls.length }));
+      else if (req.url === '/v1/billing_portal/sessions') res.end(JSON.stringify({ url: 'https://billing.stripe.test/p/1' }));
+      else { res.statusCode = 404; res.end('{"error":{"message":"nope"}}'); }
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return { calls, base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(r => server.close(r)) };
+}
+
+/** A tiny SMTP server that keeps every message. `starttls` advertises STARTTLS without supporting it. */
+async function fakeSmtp({ starttls = false } = {}) {
+  const messages = [], auths = [];
+  const server = net.createServer(sock => {
+    let inData = false, buf = '', data = '';
+    sock.write('220 fake ESMTP\r\n');
+    sock.on('data', d => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (inData) {
+          if (line === '.') { inData = false; messages.push(data); data = ''; sock.write('250 queued\r\n'); }
+          else data += line + '\n';
+          continue;
+        }
+        const cmd = line.slice(0, 4).toUpperCase();
+        if (cmd === 'EHLO') sock.write(`250-fake\r\n${starttls ? '250-STARTTLS\r\n' : ''}250 AUTH PLAIN\r\n`);
+        else if (cmd === 'AUTH') { auths.push(Buffer.from(line.split(' ')[2], 'base64').toString()); sock.write('235 ok\r\n'); }
+        else if (cmd === 'DATA') { inData = true; sock.write('354 go\r\n'); }
+        else if (cmd === 'QUIT') { sock.end('221 bye\r\n'); }
+        else sock.write('250 ok\r\n');
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const body = m => Buffer.from(m.split('\n\n').slice(1).join('').replace(/\s/g, ''), 'base64').toString();
+  return { messages, auths, body, port: server.address().port, close: () => new Promise(r => server.close(r)) };
+}
+
+const until = async (fn, ms = 3000) => { const end = Date.now() + ms; while (!fn() && Date.now() < end) await new Promise(r => setTimeout(r, 20)); return fn(); };
+
+test('sign up, pay, provision, choose a password, get signed in, and billing follows Stripe', async t => {
+  const stripe = await fakeStripe(), smtp = await fakeSmtp();
+  const secret = 'whsec_test_secret';
+  const s = await start({
+    CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test', PUBLIC_URL: 'https://cabover.test',
+    STRIPE_SECRET_KEY: 'sk_test_123', STRIPE_WEBHOOK_SECRET: secret, STRIPE_PRICE_ID: 'price_15',
+    STRIPE_API_BASE: stripe.base, SMTP_URL: `smtp://cabover:mailpass@127.0.0.1:${smtp.port}?insecure=1`, MAIL_FROM: 'Cabover <hello@cabover.test>',
+  });
+  t.after(async () => { await s.stop(); await stripe.close(); await smtp.close(); });
+  const site = s.client('cabover.test');
+  const hook = (event, extra = {}) => {
+    const raw = JSON.stringify(event);
+    return site.post('/api/stripe/webhook', event, { 'Stripe-Signature': signWebhook(raw, secret), ...extra });
+  };
+
+  // The front door.
+  assert.match((await site.get('/')).text, /owner-operators/);
+  assert.match((await site.get('/signup')).text, /Start your free trial/);
+  assert.equal((await site.get('/site/site.js')).status, 200);
+  assert.deepEqual((await site.get('/api/site')).json.open, true);
+  assert.equal((await site.get('/api/signup/check?slug=www')).json.available, false);
+  assert.equal((await site.get('/api/signup/check?slug=acme')).json.available, true);
+
+  // Sign up: Cabover asks Stripe for a subscription checkout with the trial.
+  assert.equal((await site.post('/api/signup', { slug: 'acme', businessName: 'Acme Freight', email: 'not-an-email' })).status, 400);
+  let r = await site.post('/api/signup', { slug: 'acme', businessName: 'Acme Freight', email: 'jo@acme.test' });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.url, 'https://checkout.stripe.test/pay/1');
+  const call = stripe.calls[0];
+  assert.equal(call.auth, 'Bearer sk_test_123');
+  assert.equal(call.params.get('mode'), 'subscription');
+  assert.equal(call.params.get('line_items[0][price]'), 'price_15');
+  assert.equal(call.params.get('subscription_data[trial_period_days]'), '14');
+  assert.equal(call.params.get('customer_email'), 'jo@acme.test');
+  assert.match(call.params.get('success_url'), /^https:\/\/cabover\.test\/welcome\?session_id=\{CHECKOUT_SESSION_ID\}$/);
+  const signupId = call.params.get('client_reference_id');
+
+  // The address is held while they pay.
+  assert.equal((await site.get('/api/signup/check?slug=acme')).json.available, false);
+  assert.equal((await site.post('/api/signup', { slug: 'acme', businessName: 'Other', email: 'x@y.test' })).status, 409);
+  assert.equal((await site.get('/api/signup/status?session_id=cs_test_1')).json.state, 'waiting');
+  assert.equal((await site.get('/acme')).status, 404);
+
+  // Stripe's webhook: unsigned or stale is refused; a signed one creates the workspace, once.
+  const paid = { id: 'evt_1', type: 'checkout.session.completed', data: { object: {
+    id: 'cs_test_1', object: 'checkout.session', mode: 'subscription', status: 'complete', payment_status: 'no_payment_required',
+    client_reference_id: signupId, customer: 'cus_123', subscription: 'sub_123' } } };
+  assert.equal((await site.post('/api/stripe/webhook', paid)).status, 400);
+  const old = signWebhook(JSON.stringify(paid), secret, Math.floor(Date.now() / 1000) - 3600);
+  assert.equal((await site.post('/api/stripe/webhook', paid, { 'Stripe-Signature': old })).status, 400);
+  assert.equal((await hook(paid)).status, 200);
+  assert.equal((await hook(paid)).json.duplicate, true);
+  assert.equal(s.app.control.list().length, 1);
+  const ws = s.app.control.bySlug('acme');
+  assert.equal(ws.name, 'Acme Freight');
+  assert.equal(s.app.control.billing(ws.id).stripe_customer, 'cus_123');
+
+  // The welcome email: workspace address and a claim link, sent through SMTP with the login.
+  assert.ok(await until(() => smtp.messages.length === 1), 'welcome email sent');
+  assert.equal(smtp.auths[0], '\0cabover\0mailpass');
+  assert.match(smtp.messages[0], /^Subject: Your Cabover workspace is ready$/m);
+  const mail1 = smtp.body(smtp.messages[0]);
+  assert.match(mail1, /https:\/\/acme\.cabover\.test/);
+  const claim = mail1.match(/welcome\?claim=([a-f0-9]+)/)[1];
+
+  // Welcome page: choose username and password, then a one-time pass signs them in.
+  r = await site.get('/api/signup/status?session_id=cs_test_1');
+  assert.deepEqual([r.json.state, r.json.url], ['ready', 'https://acme.cabover.test']);
+  assert.equal((await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'jo', password: 'short' })).status, 400);
+  r = await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'jo', password: 'a good long password', displayName: 'Jo' });
+  assert.equal(r.status, 200, r.text);
+  const handoff = new URL(r.json.url);
+  assert.equal(handoff.host, 'acme.cabover.test');
+  assert.equal((await site.post('/api/signup/claim', { session_id: 'cs_test_1', username: 'eve', password: 'a good long password' })).status, 404, 'claim works once');
+  assert.equal((await site.get('/api/signup/status?claim=' + claim)).json.state, 'claimed');
+
+  const acme = s.client('acme.cabover.test');
+  r = await acme.get(handoff.pathname + handoff.search);
+  assert.equal(r.status, 302);
+  assert.ok(acme.cookie, 'signed in by the pass');
+  r = await acme.get('/api/session');
+  assert.equal(r.json.user.username, 'jo');
+  assert.equal(r.json.user.role, 'owner');
+  assert.equal(r.json.billing, true);
+  const again = s.client('acme.cabover.test');
+  await again.get(handoff.pathname + handoff.search);
+  assert.equal(again.cookie, '', 'the pass only works once');
+  assert.ok(await until(() => smtp.messages.length === 2));
+  assert.match(smtp.body(smtp.messages[1]), /Username: jo/);
+  assert.ok(!smtp.body(smtp.messages[1]).includes('a good long password'), 'passwords are never emailed');
+
+  // Billing: owners get Stripe's portal; Stripe's subscription status sets read-only or active.
+  r = await acme.post('/api/billing/portal');
+  assert.equal(r.json.url, 'https://billing.stripe.test/p/1');
+  assert.equal(stripe.calls.at(-1).params.get('customer'), 'cus_123');
+  assert.equal((await acme.put('/api/doc?p=fuel/1', { gallons: 100 })).status, 200);
+  await hook({ id: 'evt_2', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'unpaid' } } });
+  assert.equal(s.app.control.bySlug('acme').status, 'readonly');
+  assert.equal((await acme.put('/api/doc?p=fuel/1', { gallons: 1 })).status, 423);
+  assert.equal((await acme.get('/api/doc?p=fuel/1')).json.data.gallons, 100, 'still readable');
+  await hook({ id: 'evt_3', type: 'customer.subscription.updated', data: { object: { id: 'sub_123', status: 'active' } } });
+  assert.equal(s.app.control.bySlug('acme').status, 'active');
+  assert.equal(s.app.control.billing(ws.id).sub_status, 'active');
+});
+
+test('sign-ups are closed without Stripe settings', async t => {
+  const s = await start({ CABOVER_MODE: 'hosted', BASE_DOMAIN: 'cabover.test' });
+  t.after(s.stop);
+  const site = s.client('cabover.test');
+  assert.equal((await site.get('/api/site')).json.open, false);
+  assert.equal((await site.post('/api/signup', { slug: 'acme', businessName: 'A', email: 'a@b.test' })).status, 503);
+  assert.equal((await site.post('/api/stripe/webhook', {})).status, 404);
+});
+
+test('webhook signatures and form encoding', () => {
+  const raw = '{"id":"evt"}';
+  assert.deepEqual(verifyWebhook(raw, signWebhook(raw, 's1'), 's1'), { id: 'evt' });
+  assert.throws(() => verifyWebhook(raw, signWebhook(raw, 's2'), 's1'));
+  assert.throws(() => verifyWebhook(raw + ' ', signWebhook(raw, 's1'), 's1'));
+  assert.equal(formEncode({ a: [{ b: 1 }], c: 'x y', d: undefined }), 'a%5B0%5D%5Bb%5D=1&c=x%20y');
+});
+
+test('the mailer refuses to log in over an unencrypted connection', async t => {
+  const smtp = await fakeSmtp();
+  t.after(smtp.close);
+  const m = createMailer({ url: `smtp://u:p@127.0.0.1:${smtp.port}` });
+  await assert.rejects(m.send({ to: 'a@b.test', subject: 'hi', text: 'x' }), /STARTTLS/);
+  assert.equal(smtp.auths.length, 0, 'no password was sent');
+  assert.throws(() => createMailer({ url: 'http://x' }));
+});

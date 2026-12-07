@@ -86,6 +86,15 @@ async function showHome(s) {
     s.workspace.status !== 'active' ? h('p', { class: 'error' }, 'This workspace is read-only right now. You can still view and export everything.') : null,
     h('p', { class: 'muted' }, 'Your workspace is set up. Fuel, trips, expenses, receipts and reports move in next.'),
     h('div', { class: 'stripes', 'aria-hidden': 'true' }))];
+  if (s.billing && s.user.role === 'owner') {
+    const err = h('p', { class: 'error', role: 'alert' });
+    cards.push(h('section', { class: 'card' }, h('h2', {}, 'Billing'),
+      h('p', { class: 'muted' }, 'Change your card, see invoices or cancel on Stripe’s secure page.'),
+      h('button', { type: 'button', onclick: async e => {
+        e.target.disabled = true;
+        try { location.href = (await post('/api/billing/portal', {})).url; } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+      } }, 'Manage billing'), err));
+  }
   if (['admin', 'owner'].includes(s.user.role)) cards.push(await brandingCard());
   cards.push(passwordCard());
   $main.replaceChildren(...cards);

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sign up · Cabover</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/site/site.css">
+<script src="/site/site.js" defer></script>
+</head>
+<body data-page="signup">
+<header class="top"><a href="/"><img class="logo" src="/brand/cabover-logo.svg" alt="Cabover" width="216" height="72"></a></header>
+<main>
+  <section class="card narrow">
+    <h1>Start your free trial</h1>
+    <p class="muted" data-terms>Loading…</p>
+    <form id="signup" novalidate>
+      <label>Business name<input name="businessName" required maxlength="60" autocomplete="organization"></label>
+      <label>Your workspace address
+        <span class="address"><input name="slug" required maxlength="32" autocomplete="off" spellcheck="false" pattern="[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?" aria-describedby="slugHelp"><span class="suffix" data-suffix>.cabover.cc</span></span>
+        <span id="slugHelp" class="hint" aria-live="polite">Lowercase letters, numbers and dashes.</span>
+      </label>
+      <label>Email<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
+      <p class="error" role="alert"></p>
+      <button type="submit">Continue to payment</button>
+      <p class="muted small">Payment is handled by Stripe. You’ll choose your username and password right after.</p>
+    </form>
+  </section>
+</main>
+</body>
+</html>

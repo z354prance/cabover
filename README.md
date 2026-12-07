@@ -3,7 +3,7 @@
 **Cabover** is bookkeeping for owner-operators: fuel, trips, expenses, fixed costs, receipts and tax estimates.
 
 - **Self-host it for free**, with every feature, on your own computer or server.
-- **Or let us host it** at `yourname.cabover.cc` (coming soon).
+- **Or let us host it** at `yourname.cabover.cc`: $15/month after a 14-day free trial.
 - **Move either way at any time.** Your data is never locked in.
 
 > **Status: early.** This is the foundation: encrypted storage, accounts and theming. The ledger screens from
@@ -43,11 +43,20 @@ npm test
 | `MASTER_KEY` | (none) | The master key itself, base64, instead of a file |
 | `CABOVER_MODE` | `selfhost` | `hosted` runs many workspaces by subdomain |
 | `BASE_DOMAIN` | (none) | Hosted mode: workspaces live at `<slug>.BASE_DOMAIN` |
+| `PUBLIC_URL` | `https://BASE_DOMAIN` | Hosted mode: address of the sign-up site |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` | (none) | Hosted mode: turn on paid sign-ups. See [docs/HOSTING.md](docs/HOSTING.md) |
+| `TRIAL_DAYS` | `14` | Free trial length for new sign-ups |
+| `PRICE_LABEL` | `$15/month` | Price shown on the sign-up pages (Stripe's price is what's charged) |
+| `SMTP_URL`, `MAIL_FROM` | (none) | Your mail server for sign-up emails, e.g. `smtps://user:pass@mail.example.com:465` |
 | `PUID` / `PGID` | `1000` | Docker: user and group to run as (Unraid: 99 / 100) |
 
 Use HTTPS (a reverse proxy, Tailscale or a Cloudflare Tunnel) before opening Cabover to the internet.
 
 ## Hosted mode
+
+`cabover.cc` itself serves the landing page and paid sign-up: Stripe Checkout, then the workspace is created
+automatically and the customer picks their username and password. Setup steps for Stripe, wildcard DNS and email
+are in [docs/HOSTING.md](docs/HOSTING.md). You can also create workspaces by hand:
 
 ```
 CABOVER_MODE=hosted BASE_DOMAIN=cabover.cc npm start

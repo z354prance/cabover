@@ -1,0 +1,165 @@
+'use strict';
+// The hosted service's front door (cabover.cc): landing page, sign-up, Stripe Checkout, the Stripe webhook
+// that creates the workspace, and the welcome page where the new owner picks a username and password.
+const path = require('node:path');
+const { send, readJSON, readBody, serveStatic } = require('./http');
+const { Limiter, clientIp } = require('./auth');
+const { sha256, randomToken } = require('./crypto');
+const { DEFAULT_THEME, themeCss } = require('./theme');
+const { verifyWebhook, workspaceStatusFor } = require('./stripe');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html' };
+const CLAIM_DAYS = 7;
+const HOLD_MS = 65 * 60e3; // an address is held while its checkout page is open (Stripe's page expires after 60 minutes)
+const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
+
+function createSite({ config, control, pool, accountsFor, stripe, mailer, log }) {
+  const pub = new URL(config.publicUrl || `https://${config.baseDomain}`);
+  const workspaceUrl = slug => `${pub.protocol}//${slug}.${config.baseDomain}${pub.port ? ':' + pub.port : ''}`;
+  const signupLimit = new Limiter({ max: 10, windowMs: 60 * 60e3 });
+  const claimLimit = new Limiter({ max: 20, windowMs: 15 * 60e3 });
+  const mail = (to, subject, text) => mailer.send({ to, subject, text }).catch(e => log('email failed:', e.message));
+
+  /** Finds the sign-up from the welcome page's link: Stripe's session id, or the emailed claim token. */
+  function findSignup(q) {
+    if (q.session_id) return control.signupBySession(q.session_id);
+    if (q.claim) return control.signupByClaim(sha256(String(q.claim)));
+    return null;
+  }
+
+  /** Creates the workspace for a paid sign-up. Safe to run twice: only a pending sign-up is provisioned. */
+  function provision(su, session) {
+    if (su.state !== 'pending') return;
+    let slug = su.slug;
+    if (control.bySlug(slug)) slug = (slug.slice(0, 27) + '-' + randomToken(2)).replace(/-+/g, '-');
+    const ws = control.create({ slug, name: su.business_name });
+    control.setBilling(ws.id, {
+      email: su.email, customer: session.customer, subscription: session.subscription,
+      status: config.trialDays ? 'trialing' : 'active',
+    });
+    const claim = randomToken(24);
+    control.markProvisioned(su.id, ws.id, ws.slug, sha256(claim), Date.now() + CLAIM_DAYS * 864e5);
+    log(`New workspace ${ws.slug} for ${su.email}`);
+    const trialEnd = new Date(Date.now() + config.trialDays * 864e5).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    mail(su.email, 'Your Cabover workspace is ready', [
+      'Thanks for signing up for Cabover.', '',
+      `Your workspace for ${su.business_name} is ready at:`, workspaceUrl(ws.slug), '',
+      `If you haven't already, choose your username and password here (this link works for ${CLAIM_DAYS} days):`,
+      `${config.publicUrl}/welcome?claim=${claim}`, '',
+      config.trialDays ? `Your ${config.trialDays}-day free trial has started. Your card won't be charged until ${trialEnd}.` : 'Your subscription is active.',
+      'You can change your card or cancel any time from Billing in your workspace.', '', 'Cabover',
+    ].join('\n'));
+  }
+
+  function subscriptionChanged(sub) {
+    const b = control.billingBySubscription(sub.id);
+    if (!b) return;
+    control.setBillingStatus(b.workspace_id, sub.status);
+    const ws = control.byId(b.workspace_id);
+    if (ws && ws.status !== 'closed') control.setStatus(ws.id, workspaceStatusFor(sub.status));
+  }
+
+  async function webhook(req, res) {
+    if (!stripe) return send(res, 404, { error: 'Billing is not set up.' });
+    const raw = (await readBody(req, 1024 * 1024)).toString('utf8');
+    const event = verifyWebhook(raw, req.headers['stripe-signature'], config.stripe.webhookSecret);
+    if (control.eventHandled(event.id)) return send(res, 200, { received: true, duplicate: true });
+    const obj = event.data && event.data.object || {};
+    if (event.type === 'checkout.session.completed' && obj.mode === 'subscription' && obj.status === 'complete') {
+      const su = control.signup(obj.client_reference_id) || control.signupBySession(obj.id);
+      if (su) provision(su, obj);
+    } else if (event.type.startsWith('customer.subscription.')) {
+      subscriptionChanged(obj);
+    }
+    control.recordEvent(event.id, event.type);
+    return send(res, 200, { received: true });
+  }
+
+  async function handle(req, res, url) {
+    const route = url.pathname, method = req.method;
+    if (method === 'POST' && route === '/api/stripe/webhook') { await webhook(req, res); return true; }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      const origin = req.headers.origin;
+      let ok = true;
+      if (origin) { try { ok = new URL(origin).host === req.headers.host; } catch { ok = false; } }
+      if (!ok) { send(res, 403, { error: 'Cross-site request blocked.' }); return true; }
+    }
+
+    if (method === 'GET' && route === '/theme.css') { send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' }); return true; }
+    if (method === 'GET' && route === '/api/site') {
+      send(res, 200, { open: !!stripe, price: config.priceLabel, trialDays: config.trialDays, baseDomain: config.baseDomain, sourceUrl: config.sourceUrl });
+      return true;
+    }
+
+    if (method === 'GET' && route === '/api/signup/check') {
+      const problem = control.slugProblem(url.searchParams.get('slug'));
+      send(res, 200, { available: !problem, problem }); return true;
+    }
+
+    if (method === 'POST' && route === '/api/signup') {
+      if (!stripe) { send(res, 503, { error: 'Sign-ups aren’t open yet.' }); return true; }
+      const ip = clientIp(req, config.trustProxy);
+      if (signupLimit.blocked(ip)) { send(res, 429, { error: 'Too many sign-up attempts. Try again in an hour.' }); return true; }
+      signupLimit.fail(ip);
+      const b = await readJSON(req);
+      const email = String(b.email || '').trim();
+      if (!EMAIL.test(email) || email.length > 200) { send(res, 400, { error: 'Enter a valid email address.' }); return true; }
+      if (!String(b.businessName || '').trim()) { send(res, 400, { error: 'Enter your business name.' }); return true; }
+      const su = control.startSignup({ slug: String(b.slug || ''), businessName: b.businessName, email, holdMs: HOLD_MS });
+      const session = await stripe.checkoutSession({
+        priceId: config.stripe.priceId, trialDays: config.trialDays, email, signupId: su.id, slug: su.slug,
+        successUrl: `${config.publicUrl}/welcome?session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${config.publicUrl}/signup?canceled=1`,
+        expiresAt: Math.floor((Date.now() + 60 * 60e3) / 1000),
+      });
+      control.attachSession(su.id, session.id);
+      send(res, 200, { url: session.url }); return true;
+    }
+
+    if (method === 'GET' && route === '/api/signup/status') {
+      const su = findSignup(Object.fromEntries(url.searchParams));
+      if (!su) { send(res, 404, { error: 'We couldn’t find that sign-up. Use the link in your email, or contact support.' }); return true; }
+      const base = { businessName: su.business_name, url: su.workspace_id ? workspaceUrl(su.slug) : null };
+      if (su.state === 'pending') send(res, 200, { state: 'waiting', ...base });
+      else if (su.state === 'claimed') send(res, 200, { state: 'claimed', ...base });
+      else if (su.claim_until < Date.now()) send(res, 200, { state: 'expired', ...base });
+      else send(res, 200, { state: 'ready', ...base, email: su.email });
+      return true;
+    }
+
+    if (method === 'POST' && route === '/api/signup/claim') {
+      const ip = clientIp(req, config.trustProxy);
+      if (claimLimit.blocked(ip)) { send(res, 429, { error: 'Too many tries. Wait 15 minutes and try again.' }); return true; }
+      const b = await readJSON(req);
+      const su = findSignup(b);
+      if (!su || su.state !== 'ready' || su.claim_until < Date.now()) {
+        claimLimit.fail(ip);
+        send(res, 404, { error: 'This setup link has already been used or has expired. Sign in at your workspace instead.' }); return true;
+      }
+      const record = control.byId(su.workspace_id);
+      const ws = pool.get(record), acc = accountsFor(ws);
+      if (acc.count() > 0) { control.markClaimed(su.id); send(res, 409, { error: 'This workspace already has an owner. Sign in instead.' }); return true; }
+      const owner = acc.create({ username: b.username, password: b.password, displayName: b.displayName, role: 'owner' });
+      control.markClaimed(su.id);
+      // A one-time pass that signs them straight in at their own address (cookies can't cross subdomains).
+      const pass = randomToken(24);
+      ws.setSetting('handoff', { hash: sha256(pass), until: Date.now() + 10 * 60e3, user: owner.id });
+      mail(su.email, 'You’re all set on Cabover', [
+        `Your Cabover workspace for ${su.business_name} is set up.`, '',
+        `Address:  ${workspaceUrl(record.slug)}`, `Username: ${owner.username}`, '',
+        'Keep your password somewhere safe; we never send it by email.', '', 'Cabover',
+      ].join('\n'));
+      send(res, 200, { url: `${workspaceUrl(record.slug)}/api/handoff?t=${pass}` }); return true;
+    }
+
+    if ((method === 'GET' || method === 'HEAD') && PAGES[route] && serveStatic(res, PUBLIC, PAGES[route])) return true;
+    if ((method === 'GET' || method === 'HEAD') && /^\/(site\/[\w.-]+|app\.css)$/.test(route) && serveStatic(res, PUBLIC, route)) return true;
+    return false;
+  }
+
+  return { handle, workspaceUrl };
+}
+
+module.exports = { createSite };

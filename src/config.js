@@ -10,7 +10,24 @@ function loadConfig(env = process.env) {
   const baseDomain = String(env.BASE_DOMAIN || '').toLowerCase().replace(/^\.+|\.+$/g, '');
   if (mode === 'hosted' && !baseDomain) throw new Error('hosted mode needs BASE_DOMAIN, for example cabover.cc');
   const dataDir = path.resolve(env.DATA_DIR || path.join(__dirname, '..', 'data'));
+  const publicUrl = String(env.PUBLIC_URL || (baseDomain ? `https://${baseDomain}` : '')).replace(/\/+$/, '');
+  const stripe = env.STRIPE_SECRET_KEY ? {
+    secretKey: env.STRIPE_SECRET_KEY,
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET || '',
+    priceId: env.STRIPE_PRICE_ID || '',
+    apiBase: env.STRIPE_API_BASE || 'https://api.stripe.com',
+  } : null;
+  if (stripe && (!stripe.webhookSecret || !stripe.priceId)) throw new Error('With STRIPE_SECRET_KEY set, also set STRIPE_WEBHOOK_SECRET and STRIPE_PRICE_ID.');
+  const trialDays = env.TRIAL_DAYS === undefined || env.TRIAL_DAYS === '' ? 14 : Number(env.TRIAL_DAYS);
+  if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 90) throw new Error('TRIAL_DAYS must be 0 to 90.');
   return {
+    publicUrl,
+    stripe,
+    trialDays,
+    priceLabel: env.PRICE_LABEL || '$15/month',
+    sourceUrl: env.SOURCE_URL || 'https://github.com/z354prance/cabover',
+    smtpUrl: env.SMTP_URL || '',
+    mailFrom: env.MAIL_FROM || '',
     mode,
     port: Number(env.PORT) || 8080,
     dataDir,

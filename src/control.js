@@ -19,7 +19,16 @@ class Control {
     this.db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS workspaces(
   id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active', wrapped_key BLOB NOT NULL, created INTEGER NOT NULL);`);
+  status TEXT NOT NULL DEFAULT 'active', wrapped_key BLOB NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS billing(
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id), email TEXT, stripe_customer TEXT,
+  stripe_subscription TEXT UNIQUE, sub_status TEXT, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS signups(
+  id TEXT PRIMARY KEY, slug TEXT NOT NULL, business_name TEXT NOT NULL, email TEXT NOT NULL,
+  state TEXT NOT NULL, created INTEGER NOT NULL, hold_until INTEGER NOT NULL,
+  stripe_session TEXT UNIQUE, workspace_id TEXT, claim_hash TEXT UNIQUE, claim_until INTEGER);
+CREATE INDEX IF NOT EXISTS signups_slug ON signups(slug);
+CREATE TABLE IF NOT EXISTS stripe_events(id TEXT PRIMARY KEY, type TEXT NOT NULL, received INTEGER NOT NULL);`);
     this.q = {
       add: this.db.prepare('INSERT INTO workspaces(id,slug,name,status,wrapped_key,created) VALUES(?,?,?,?,?,?)'),
       bySlug: this.db.prepare('SELECT id,slug,name,status,created FROM workspaces WHERE slug=?'),
@@ -28,8 +37,56 @@ CREATE TABLE IF NOT EXISTS workspaces(
       all: this.db.prepare('SELECT id,slug,name,status,created FROM workspaces ORDER BY created'),
       status: this.db.prepare('UPDATE workspaces SET status=? WHERE id=?'),
       rename: this.db.prepare('UPDATE workspaces SET name=? WHERE id=?'),
+      billGet: this.db.prepare('SELECT * FROM billing WHERE workspace_id=?'),
+      billBySub: this.db.prepare('SELECT * FROM billing WHERE stripe_subscription=?'),
+      billPut: this.db.prepare(`INSERT INTO billing(workspace_id,email,stripe_customer,stripe_subscription,sub_status,updated) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(workspace_id) DO UPDATE SET email=excluded.email, stripe_customer=excluded.stripe_customer,
+        stripe_subscription=excluded.stripe_subscription, sub_status=excluded.sub_status, updated=excluded.updated`),
+      billStatus: this.db.prepare('UPDATE billing SET sub_status=?, updated=? WHERE workspace_id=?'),
+      suAdd: this.db.prepare('INSERT INTO signups(id,slug,business_name,email,state,created,hold_until) VALUES(?,?,?,?,?,?,?)'),
+      suGet: this.db.prepare('SELECT * FROM signups WHERE id=?'),
+      suBySession: this.db.prepare('SELECT * FROM signups WHERE stripe_session=?'),
+      suByClaim: this.db.prepare('SELECT * FROM signups WHERE claim_hash=?'),
+      suHeld: this.db.prepare("SELECT id FROM signups WHERE slug=? AND state='pending' AND hold_until>?"),
+      suSession: this.db.prepare('UPDATE signups SET stripe_session=? WHERE id=?'),
+      suProvision: this.db.prepare("UPDATE signups SET state='ready', workspace_id=?, slug=?, claim_hash=?, claim_until=? WHERE id=?"),
+      suClaimed: this.db.prepare("UPDATE signups SET state='claimed' WHERE id=?"),
+      evSeen: this.db.prepare('INSERT OR IGNORE INTO stripe_events(id,type,received) VALUES(?,?,?)'),
+      evHas: this.db.prepare('SELECT 1 FROM stripe_events WHERE id=?'),
     };
   }
+
+  /* ---- billing (hosted) ---- */
+  billing(id) { return this.q.billGet.get(id) || null; }
+  billingBySubscription(sub) { return this.q.billBySub.get(String(sub || '')) || null; }
+  setBilling(id, { email, customer, subscription, status }) { this.q.billPut.run(id, email || null, customer || null, subscription || null, status || null, Date.now()); }
+  setBillingStatus(id, status) { this.q.billStatus.run(status, Date.now(), id); }
+
+  /* ---- sign-ups (hosted) ---- */
+  /** Why an address can't be used, or null if it's free. Pending sign-ups hold their address for a while. */
+  slugProblem(slug) {
+    slug = String(slug || '').toLowerCase();
+    if (!SLUG.test(slug)) return 'Use 1–32 lowercase letters, numbers or dashes.';
+    if (RESERVED.has(slug) || slug === 'default') return 'That address is reserved.';
+    if (this.q.bySlug.get(slug) || this.q.suHeld.get(slug, Date.now())) return 'That address is taken.';
+    return null;
+  }
+  startSignup({ slug, businessName, email, holdMs }) {
+    const problem = this.slugProblem(slug);
+    if (problem) throw Object.assign(new Error(problem), { status: 409, expose: true });
+    const id = crypto.randomBytes(12).toString('hex');
+    this.q.suAdd.run(id, slug.toLowerCase(), cleanName(businessName) || slug, String(email).trim(), 'pending', Date.now(), Date.now() + holdMs);
+    return this.q.suGet.get(id);
+  }
+  signup(id) { return this.q.suGet.get(String(id || '')) || null; }
+  signupBySession(sessionId) { return this.q.suBySession.get(String(sessionId || '')) || null; }
+  signupByClaim(hash) { return this.q.suByClaim.get(String(hash || '')) || null; }
+  attachSession(signupId, sessionId) { this.q.suSession.run(sessionId, signupId); }
+  markProvisioned(signupId, workspaceId, slug, claimHash, claimUntil) { this.q.suProvision.run(workspaceId, slug, claimHash, claimUntil, signupId); }
+  markClaimed(signupId) { this.q.suClaimed.run(signupId); }
+  /** Stripe may send an event more than once; these remember which ones were handled. */
+  eventHandled(id) { return !!this.q.evHas.get(String(id)); }
+  recordEvent(id, type) { this.q.evSeen.run(String(id), String(type), Date.now()); }
 
   create({ slug, name }) {
     slug = String(slug || '').toLowerCase();

@@ -34,9 +34,13 @@ workspaces, encryption and theming from day one.
 - [ ] Update check (can be turned off)
 
 ## 5. Hosted service
-- [ ] Sign-up page and workspace creation
-- [ ] Stripe Checkout, customer portal and webhook; read-only when unpaid
-- [ ] Wildcard DNS and certificates for `*.cabover.cc`
+- [x] Landing page and sign-up with live address check
+- [x] Stripe Checkout with a 14-day trial; webhook creates the workspace
+- [x] Welcome page: customer chooses username and password, then is signed straight in
+- [x] Welcome emails through your own SMTP server
+- [x] Customer portal for billing; read-only when unpaid, back on when paid
+- [ ] Forgot-password email for workspace owners
+- [ ] Wildcard DNS and certificates for `*.cabover.cc` (server setup, see docs/HOSTING.md)
 - [ ] Encrypted offsite backups
 - [ ] Terms of service and privacy policy
 
