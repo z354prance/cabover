@@ -16,8 +16,9 @@ if [ "${1:-}" != "--restart" ]; then
   echo "Code: $before → $after"
   as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
   install -o "$APP_USER" -g "$APP_USER" -m 644 "$SRC/deploy/podman/cabover.container" "$HOME_DIR/.config/containers/systemd/cabover.container"
+  install -m 755 "$SRC/deploy/cabover-cli.sh" /usr/local/bin/cabover
   as_app systemctl --user daemon-reload
 fi
 as_app systemctl --user restart cabover
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1 && { echo "Cabover is running."; as_app podman image prune -f >/dev/null 2>&1 || true; exit 0; }; sleep 1; done
-echo "Cabover didn't come back. Logs: sudo -u $APP_USER XDG_RUNTIME_DIR=/run/user/$UID_N journalctl --user -u cabover -n 50"; exit 1
+echo "Cabover didn't come back. See its log: sudo cabover logs"; exit 1

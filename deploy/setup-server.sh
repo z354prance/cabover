@@ -99,6 +99,9 @@ systemctl enable --now caddy >/dev/null 2>&1
 systemctl restart caddy
 ok "Caddy serves ${DOMAIN}, www.${DOMAIN} and admin.${DOMAIN}; its admin API stays on 127.0.0.1"
 
+install -m 755 "$SRC/deploy/cabover-cli.sh" /usr/local/bin/cabover
+ok "added the command: sudo cabover <command> (try: sudo cabover help)"
+
 say "6/8  Building Cabover (a few minutes the first time)"
 as_app podman system migrate >/dev/null 2>&1 || true   # clears a half-started state from an earlier failed run
 as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
@@ -128,8 +131,7 @@ if [ ! -f "$ENV_FILE" ]; then
   unset MAILPW
   umask 077
   cat > "$ENV_FILE" <<EOF
-# Cabover's settings. Private: it holds passwords. Edit with: sudo -u ${APP_USER} nano ${ENV_FILE}
-# then restart: sudo bash ${SRC}/deploy/update.sh --restart
+# Cabover's settings. Private: it holds passwords. Edit with: sudo cabover settings
 CABOVER_MODE=hosted
 BASE_DOMAIN=${DOMAIN}
 PUBLIC_URL=https://${DOMAIN}
@@ -165,7 +167,7 @@ as_app systemctl --user daemon-reload
 as_app systemctl --user restart cabover
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1 && break; sleep 1; done
 if curl -fs http://127.0.0.1:8080/api/health >/dev/null 2>&1; then ok "Cabover is running"; else
-  warn "Cabover didn't answer yet. See: sudo -u ${APP_USER} XDG_RUNTIME_DIR=/run/user/$(id -u "$APP_USER") journalctl --user -u cabover -n 50"; fi
+  warn "Cabover didn't answer yet. See its log: sudo cabover logs"; fi
 
 IP=$(curl -fs4 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
 cat <<EOF
@@ -189,7 +191,7 @@ cat <<EOF
        *.${DOMAIN}      A   ${IP}
      Caddy gets the HTTPS certificates by itself once these point here.
   2. Make your admin login:
-       sudo -u ${APP_USER} podman exec cabover node src/cli.js admin-setup
+       sudo cabover admin-setup
      then open https://admin.${DOMAIN}
   3. Stripe (once with the sandbox key to test, then the live key):
        see "Stripe" in ${SRC}/docs/HOSTING.md

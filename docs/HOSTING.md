@@ -16,11 +16,16 @@ rootless Podman container, makes the master key (shown once: save it in your pas
 mailbox password (typed on the server, never shown) and starts Cabover. It ends with the DNS records to add and
 the next two commands (admin login, Stripe). Running it again skips what's done.
 
-Updating later: `sudo bash /home/cabover/cabover/deploy/update.sh` (pull, rebuild, restart; about 10 seconds).
-After editing the settings file (`sudo -u cabover nano /home/cabover/.config/cabover/cabover.env`):
-`sudo bash /home/cabover/cabover/deploy/update.sh --restart`. Cabover's data is in `/home/cabover/cabover-data`.
+Day to day, one command from anywhere on the server:
 
-Commands inside Cabover: `sudo -u cabover podman exec cabover node src/cli.js <command>`.
+```
+sudo cabover update          # newest code, rebuild, restart (about 10 seconds)
+sudo cabover settings        # edit the settings file, then restart
+sudo cabover logs            # follow the log
+sudo cabover admin-setup     # any Cabover command: list, backup-now, reset-link, stripe-setup…
+```
+
+Cabover's data is in `/home/cabover/cabover-data`.
 
 The sections below explain each piece, for other setups.
 
