@@ -4,15 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#3b2416">
 <title>Cabover admin</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="preload" href="/site/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/admin/admin.css">
 <script src="/admin/admin.js" type="module"></script>
 </head>
-<body>
-<header class="top"><img class="logo" src="/brand/cabover-logo.svg" alt="Cabover" width="168" height="56"><div class="row" id="who"></div></header>
+<body class="adm-body">
+<header class="cabbar">
+  <div class="cabbar-in">
+    <span class="brand"><img src="/brand/cabover-logo.svg" alt="Cabover" width="132" height="44"><b>Admin</b></span>
+    <span class="status" id="stamp"></span>
+    <div class="who" id="who"></div>
+  </div>
+</header>
 <main id="main" class="adm" aria-live="polite"><p class="muted">Loading…</p></main>
 </body>
 </html>

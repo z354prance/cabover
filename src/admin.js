@@ -207,7 +207,7 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const route = url.pathname, method = req.method;
     if (method === 'GET' && route === '/theme.css') return send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8');
     if ((method === 'GET' || method === 'HEAD') && (route === '/' || route === '/index.html')) { if (serveStatic(res, PUBLIC, '/admin/index.html', req)) return; }
-    if ((method === 'GET' || method === 'HEAD') && /^\/(admin\/[\w.-]+|app\.css|js\/[\w.-]+\.mjs)$/.test(route) && serveStatic(res, PUBLIC, route, req)) return;
+    if ((method === 'GET' || method === 'HEAD') && /^\/(admin\/[\w.-]+|app\.css|site\/archivo\.woff2|js\/[\w.-]+\.mjs)$/.test(route) && serveStatic(res, PUBLIC, route, req)) return;
     if (!route.startsWith('/api/')) return send(res, 404, 'Not found.', 'text/plain; charset=utf-8');
 
     if (method !== 'GET') {

@@ -23,8 +23,8 @@ async function start() {
   const s = await api('/api/session');
   if (s.setupNeeded) return setup();
   if (!s.operator) return login();
-  $who.replaceChildren(h('span', { class: 'muted' }, s.operator.username),
-    h('button', { type: 'button', class: 'quiet small-btn', onclick: async () => { await post('/api/logout'); start(); } }, 'Sign out'));
+  $who.replaceChildren(h('span', {}, s.operator.username),
+    h('button', { type: 'button', onclick: async () => { await post('/api/logout'); start(); } }, 'Sign out'));
   return dashboard();
 }
 
@@ -45,7 +45,7 @@ function setup() {
 }
 
 function login() {
-  $who.replaceChildren();
+  $who.replaceChildren(); document.getElementById('stamp').replaceChildren();
   $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Cabover admin'),
     form([field('Username', { name: 'username', required: true, autocomplete: 'username', autofocus: true }),
       field('Password', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' }),
@@ -64,77 +64,116 @@ async function act(body, btn) {
 }
 
 let timer;
+const cap = s => s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : s;
+const TROUBLE = ['past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired'];
+const tone = st => (['active', 'trialing'].includes(st) ? 'ok' : st === 'past_due' ? 'warn' : st ? 'bad' : '');
+const shortTime = t => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
+
 async function dashboard() {
   clearTimeout(timer);
   let d;
   try { d = await api('/api/overview'); } catch (x) { if (x.status === 401) return login(); $main.replaceChildren(h('p', { class: 'error' }, x.message)); return; }
   const H = d.health;
-  const tile = (k, v, sub, tone) => h('div', { class: `tile ${tone || ''}` }, h('span', {}, k), h('b', {}, v), sub ? h('small', {}, sub) : null);
+  document.getElementById('stamp').replaceChildren(`Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
+    h('button', { type: 'button', onclick: () => dashboard() }, 'Refresh'));
+
+  /* the business: customers only, not the demo */
+  const custs = d.workspaces.filter(w => w.slug !== 'demo');
+  const by = st => custs.filter(w => w.billing?.status === st).length;
+  const trouble = custs.filter(w => TROUBLE.includes(w.billing?.status)).length;
+  const unfinished = d.signups.filter(s => s.state === 'ready').length;
+  const stat = (k, v, sub, cls) => h('div', { class: cls || '' }, h('span', {}, k), h('b', {}, String(v)), sub ? h('small', {}, sub) : null);
+  const business = h('section', { class: 'sec' }, h('h2', {}, 'The business'),
+    h('div', { class: 'box strip' },
+      stat('Paying', by('active'), `${custs.length} workspace${custs.length === 1 ? '' : 's'} in all`),
+      stat('In free trial', by('trialing'), ''),
+      stat('Payment trouble', trouble, trouble ? 'past due or canceled' : 'none', trouble ? 'bad' : ''),
+      stat('Unfinished sign-ups', unfinished, 'paid, no workspace yet', unfinished ? 'bad' : ''),
+      stat('Card scans', d.cards.scansRecent, `last ${d.cards.days} days · ${d.cards.trials} trial${d.cards.trials === 1 ? '' : 's'}, ${d.cards.paying} paying`)));
+
+  /* needs attention */
+  const fixBtn = p => (p.fix ? h('button', { type: 'button', class: 'small-btn', onclick: e => act(p.fix, e.currentTarget) }, p.fix.label) : null);
+  const attention = h('section', { class: 'sec' },
+    h('h2', {}, 'Needs attention', d.problems.length ? h('small', {}, `${d.problems.length} item${d.problems.length === 1 ? '' : 's'}`) : null),
+    d.problems.length ? h('div', { class: 'probs' }, d.problems.map(p => h('div', { class: `box prob ${p.level}` }, h('div', {}, h('b', {}, p.title), p.detail ? h('small', {}, p.detail) : null), fixBtn(p))))
+      : h('div', { class: 'box allclear' }, h('span', { class: 'lamp ok' }), 'All clear. Nothing needs you right now.'));
+
+  /* customers */
+  const statusSel = w => h('select', { class: 'small', 'aria-label': `Status of ${w.slug}`, onchange: e => {
+    if (e.target.value === 'closed' && !confirm(`Close ${w.slug}? Its address stops working and its route is removed. Data is kept.`)) { e.target.value = w.status; return; }
+    act({ action: 'set-status', slug: w.slug, status: e.target.value });
+  } }, [['active', 'Active'], ['readonly', 'Read-only'], ['closed', 'Closed']].map(([v, l]) => h('option', { value: v, selected: v === w.status }, l)));
+  const base = location.hostname.replace(/^admin\./, '');
+  const rows = d.workspaces.map(w => {
+    const tr = h('tr', { 'data-q': `${w.slug} ${w.name} ${w.billing?.email || ''}`.toLowerCase() },
+      h('td', { class: 'wrap' }, h('a', { href: `https://${w.slug}.${base}`, target: '_blank', rel: 'noopener' }, w.name), w.slug === 'demo' ? [' ', h('span', { class: 'chip' }, 'demo')] : null,
+        h('small', {}, [`${w.slug}.${base}`, w.billing?.email].filter(Boolean).join(' · '))),
+      h('td', {}, w.billing ? h('span', { class: 'state' }, h('span', { class: `lamp ${tone(w.billing.status)}` }), cap(w.billing.status || 'unknown')) : h('span', { class: 'muted' }, '—')),
+      h('td', {}, statusSel(w)),
+      h('td', { class: 'num' }, w.users ?? '—'),
+      h('td', { class: 'num' }, bytes(w.size)),
+      h('td', {}, ago(w.lastChange)),
+      h('td', {}, w.routed === true || (w.routed == null && w.proxy?.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp ok' }), 'Routed')
+        : w.routed === false || (w.proxy && !w.proxy.ok) ? h('span', { class: 'state' }, h('span', { class: 'lamp bad' }), 'Missing') : h('span', { class: 'muted' }, '—')),
+      h('td', {}, h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'proxy-sync', slug: w.slug }, e.currentTarget) }, 'Re-route'),
+        w.slug === 'demo' ? null : h('button', { type: 'button', class: 'textbtn', onclick: e => { if (confirm(`Email the owner of ${w.slug} a password reset link?`)) act({ action: 'owner-reset', slug: w.slug }, e.currentTarget); } }, 'Reset owner'))));
+    return tr;
+  });
+  const filter = h('input', { type: 'search', class: 'filter', placeholder: 'Find a customer', 'aria-label': 'Find a customer', oninput: e => {
+    const q = e.target.value.trim().toLowerCase();
+    for (const r of rows) r.hidden = q && !r.dataset.q.includes(q);
+  } });
+  const customers = h('section', { class: 'sec' },
+    h('div', { class: 'tablehead' }, h('h2', {}, 'Customers', h('small', {}, `${d.workspaces.length} workspace${d.workspaces.length === 1 ? '' : 's'}`)), d.workspaces.length > 6 ? filter : null),
+    h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Billing'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Users'), h('th', { class: 'num' }, 'Data'), h('th', {}, 'Last change'), h('th', {}, 'Route'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No workspaces yet.'))))));
+
+  const stateOf = s => (s.state === 'pending' ? ['', 'Didn’t pay'] : s.state === 'ready' ? ['warn', 'Paid, not set up'] : ['ok', `Set up · ${s.slug}`]);
+  const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, 'newest first')),
+    h('div', { class: 'box scroll' }, h('table', { class: 'grid' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Started'), h('th', {}, 'State'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
+      h('tbody', {}, d.signups.length ? d.signups.slice(0, 40).map(s => {
+        const [t, label] = stateOf(s);
+        return h('tr', {},
+          h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : null, h('small', {}, s.email)),
+          h('td', {}, ago(s.created)),
+          h('td', {}, h('span', { class: 'state' }, h('span', { class: `lamp ${t}` }), label)),
+          h('td', {}, h('div', { class: 'acts' }, s.state === 'ready' ? h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new setup link') : null)));
+      }) : h('tr', {}, h('td', { colspan: 4, class: 'muted' }, 'No sign-ups yet.'))))));
+
+  /* the rail: systems */
   const diskPct = H.disk ? Math.round(H.disk.free / H.disk.total * 100) : null;
   const caddy = H.proxy.caddy;
-  const fixBtn = p => (p.fix ? h('button', { type: 'button', class: 'small-btn', onclick: e => act(p.fix, e.currentTarget) }, p.fix.label) : null);
-  const statusSel = w => h('select', { class: 'small', 'aria-label': `Status of ${w.slug}`, onchange: e => {
-    if (e.target.value === 'closed' && !confirm(`Close ${w.slug}? Its address stops working and its proxy route is removed. Data is kept.`)) { e.target.value = w.status; return; }
-    act({ action: 'set-status', slug: w.slug, status: e.target.value });
-  } }, ['active', 'readonly', 'closed'].map(s => h('option', { value: s, selected: s === w.status }, s)));
-  const chip = (text, tone) => h('span', { class: `chip ${tone || ''}` }, text);
-  const testTo = h('input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Send a test email to', style: 'min-height:36px;padding:6px 10px' });
+  const sys = (name, t, state, detail, extra) => h('div', { class: 'sys' }, h('span', { class: `lamp ${t}` }), h('b', {}, name, h('em', {}, state)), detail ? h('small', {}, detail) : null, extra || null);
+  const bk = H.backup;
+  const systems = h('section', { class: 'sec' }, h('h2', {}, 'Systems'),
+    h('div', { class: 'box systems' },
+      sys('Email', H.email.configured ? (H.email.lastError ? 'bad' : 'ok') : 'warn', H.email.configured ? (H.email.lastError ? 'Failing' : 'Working') : 'Not set up', H.email.lastError ? `Last failure ${ago(H.email.lastError.ts)}` : H.email.configured ? '' : 'Emails go to the log'),
+      sys('Stripe', H.stripe.configured ? 'ok' : 'warn', H.stripe.configured ? 'Connected' : 'Not set up', H.stripe.lastEvent ? `Last event ${ago(H.stripe.lastEvent)}` : 'No events yet'),
+      sys('HTTPS (Caddy)', caddy ? (caddy.ok ? 'ok' : 'bad') : 'warn', caddy ? (caddy.ok ? 'Answering' : 'Not answering') : (H.proxy.enabled ? 'Hook set up' : 'Not set up'), caddy?.ok ? `${caddy.routes} customer address${caddy.routes === 1 ? '' : 'es'} routed` : caddy?.error || ''),
+      bk ? (bk.destinations.length ? sys('Backups', bk.last && !bk.last.ok ? 'bad' : bk.lastOk ? 'ok' : 'warn', bk.lastOk ? ago(bk.lastOk.at) : 'None yet', `To ${bk.destinations.join(' + ')}${bk.lastOk ? ` · ${bk.lastOk.files} receipts` : ''}`)
+        : sys('Backups', 'bad', 'Off', 'No offsite place set')) : null,
+      sys('Disk', diskPct == null ? '' : diskPct < 10 ? 'bad' : diskPct < 25 ? 'warn' : 'ok', diskPct == null ? '—' : `${diskPct}% free`, H.disk ? `${bytes(H.disk.free)} of ${bytes(H.disk.total)} free · customer data ${bytes(H.dataSize)}` : '',
+        H.disk ? h('span', { class: 'meter', role: 'img', 'aria-label': `${100 - diskPct}% of the disk used` }, h('span', { class: 'fill ' + (diskPct < 10 ? 'm-bad' : diskPct < 25 ? 'm-warn' : ''), style: `width:${100 - diskPct}%` })) : null),
+      sys('Server', 'ok', `Up ${dur(H.uptime)}`, `Cabover ${H.version} · Node ${H.node.replace(/^v/, '')} · ${bytes(H.memory)} memory · load ${H.load.toFixed(2)} on ${H.cpus} CPU${H.cpus === 1 ? '' : 's'}`)));
 
-  $main.replaceChildren(
-    h('div', { class: 'pagehead' }, h('h1', {}, 'Cabover admin'), h('span', { class: 'muted', style: 'font-size:13px' }, `Updated ${new Date().toLocaleTimeString()} · refreshes every minute`)),
-    h('section', { style: 'display:flex;flex-direction:column;gap:8px' }, h('h2', { style: 'margin:0' }, d.problems.length ? `Needs attention (${d.problems.length})` : 'Needs attention'),
-      d.problems.length ? d.problems.map(p => h('div', { class: `prob ${p.level}` }, h('div', {}, h('b', {}, p.title), p.detail ? h('small', {}, p.detail) : null), fixBtn(p)))
-        : h('div', { class: 'prob' }, h('div', {}, h('b', {}, 'All clear'), h('small', {}, 'No problems found.')))),
-    h('section', { class: 'tiles' },
-      tile('Workspaces', String(d.workspaces.filter(w => w.status !== 'closed').length), `${d.workspaces.filter(w => w.status === 'readonly').length} read-only`),
-      tile('Disk free', H.disk ? `${diskPct}%` : '—', H.disk ? `${bytes(H.disk.free)} of ${bytes(H.disk.total)} · data ${bytes(H.dataSize)}` : '', diskPct != null && diskPct < 10 ? 'bad' : ''),
-      tile('Email', H.email.configured ? (H.email.lastError ? 'Failing' : 'Working') : 'Not set up', H.email.lastError ? ago(H.email.lastError.ts) : '', H.email.configured && !H.email.lastError ? 'good' : 'bad'),
-      tile('Stripe', H.stripe.configured ? 'Connected' : 'Not set up', H.stripe.lastEvent ? `last event ${ago(H.stripe.lastEvent)}` : 'no events yet', H.stripe.configured ? 'good' : ''),
-      tile('Caddy', caddy ? (caddy.ok ? 'Answering' : 'Not answering') : (H.proxy.enabled ? 'Hook set up' : 'Not set up'), caddy?.ok ? `${caddy.routes} customer routes` : caddy?.error || '', caddy ? (caddy.ok ? 'good' : 'bad') : ''),
-      H.backup ? (H.backup.destinations.length
-        ? tile('Backups', H.backup.lastOk ? ago(H.backup.lastOk.at) : 'None yet',
-          [`to ${H.backup.destinations.join(' + ')}`, H.backup.lastOk ? `${H.backup.lastOk.files} receipts` : ''].filter(Boolean).join(' · '),
-          H.backup.last && !H.backup.last.ok ? 'bad' : H.backup.lastOk ? 'good' : '')
-        : tile('Backups', 'Off', 'no offsite place set', 'bad')) : null,
-      tile('Server', `up ${dur(H.uptime)}`, `v${H.version} · Node ${H.node} · ${bytes(H.memory)} RAM · load ${H.load.toFixed(2)}/${H.cpus}`)),
-    h('section', { class: 'panel' }, h('h2', {}, 'Business cards'),
-      h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'People who scanned the QR code on the card (it opens /card). Counts only; nothing about who scanned is kept.'),
-      h('div', { class: 'tiles' },
-        tile('Scans', String(d.cards.scans), `${d.cards.scansRecent} in the last ${d.cards.days} days${d.cards.lastScan ? ` · last ${d.cards.lastScan}` : ''}`),
-        tile('People', String(d.cards.people), `${d.cards.peopleRecent} in the last ${d.cards.days} days · repeat scans not counted`),
-        tile('Trials started', String(d.cards.trials), `${d.cards.started - d.cards.trials} more began sign-up but didn’t finish checkout`, d.cards.trials ? 'good' : ''),
-        tile('Paying', String(d.cards.paying), d.cards.trials ? `${Math.round(d.cards.paying / d.cards.trials * 100)}% of card trials` : 'after the free trial', d.cards.paying ? 'good' : ''))),
-    h('section', { class: 'panel' }, h('h2', {}, 'Workspaces'),
-      h('div', { class: 'scroll' }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, ['Address', 'Business', 'Status', 'Billing', 'Users', 'Data', 'Last change', 'Route', ''].map(x => h('th', {}, x)))),
-        h('tbody', {}, d.workspaces.length ? d.workspaces.map(w => h('tr', {},
-          h('td', {}, h('a', { href: `https://${w.slug}.${location.hostname.replace(/^admin\./, '')}`, target: '_blank', rel: 'noopener' }, w.slug)),
-          h('td', { class: 'wrap' }, w.name, w.billing?.email ? h('br') : null, w.billing?.email ? h('small', { class: 'muted' }, w.billing.email) : null),
-          h('td', {}, statusSel(w)),
-          h('td', {}, w.billing ? chip(w.billing.status || 'unknown', ['active', 'trialing'].includes(w.billing.status) ? 'ok' : ['past_due'].includes(w.billing.status) ? 'warn' : 'bad') : chip('none')),
-          h('td', {}, w.users ?? '—'), h('td', {}, bytes(w.size)), h('td', {}, ago(w.lastChange)),
-          h('td', {}, w.routed === true ? chip('routed', 'ok') : w.routed === false ? chip('missing', 'bad') : w.proxy ? chip(w.proxy.ok ? 'ok' : 'failed', w.proxy.ok ? 'ok' : 'bad') : chip('—')),
-          h('td', {}, h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' },
-            h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'proxy-sync', slug: w.slug }, e.currentTarget) }, 'Re-route'),
-            h('button', { type: 'button', class: 'quiet small-btn', onclick: e => { if (confirm(`Email the owner of ${w.slug} a password reset link?`)) act({ action: 'owner-reset', slug: w.slug }, e.currentTarget); } }, 'Owner reset')))))
-          : h('tr', {}, h('td', { colspan: 9, class: 'muted' }, 'No workspaces yet.')))))),
-    h('section', { class: 'panel' }, h('h2', {}, 'Sign-ups'),
-      h('div', { class: 'scroll' }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, ['Started', 'Business', 'Email', 'State', ''].map(x => h('th', {}, x)))),
-        h('tbody', {}, d.signups.length ? d.signups.slice(0, 40).map(s => h('tr', {},
-          h('td', {}, ago(s.created)), h('td', { class: 'wrap' }, s.business, s.source === 'card' ? [' ', chip('card')] : null), h('td', {}, s.email),
-          h('td', {}, s.state === 'pending' ? chip('didn’t pay') : s.state === 'ready' ? chip('paid, not set up', 'warn') : chip(`done · ${s.slug}`, 'ok')),
-          h('td', {}, s.state === 'ready' ? h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'New setup link') : null)))
-          : h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'No sign-ups yet.')))))),
-    h('section', { class: 'panel' }, h('h2', {}, 'Tools'),
-      h('div', { class: 'row' }, testTo, h('button', { type: 'button', class: 'small-btn', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
-      h('div', { class: 'row' },
-        H.backup?.destinations.length ? h('button', { type: 'button', class: 'small-btn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now') : null,
-        h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'proxy-sync-all' }, e.currentTarget) }, 'Re-add every route to Caddy'),
-        h('button', { type: 'button', class: 'quiet small-btn', onclick: e => act({ action: 'prune-signups' }, e.currentTarget) }, 'Clear old unpaid sign-ups'),
-        h('button', { type: 'button', class: 'danger small-btn', onclick: e => { if (confirm('Restart Cabover now? Everyone is disconnected for a few seconds.')) act({ action: 'restart' }, e.currentTarget); } }, 'Restart Cabover'))),
-    h('section', { class: 'panel' }, h('h2', {}, 'Recent events'),
-      h('div', { class: 'log' }, d.log.length ? d.log.map(l => h('div', { class: l.level }, `${new Date(l.ts).toLocaleString()}  ${l.level.toUpperCase()}  ${l.msg}`)) : h('div', {}, 'Nothing logged yet.'))));
+  const testTo = h('input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Send a test email to' });
+  const tools = h('section', { class: 'sec' }, h('h2', {}, 'Tools'),
+    h('div', { class: 'box tools' },
+      h('div', { class: 'row' }, testTo, h('button', { type: 'button', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),
+      H.backup?.destinations.length ? h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'backup-now' }, e.currentTarget) }, 'Back up now') : null,
+      h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'proxy-sync-all' }, e.currentTarget) }, 'Re-add every customer address to Caddy'),
+      h('button', { type: 'button', class: 'quietbtn', onclick: e => act({ action: 'prune-signups' }, e.currentTarget) }, 'Clear unpaid sign-ups older than 30 days'),
+      h('button', { type: 'button', class: 'danger', onclick: e => { if (confirm('Restart Cabover now? Everyone is disconnected for a few seconds.')) act({ action: 'restart' }, e.currentTarget); } }, 'Restart Cabover')));
+
+  const events = h('section', { class: 'sec' }, h('h2', {}, 'Recent events'),
+    h('div', { class: 'box log' }, d.log.length ? d.log.map(l => h('div', { class: l.level },
+      h('span', { class: `lamp ${l.level === 'error' ? 'bad' : l.level === 'warn' ? 'warn' : ''}`, title: l.level }),
+      h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
+
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, customers, signups), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
