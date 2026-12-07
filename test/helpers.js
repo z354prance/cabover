@@ -8,7 +8,7 @@ const { boot } = require('../src/boot');
 /** Boots Cabover on a random port with a fresh data folder. */
 async function start(env = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cabover-test-'));
-  const app = boot({ DATA_DIR: dataDir, CABOVER_QUIET: '1', ...env });
+  const app = boot({ DATA_DIR: dataDir, CABOVER_QUIET: '1', DEMO: 'off', ...env }); // the live demo only where a test asks for it
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const stop = async () => { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); };

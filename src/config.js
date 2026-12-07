@@ -46,6 +46,7 @@ function loadConfig(env = process.env) {
     trialDays,
     priceLabel: env.PRICE_LABEL || '$15/month',
     // Subscriber-only desktop app builds: DESKTOP_DIR/<windows|mac|linux>/ (whatever is in each is shipped).
+    demo: (env.CABOVER_MODE || 'selfhost') === 'hosted' && env.DEMO !== 'off',
     desktopDir: path.resolve(env.DESKTOP_DIR || path.join(dataDir, 'desktop')),
     smtpUrl: env.SMTP_URL || '',
     proxyHookCmd: env.PROXY_HOOK_CMD || '',

@@ -226,3 +226,6 @@ label.unk{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1
 .totp-setup .stack{display:flex;flex-direction:column;gap:8px;flex:1 1 220px}
 code.key{font-size:16px;letter-spacing:.06em;overflow-wrap:anywhere}
 pre.codes{font-size:16px;margin:0;padding:10px;background:var(--c-bg);border-radius:8px;columns:2;line-height:1.8}
+/* The live demo's notice above the app. */
+.demo-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 16px;padding:8px 16px;background:var(--c-panel);border-bottom:2px solid var(--c-accent);font-size:14px;text-align:center}
+.demo-bar .button{min-height:36px;padding:6px 14px}

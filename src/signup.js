@@ -139,6 +139,11 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Set-Cookie': `${SOURCE_COOKIE}=${source}; Path=/; Max-Age=${30 * 86400}; HttpOnly; SameSite=Lax${secure}` });
       res.end(); return true;
     }
+    // The live demo lives at its own address; this short link on the home page goes there and signs the visitor in.
+    if ((method === 'GET' || method === 'HEAD') && route === '/demo' && config.demo) {
+      res.writeHead(302, { Location: `${pub.protocol}//demo.${config.baseDomain}${pub.port ? ':' + pub.port : ''}/api/demo`, 'Cache-Control': 'no-store' });
+      res.end(); return true;
+    }
     if (method === 'GET' && route === '/theme.css') { send(res, 200, themeCss(DEFAULT_THEME), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' }); return true; }
     // What self-hosted copies compare themselves with.
     if (method === 'GET' && route === '/api/version') {

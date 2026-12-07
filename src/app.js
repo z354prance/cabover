@@ -39,6 +39,9 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   if (proxy === undefined) proxy = !hosted ? { enabled: false, add: async () => ({ ok: true }), remove: async () => ({ ok: true }) } : require('./proxy').createProxyHook({ cmd: config.proxyHookCmd, url: config.proxyHookUrl, secret: config.proxyHookSecret, caddy: config.caddy, log });
   const site = hosted ? require('./signup').createSite({ config, control, pool, accountsFor, stripe, mailer, proxy, log }) : null;
   // Links in emails are built only from configured addresses, never from the request's Host header.
+  const demo = hosted && config.demo ? require('./demo').createDemo({ config, control, pool, accountsFor, proxy, log }) : null;
+  if (demo) demo.ensure().catch(e => (log.error || log)('Live demo setup failed:', e.message));
+  const demoLimit = new Limiter({ max: 60, windowMs: 60 * 60e3 });
   const trustedBase = record => config.mode === 'hosted' ? site.workspaceUrl(record.slug) : config.publicUrl;
   const mail = (to, subject, body) => mailer.send({ to, subject, text: body }).catch(e => log.error('email failed:', e.message));
   const admin = hosted ? require('./admin').createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe, site, log, backups }) : null;
@@ -117,6 +120,17 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (!sameOrigin) return send(res, 403, { error: 'Cross-site request blocked.' });
     }
 
+    // The live demo: anyone can look, nobody can change anything.
+    const isDemo = !!demo && demo.isDemo(record);
+    if (isDemo && method !== 'GET' && method !== 'HEAD' && route !== '/api/logout') return send(res, 403, { error: 'This is the live demo, so changes are switched off. Start a free trial to use your own.' });
+    if (isDemo && route.startsWith('/api/export/')) return send(res, 403, { error: 'Downloads are switched off in the demo.' });
+    if (isDemo && method === 'GET' && route === '/api/demo') {
+      const ip = clientIp(req, config.trustProxy);
+      const u = demo.demoUser(acc), ok = !!u && !demoLimit.blocked(ip);
+      if (ok) { demoLimit.fail(ip); setSession(req, res, acc.startSession(u.id, req.headers['user-agent'])); }
+      res.writeHead(302, { Location: ok ? '/' : '/?busy=1', 'Cache-Control': 'no-store' }); return res.end();
+    }
+
     /* ---- public ---- */
     if (method === 'GET' && route === '/theme.css') {
       return send(res, 200, themeCss(ws.getSetting('theme', DEFAULT_THEME)), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' });
@@ -168,6 +182,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '',
         legal: config.mode === 'hosted' && config.publicUrl ? config.publicUrl : null,
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id),
+        demo: isDemo ? { signup: `${config.publicUrl || `https://${config.baseDomain}`}/signup` } : null,
         // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
         desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],
       });

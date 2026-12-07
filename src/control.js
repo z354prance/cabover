@@ -7,7 +7,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { newKey, wrapKey, unwrapKey, toBuffer } = require('./crypto');
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
-const RESERVED = new Set(['www', 'app', 'api', 'admin', 'mail', 'smtp', 'billing', 'status', 'help', 'support', 'docs', 'static', 'assets', 'cdn']);
+const RESERVED = new Set(['www', 'app', 'api', 'admin', 'mail', 'smtp', 'billing', 'status', 'help', 'support', 'docs', 'static', 'assets', 'cdn', 'demo']);
 const STATUSES = ['active', 'readonly', 'closed'];
 
 class Control {
@@ -144,10 +144,10 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
   eventHandled(id) { return !!this.q.evHas.get(String(id)); }
   recordEvent(id, type) { this.q.evSeen.run(String(id), String(type), Date.now()); }
 
-  create({ slug, name }) {
+  create({ slug, name, allowReserved = false }) {
     slug = String(slug || '').toLowerCase();
     if (!SLUG.test(slug)) throw new Error('Use 1–32 lowercase letters, numbers or dashes for the workspace address.');
-    if (RESERVED.has(slug)) throw new Error(`"${slug}" is reserved.`);
+    if (RESERVED.has(slug) && !allowReserved) throw new Error(`"${slug}" is reserved.`);
     if (this.q.bySlug.get(slug)) throw new Error(`"${slug}" is already taken.`);
     name = cleanName(name) || slug;
     const id = crypto.randomBytes(12).toString('hex');

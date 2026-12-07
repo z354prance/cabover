@@ -48,6 +48,11 @@ async function start() {
   document.title = s.workspace.name;
   if (location.pathname === '/reset') return showReset(s);
   if (s.setupNeeded) return showSetup(s);
+  if (!s.user && s.demo) {
+    if (!new URLSearchParams(location.search).has('busy')) { location.replace('/api/demo'); return; }
+    $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'The demo is busy'), h('p', {}, 'Too many visits from your connection in the last hour. Try again in a little while.')));
+    return;
+  }
   if (!s.user) return showLogin(s);
   return showHome(s);
 }

@@ -60,6 +60,7 @@ npm test
 | `BACKUP_TO_DIR` | (none) | Offsite backups to a mounted folder on another machine (NAS share, sshfs, rclone mount) |
 | `BACKUP_EVERY_HOURS`, `BACKUP_KEEP_REMOTE` | `24`, `30` | How often to back up, and how many snapshots to keep offsite |
 | `DESKTOP_DIR` | `DATA_DIR/desktop` | Hosted: subscriber desktop app builds, one folder per system (`windows`, `mac`, `linux`) |
+| `DEMO` | `on` (hosted) | Hosted: the shared, look-only live demo at `demo.BASE_DOMAIN`, linked from the home page as "Try the live demo" (`/demo`). `off` removes the link and stops refreshing it |
 | `BACKUP_PASSPHRASE` | (none) | Lock backups with a passphrase instead of the master key (restoring needs both) |
 | `WORKSPACE_IDLE_MINUTES` | `15` | Close a workspace's database after this long unused (it reopens on the next visit) |
 | `UPDATE_CHECK` | `1` | Self-hosted: check cabover.cc once a day for a newer version (`0` turns it off) |

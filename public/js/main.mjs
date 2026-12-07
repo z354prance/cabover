@@ -30,6 +30,9 @@ export async function mount(session, cards) {
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
   shell.append(sideNav(), mainEl, tabBar());
   document.getElementById('main').replaceWith(shell);
+  if (session.demo) shell.before(h('div', { class: 'demo-bar', role: 'note' },
+    h('span', {}, h('b', {}, 'Live demo.'), ' A made-up driver’s year to look around in. Nothing here can be changed.'),
+    h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial')));
   addEventListener('hashchange', () => render());
   // "/" opens search from anywhere, unless you're typing in a field.
   addEventListener('keydown', e => {
