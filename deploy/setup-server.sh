@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Sets up a fresh Ubuntu 24.04 server to run the hosted Cabover service, in one go:
+# Sets up a fresh Debian 13 or Ubuntu 24.04 server to run the hosted Cabover service, in one go:
 #   firewall, automatic security updates, Caddy (HTTPS), Podman, a "cabover" user that runs Cabover as a rootless
 #   container under systemd, the master key, the settings file, and a check that email can get out.
 #
-# Run it as a user with sudo (OVH's "ubuntu" user is fine):
+# Run it as a user with sudo (OVH's "debian" or "ubuntu" user is fine):
+#   sudo apt-get install -y curl      # if curl isn't there yet
 #   curl -fsSLO https://raw.githubusercontent.com/z354prance/cabover/main/deploy/setup-server.sh
 #   sudo bash setup-server.sh
 #
@@ -23,7 +24,10 @@ die()  { printf '\n\033[1;31mStopped:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run it with sudo: sudo bash $0"
 . /etc/os-release
-[ "${ID:-}" = ubuntu ] && [ "${VERSION_ID%%.*}" -ge 24 ] || die "this script is for Ubuntu 24.04 or newer (found ${PRETTY_NAME:-unknown}). Reinstall the VPS with Ubuntu 24.04."
+case "${ID:-}:${VERSION_ID%%.*}" in
+  debian:1[3-9]|ubuntu:2[4-9]) ;;
+  *) die "this script is for Debian 13 or Ubuntu 24.04 and newer (found ${PRETTY_NAME:-unknown})." ;;
+esac
 
 as_app() { sudo -u "$APP_USER" -H XDG_RUNTIME_DIR="/run/user/$(id -u "$APP_USER")" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$APP_USER")/bus" "$@"; }
 
@@ -31,11 +35,12 @@ say "1/8  System updates and basic tools"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get upgrade -y -qq
-apt-get install -y -qq podman git ufw unattended-upgrades curl openssl ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg >/dev/null
+# uidmap and dbus-user-session let the cabover user run its own containers and systemd services (rootless).
+apt-get install -y -qq podman uidmap dbus-user-session passt git ufw unattended-upgrades curl openssl ca-certificates gnupg python3 >/dev/null
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
 PV=$(podman --version | awk '{print $3}')
 [ "$(printf '%s\n4.4\n' "$PV" | sort -V | head -1)" = 4.4 ] || die "Podman $PV is too old (Cabover needs 4.4 or newer)."
-ok "Ubuntu $VERSION_ID, Podman $PV, automatic security updates on"
+ok "${PRETTY_NAME}, Podman $PV, automatic security updates on"
 
 say "2/8  Firewall: only SSH, HTTP and HTTPS in"
 ufw allow OpenSSH >/dev/null

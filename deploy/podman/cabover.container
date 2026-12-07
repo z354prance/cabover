@@ -1,5 +1,5 @@
 # Cabover as a rootless Podman container, run by systemd (Quadlet). Needs Podman 4.4 or newer.
-# On a fresh Ubuntu 24.04 server, deploy/setup-server.sh does all of this for you.
+# On a fresh Debian 13 or Ubuntu 24.04 server, deploy/setup-server.sh does all of this for you.
 #
 #   1. Build the image:          podman build -t localhost/cabover:latest .
 #   2. Store the master key:     head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -

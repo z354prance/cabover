@@ -2,9 +2,10 @@
 
 This is how cabover.cc itself runs: one server, many customer workspaces, paid sign-ups through Stripe.
 
-## 0. The quick way: one command on a fresh Ubuntu 24.04 server
+## 0. The quick way: one command on a fresh Debian 13 or Ubuntu 24.04 server
 
 ```
+sudo apt-get install -y curl        # Debian may not have it yet
 curl -fsSLO https://raw.githubusercontent.com/z354prance/cabover/main/deploy/setup-server.sh
 sudo bash setup-server.sh
 ```
