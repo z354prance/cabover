@@ -173,7 +173,7 @@ function sideNav() {
     const plate = h('div', { class: 'biz' },
       h('b', { class: 'biz-name' }, name),
       ids.length ? h('span', { class: 'biz-ids' }, ...ids.map(t => h('span', {}, t))) : null);
-    nav.replaceChildren(
+    nav.replaceChildren(...[
       ctx.session.logo
         ? h('a', { href: '#/', class: 'brand has-logo', 'aria-label': `${name} home` },
           h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' }), plate)
@@ -182,7 +182,7 @@ function sideNav() {
       ...items.map(m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 20), m.name)),
       h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'),
       // Feedback to the people who run Cabover (hosted only); lights up when there's a reply.
-      ctx.session.feedback ? h('a', { href: '#/feedback', 'data-route': 'feedback', class: 'side-fb', onclick: Fb.from }, icon('chat', 18), 'Feedback', Fb.badge()) : null);
+      ctx.session.feedback ? h('a', { href: '#/feedback', 'data-route': 'feedback', class: 'side-fb', onclick: Fb.from }, icon('chat', 18), 'Feedback', Fb.badge()) : null].filter(Boolean));
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
   fill(); onChange(fill);

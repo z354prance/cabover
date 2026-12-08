@@ -81,14 +81,16 @@ async function dashboard() {
   const custs = d.workspaces.filter(w => w.slug !== 'demo');
   const by = st => custs.filter(w => w.billing?.status === st).length;
   const trouble = custs.filter(w => TROUBLE.includes(w.billing?.status)).length;
-  const unfinished = d.signups.filter(s => s.state === 'ready').length;
+  // Free workspaces aren't sign-ups: they're left out of every sign-up figure and list (they show in the Free workspace box).
+  const paidSignups = d.signups.filter(s => s.source !== 'free'), freeWaiting = d.signups.filter(s => s.source === 'free' && s.state === 'ready');
+  const unfinished = paidSignups.filter(s => s.state === 'ready').length;
   const stat = (k, v, sub, cls) => h('div', { class: cls || '' }, h('span', {}, k), h('b', {}, String(v)), sub ? h('small', {}, sub) : null);
   const business = h('section', { class: 'sec' }, h('h2', {}, 'The business'),
     h('div', { class: 'box strip' },
       stat('Paying', by('active'), `${custs.length} workspace${custs.length === 1 ? '' : 's'} in all`),
       stat('In free trial', by('trialing'), ''),
       stat('Payment trouble', trouble, trouble ? 'past due or canceled' : 'none', trouble ? 'bad' : ''),
-      stat('Sign-ups', d.signups.filter(x => x.state === 'claimed').length, `finished · ${d.signups.filter(x => x.state === 'claimed' && Date.now() - x.created < 30 * 864e5).length} in the last 30 days`),
+      stat('Sign-ups', paidSignups.filter(x => x.state === 'claimed').length, `finished · ${paidSignups.filter(x => x.state === 'claimed' && Date.now() - x.created < 30 * 864e5).length} in the last 30 days`),
       unfinished ? stat('Paid, not set up', unfinished, 'waiting on the customer', 'bad') : null,
       stat('Card scans', d.cards.scansRecent, `last ${d.cards.days} days · ${d.cards.trials} signed up, ${d.cards.paying} paying`)));
 
@@ -147,15 +149,15 @@ async function dashboard() {
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Billing'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Users'), h('th', { class: 'num' }, 'Data'), h('th', {}, 'Last change'), h('th', {}, 'Route'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No workspaces yet.'))))));
 
-  const stateOf = s => (s.state === 'ready' ? ['warn', s.source === 'free' ? 'Free, not set up yet' : 'Paid, not set up yet'] : ['ok', `Set up · ${s.slug}`]);
-  const done = d.signups.filter(x => x.state === 'claimed').length;
+  const stateOf = s => (s.state === 'ready' ? ['warn', 'Paid, not set up yet'] : ['ok', `Set up · ${s.slug}`]);
+  const done = paidSignups.filter(x => x.state === 'claimed').length;
   const signups = h('section', { class: 'sec' }, h('h2', {}, 'Sign-ups', h('small', {}, `${done} finished · paid but unfinished ones at the top · unpaid checkouts aren’t counted`)),
     h('div', { class: 'box custbox' }, h('table', { class: 'grid su' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Business'), h('th', {}, 'Started'), h('th', {}, 'State'), h('th', {}, h('span', { class: 'visually-hidden' }, 'Actions')))),
-      h('tbody', {}, d.signups.length ? [...d.signups].sort((a, b) => (a.state === 'ready') === (b.state === 'ready') ? b.created - a.created : a.state === 'ready' ? -1 : 1).slice(0, 40).map(s => {
+      h('tbody', {}, paidSignups.length ? [...paidSignups].sort((a, b) => (a.state === 'ready') === (b.state === 'ready') ? b.created - a.created : a.state === 'ready' ? -1 : 1).slice(0, 40).map(s => {
         const [t, label] = stateOf(s);
         return h('tr', {},
-          h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : s.source === 'free' ? [' ', h('span', { class: 'chip' }, 'free')] : null, h('small', {}, s.email)),
+          h('td', { class: 'wrap' }, h('b', {}, s.business), s.source === 'card' ? [' ', h('span', { class: 'chip' }, 'from card')] : null, h('small', {}, s.email)),
           h('td', { class: 'su-meta', 'data-label': 'Started' }, ago(s.created)),
           h('td', { class: 'su-meta' }, h('span', { class: 'state' }, h('span', { class: `lamp ${t}` }), label)),
           h('td', { class: 'su-acts' }, h('div', { class: 'acts' }, s.state === 'ready' ? h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new setup link') : null)));
@@ -187,7 +189,10 @@ async function dashboard() {
       h('button', { type: 'button', onclick: e => {
         if (!freeName.value.trim() || !freeEmail.value.trim()) return toast('Enter the business name and their email.');
         if (confirm(`Give ${freeName.value.trim()} (${freeEmail.value.trim()}) a free Cabover workspace?`)) act({ action: 'free-instance', businessName: freeName.value, email: freeEmail.value }, e.currentTarget);
-      } }, 'Send a free workspace')))));
+      } }, 'Send a free workspace'))),
+      freeWaiting.length ? h('div', { class: 'free-wait' }, h('b', { style: 'font-size:13px' }, 'Sent, not set up yet'), freeWaiting.map(s => h('div', { class: 'free-w' },
+        h('span', {}, h('b', {}, s.business), h('small', {}, `${s.email} · sent ${ago(s.created)}`)),
+        h('button', { type: 'button', class: 'textbtn', onclick: e => act({ action: 'resend-setup', id: s.id }, e.currentTarget) }, 'Email a new link')))) : null));
   const tools = h('section', { class: 'sec' }, h('h2', {}, 'Tools'),
     h('div', { class: 'box tools' },
       h('div', { class: 'row' }, testTo, h('button', { type: 'button', onclick: e => act({ action: 'test-email', to: testTo.value }, e.currentTarget) }, 'Send test email')),

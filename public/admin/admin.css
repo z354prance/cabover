@@ -290,3 +290,7 @@ table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
 .fb .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--c-line); border-radius: 999px; align-self: flex-start; }
 .fb .seg button { border: 0; background: none; padding: 4px 12px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; color: var(--c-ink); min-height: 0; }
 .fb .seg button[aria-pressed="true"] { background: var(--c-ink); color: var(--c-panel); }
+.free-wait { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--c-line); padding-top: 10px; }
+.free-w { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.free-w > span { display: flex; flex-direction: column; min-width: 0; }
+.free-w small { color: var(--c-muted); overflow-wrap: anywhere; }

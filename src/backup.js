@@ -16,6 +16,7 @@
 //   BACKUP_TO_DIR    a folder that is really somewhere else: a mounted network share, sshfs, rclone mount, NAS
 //   BACKUP_LOCAL=on  also keep the newest few on this server (DATA_DIR/backups), to download from the admin
 //                    dashboard. On its own it isn't a backup (it goes with the server), so download one now and then.
+const DEMO = 'demo'; // the live demo's address (src/demo.js)
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -266,8 +267,14 @@ function createBackups({ config, control, pool, log = console.log }) {
     const entries = [], manifest = { version: 1, at: Date.now(), workspaces: {} };
     const ctl = path.join(work, 'control.db');
     control.db.exec(`VACUUM INTO '${sq(ctl)}'`);
+    // The live demo isn't backed up: it's made-up data that Cabover rebuilds by itself on start. Its row comes out
+    // of the copied control database too, so a server rebuilt from a backup simply makes a fresh demo.
+    { const d = new DatabaseSync(ctl); try { const ids = d.prepare('SELECT id FROM workspaces WHERE slug=?').all(DEMO).map(r => r.id);
+      for (const id of ids) { for (const t of ['billing', 'proxy_state', 'feedback']) try { d.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id); } catch {} d.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
+      if (ids.length) d.exec('VACUUM'); } finally { d.close(); } }
     entries.push({ name: 'control.db', file: ctl });
     for (const w of control.list()) {
+      if (w.slug === DEMO) continue;
       const wsDir = control.workspaceDir(w.id), src = path.join(wsDir, 'workspace.db');
       if (!fs.existsSync(src)) continue;
       const copy = path.join(work, `${w.id}.db`);

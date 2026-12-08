@@ -346,12 +346,31 @@ main:has(> .card.signin){padding-top:clamp(24px,6vh,72px)}
 .rpics figure{margin:0;display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;border:1px solid #e6ddd0;border-radius:6px;padding:6px;min-height:120px}
 .rpics img{max-width:100%;max-height:160px;object-fit:contain}
 .rpics figcaption{font-size:12px;color:#6b5444}
-@media (max-width:900px){
+/* The report list moves into the menu whenever the reports area is narrow (a half-width window, a tablet),
+   so the report itself gets the whole width; this goes by the space Cabover has, not the screen size. */
+.reports{container-type:inline-size}
+@container (max-width:1000px){
   .rlayout{grid-template-columns:1fr}
   .rlist{display:none}
   .reports .rsel{display:inline-block}
   .rdesc{display:block}
 }
+/* Wide tables: words wrap so more fits; numbers never wrap. What still doesn't fit scrolls sideways, with a
+   shadow at the edge that has more, so it's clear the table goes on. */
+.rtable td:not(.num){white-space:normal;overflow-wrap:normal;word-break:normal}
+.rtable td.wide{min-width:11ch}
+.rtable td.keep{white-space:nowrap}
+.rtable td.num{white-space:nowrap}
+.rtable th{white-space:normal;vertical-align:bottom;line-height:1.25}
+.rtable{background:linear-gradient(90deg,#fff 30%,rgba(255,255,255,0)) left/40px 100% no-repeat local,linear-gradient(270deg,#fff 30%,rgba(255,255,255,0)) right/40px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(34,22,14,.18),transparent) left/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(34,22,14,.18),transparent) right/12px 100% no-repeat scroll;background-color:#fff}
+@container (max-width:1180px){
+  .rsheet{padding:28px 24px}
+  .rtable table{font-size:12.5px}
+  .rtable th{padding:7px 7px}
+  .rtable td{padding:6px 7px}
+}
+@container (max-width:760px){.rsheet{padding:18px 14px}}
 /* Fuel entries: what kind of fuel, as a tag on the left */
 .ftag{flex:none;width:62px;min-height:30px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font-size:12px;font-weight:800;letter-spacing:.01em;color:var(--c-ink);border:1.5px solid}
 .ftag.diesel{background:color-mix(in srgb,var(--c-chart1) 16%,var(--c-panel));border-color:color-mix(in srgb,var(--c-chart1) 55%,var(--c-panel))}

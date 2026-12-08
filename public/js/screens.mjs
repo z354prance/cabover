@@ -982,6 +982,8 @@ export function reports(ctx, q) {
 function reportSheet(spec, logoVersion) {
   const R = reportPrefs();
   const logo = logoVersion && R.logo !== 'none' ? h('img', { src: `/brand-logo?v=${logoVersion}`, alt: '', class: 'rlogo', onerror: e => e.currentTarget.remove() }) : null;
+  // Columns of words (routes, customers, descriptions) get room to wrap onto two lines instead of a letter or two a line.
+  const wideCol = c => (c.align ? '' : /route|customer|description|what|where|location|vendor|place|item|line|student|name|category|group|note/i.test(c.label || '') ? 'wide' : /^(date|week|month|trip|load|receipt|no\.?|#)/i.test(c.label || '') ? 'keep' : '');
   const right = c => (c?.align === 'right' ? 'num' : '');
   const secs = (spec.sections || []).map(sec => h('section', { class: 'rsec' },
     sec.h ? h('h3', {}, sec.h) : null,
@@ -989,7 +991,7 @@ function reportSheet(spec, logoVersion) {
     sec.kv ? h('table', { class: 'rkv' }, h('tbody', {}, sec.kv.map(([k, v, kind]) => h('tr', { class: kind || '' }, h('td', {}, k), h('td', { class: 'num' }, v))))) : null,
     sec.cols ? h('div', { class: 'rtable' }, h('table', {},
       h('thead', {}, h('tr', {}, sec.cols.map(c => h('th', { class: right(c), scope: 'col' }, c.label)))),
-      h('tbody', {}, sec.rows.length ? sec.rows.map(r => h('tr', {}, r.map((v, i) => h('td', { class: right(sec.cols[i]) }, v ?? ''))))
+      h('tbody', {}, sec.rows.length ? sec.rows.map(r => h('tr', {}, r.map((v, i) => h('td', { class: [right(sec.cols[i]), wideCol(sec.cols[i])].filter(Boolean).join(' ') }, v ?? ''))))
         : h('tr', {}, h('td', { colspan: sec.cols.length, class: 'muted' }, 'Nothing in this period.'))),
       sec.totals ? h('tfoot', {}, h('tr', {}, sec.totals.map((v, i) => h('td', { class: right(sec.cols[i]) }, v ?? '')))) : null)) : null,
     sec.note ? h('p', { class: 'rnote' }, sec.note) : null));

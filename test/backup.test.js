@@ -45,6 +45,11 @@ test('backups: incremental receipts, encrypted, restorable, deleted receipts pru
   const photo = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.from('MARKER-PHOTO-BYTES'.repeat(50))]);
   const f1 = await receipt(web, photo);
   assert.match(f1 || '', /^[a-f0-9]{24}$/);
+  // A live demo workspace with a receipt of its own: it's never backed up.
+  const demo = s.app.control.create({ slug: 'demo', name: 'Red Oak Freight (demo)', allowReserved: true });
+  const dws = s.app.pool.get(demo);
+  dws.putDoc('years/2026/trips/d1', { trip: 'DEMO-TRIP' });
+  dws.putFile(require('node:crypto').randomBytes(12).toString('hex'), Buffer.from('DEMO-PHOTO'), { type: 'image/webp' });
 
   let st = await s.app.backups.run('test');
   assert.equal(st.ok, true, JSON.stringify(st));
@@ -77,6 +82,8 @@ test('backups: incremental receipts, encrypted, restorable, deleted receipts pru
   const pool = new WorkspacePool(c);
   const ws = pool.get(c.bySlug('default'));
   assert.equal(ws.getDoc('years/2026/trips/t1').trip, 'MARKER-TRIP-777');
+  assert.equal(c.bySlug('demo'), null, 'the demo isn’t in the backup');
+  assert.ok(!fs.existsSync(path.join(off, 'files', demo.id)), 'nor its receipts');
   assert.ok(ws.getFile(f1).bytes.equals(photo));
   pool.closeAll(); c.close();
 
