@@ -269,3 +269,24 @@ table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
 .rst-row .acts, .rst-all .acts { align-items: flex-end; }
 .rst-all { display: flex; justify-content: flex-end; margin-top: 6px; }
 .rst .rm-ask input { width: 150px; }
+/* Feedback */
+.fb .box{display:flex;flex-direction:column;gap:10px}
+.fb-list{display:flex;flex-direction:column;gap:6px}
+.fb-t{border:1px solid var(--c-line);border-radius:10px;background:var(--c-panel)}
+.fb-t.new{border-color:var(--c-accent)}
+.fb-t summary{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;gap:12px;align-items:baseline;padding:10px 12px;cursor:pointer;list-style:none}
+.fb-t summary::-webkit-details-marker{display:none}
+.fb-who{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fb-peek{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--c-muted)}
+.fb-body{display:flex;flex-direction:column;gap:10px;padding:0 12px 12px}
+.fb-msgs{display:flex;flex-direction:column;gap:8px}
+.fb-m{max-width:85%;padding:8px 12px;border-radius:12px;background:var(--c-bg)}
+.fb-m.me{align-self:flex-end;background:color-mix(in srgb,var(--c-accent) 14%,transparent)}
+.fb-m small{color:var(--c-muted)}
+.fb-m p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-body textarea{width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--c-line);resize:vertical;box-sizing:border-box}
+@container (max-width:560px){.fb-t summary{grid-template-columns:minmax(0,1fr) auto}.fb-peek{grid-column:1/-1;grid-row:2}}
+.sec.fb { container-type: inline-size; }
+.fb .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--c-line); border-radius: 999px; align-self: flex-start; }
+.fb .seg button { border: 0; background: none; padding: 4px 12px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; color: var(--c-ink); min-height: 0; }
+.fb .seg button[aria-pressed="true"] { background: var(--c-ink); color: var(--c-panel); }

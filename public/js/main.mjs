@@ -6,6 +6,7 @@ import * as outbox from './outbox.mjs';
 import * as screens from './screens.mjs';
 import * as P from './prefs.mjs';
 import * as forms from './forms.mjs';
+import * as Fb from './feedback.mjs';
 
 // The sidebar and phone tabs come from prefs (P.MENU): the business picks their order, what's hidden and the phone tabs.
 
@@ -13,6 +14,7 @@ let ctx, mainEl;
 
 export async function mount(session, cards) {
   store.demo = !!session.demo;
+  if (session.feedback) { Fb.setUnread(session.feedback.unread); Fb.watch(); }
   if (session.demo) {
     cards.applyDemoLook();
     // The demo starts in light mode (its own address keeps its own choice, so this doesn't touch anyone's books).
@@ -178,7 +180,9 @@ function sideNav() {
         : h('a', { href: '#/', class: 'brand', 'aria-label': `${name} home` },
           h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), plate),
       ...items.map(m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 20), m.name)),
-      h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'));
+      h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'),
+      // Feedback to the people who run Cabover (hosted only); lights up when there's a reply.
+      ctx.session.feedback ? h('a', { href: '#/feedback', 'data-route': 'feedback', class: 'side-fb', onclick: Fb.from }, icon('chat', 18), 'Feedback', Fb.badge()) : null);
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
   fill(); onChange(fill);
@@ -194,7 +198,7 @@ function tabBar() {
     const tab = id => { const m = P.MENU.find(x => x.id === id); return h('a', { href: '#/' + id, 'data-route': id }, icon(m.icon), m.short || m.name); };
     nav.replaceChildren(tab(picks[0]), tab(picks[1]),
       ctx.canWrite ? h('button', { type: 'button', class: 'fab', 'aria-label': 'Add', onclick: openAdd }, icon('plus', 26)) : h('span'),
-      tab(picks[2]), h('a', { href: '#/more', 'data-route': 'more' }, icon('more'), 'More'));
+      tab(picks[2]), h('a', { href: '#/more', 'data-route': 'more', class: 'tab-more' }, icon('more'), 'More', ctx.session.feedback ? Fb.badge() : null));
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
   fill(); onChange(fill);
@@ -242,7 +246,7 @@ export function render() {
   else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
-const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', loads: 'Load paperwork', students: 'Students', search: 'Search' })[r] || 'Cabover';
+const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', loads: 'Load paperwork', feedback: 'Feedback', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
 /**

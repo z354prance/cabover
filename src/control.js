@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS operators(
 CREATE TABLE IF NOT EXISTS op_sessions(token_hash TEXT PRIMARY KEY, operator_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ops_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, page TEXT, status TEXT NOT NULL DEFAULT 'open',
+  created INTEGER NOT NULL, updated INTEGER NOT NULL, unread_admin INTEGER NOT NULL DEFAULT 1, unread_user INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS feedback_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, feedback_id TEXT NOT NULL, ts INTEGER NOT NULL, from_admin INTEGER NOT NULL, author TEXT, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS feedback_ws ON feedback(workspace_id, user_id);
 CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans INTEGER NOT NULL DEFAULT 0, people INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source, day));`);
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
     const billCols = this.db.prepare('PRAGMA table_info(billing)').all().map(c => c.name);
@@ -105,7 +109,37 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
   markPaid(signupId, { customer, subscription }, claimHash, claimUntil) { return this.q.suPaid.run(customer || null, subscription || null, claimHash, claimUntil, signupId).changes > 0; }
   /** The customer finished setup: links the workspace. False if another request got there first. */
   markClaimed(signupId, workspaceId, slug) { return this.q.suClaimed.run(workspaceId, slug, signupId).changes > 0; }
-  deleteWorkspaceRecord(id) { for (const t of ['billing', 'proxy_state']) this.db.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id); this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id); }
+  deleteWorkspaceRecord(id) {
+    this.db.prepare('DELETE FROM feedback_msgs WHERE feedback_id IN (SELECT id FROM feedback WHERE workspace_id=?)').run(id);
+    for (const t of ['billing', 'proxy_state', 'feedback']) this.db.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id);
+    this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id);
+  }
+
+  /* ---- feedback: a customer's messages to the operators, and the replies ---- */
+  /** Starts a conversation. `user` is {id, name}; `page` is where in the app they were. */
+  feedbackAdd(wsId, user, body, page) {
+    const id = require('node:crypto').randomBytes(9).toString('base64url'), now = Date.now();
+    this.db.prepare('INSERT INTO feedback(id,workspace_id,user_id,user_name,page,status,created,updated,unread_admin,unread_user) VALUES(?,?,?,?,?,?,?,?,1,0)')
+      .run(id, wsId, user.id, user.name || null, page || null, 'open', now, now);
+    this.feedbackMsg(id, false, user.name, body, now);
+    return id;
+  }
+  feedbackMsg(id, fromAdmin, author, body, now = Date.now()) {
+    this.db.prepare('INSERT INTO feedback_msgs(feedback_id,ts,from_admin,author,body) VALUES(?,?,?,?,?)').run(id, now, fromAdmin ? 1 : 0, author || null, String(body).slice(0, 4000));
+    // A reply from the operators is unread for the customer, and the other way round; either reopens it.
+    this.db.prepare(`UPDATE feedback SET updated=?, status='open', ${fromAdmin ? 'unread_user=1, unread_admin=0' : 'unread_admin=1'} WHERE id=?`).run(now, id);
+  }
+  feedbackGet(id) { return this.db.prepare('SELECT * FROM feedback WHERE id=?').get(String(id || '')) || null; }
+  feedbackThreads(where = '1=1', ...args) {
+    const rows = this.db.prepare(`SELECT * FROM feedback WHERE ${where} ORDER BY updated DESC LIMIT 500`).all(...args);
+    const msgs = this.db.prepare('SELECT ts, from_admin, author, body FROM feedback_msgs WHERE feedback_id=? ORDER BY id');
+    return rows.map(r => ({ ...r, messages: msgs.all(r.id).map(m => ({ ts: m.ts, fromAdmin: !!m.from_admin, author: m.author, body: m.body })) }));
+  }
+  feedbackForUser(wsId, userId) { return this.feedbackThreads('workspace_id=? AND user_id=?', wsId, userId); }
+  feedbackUnreadForUser(wsId, userId) { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE workspace_id=? AND user_id=? AND unread_user=1').get(wsId, userId).n; }
+  feedbackUnreadForAdmin() { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE unread_admin=1').get().n; }
+  feedbackSeen(id, byAdmin) { this.db.prepare(`UPDATE feedback SET ${byAdmin ? 'unread_admin' : 'unread_user'}=0 WHERE id=?`).run(id); }
+  feedbackStatus(id, status) { this.db.prepare('UPDATE feedback SET status=?, unread_admin=0 WHERE id=?').run(status === 'closed' ? 'closed' : 'open', id); }
   /* ---- operations log (shown in the admin dashboard) ---- */
   addLog(level, msg) {
     this.db.prepare('INSERT INTO ops_log(ts,level,msg) VALUES(?,?,?)').run(Date.now(), level, String(msg).slice(0, 2000));

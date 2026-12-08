@@ -30,6 +30,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
   const byIp = new Limiter({ max: 20, windowMs: 15 * 60e3 });
   const byAccount = new Limiter({ max: 8, windowMs: 15 * 60e3 });
   const forgotLimit = new Limiter({ max: 5, windowMs: 60 * 60e3 });
+  const feedbackLimit = new Limiter({ max: 12, windowMs: 60 * 60e3 });
   const accounts = new WeakMap();
   const accountsFor = ws => { let a = accounts.get(ws); if (!a) { a = new Accounts(ws, config); accounts.set(ws, a); } return a; };
   // Sign-up, payments, routing and the admin dashboard exist only in hosted mode (and aren't in a single-business package).
@@ -182,6 +183,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
         logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '',
         legal: config.mode === 'hosted' && config.publicUrl ? config.publicUrl : null,
         billing: config.mode === 'hosted' && !!stripe && !!control.billing(record.id)?.stripe_customer,
+        feedback: hosted && !isDemo && user ? { unread: control.feedbackUnreadForUser(record.id, user.id) } : null,
         demo: isDemo ? { signup: `${config.publicUrl || `https://${config.baseDomain}`}/signup` } : null,
         // Subscriber perk: shown only to owners, after the trial, once they've paid, and when builds exist.
         desktop: config.mode === 'hosted' && user && user.role === 'owner' && control.desktopEligible(record.id) ? exporter.desktopBuilds(config.desktopDir) : [],
@@ -287,6 +289,36 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       const b = await readJSON(req);
       if (b.email !== undefined) acc.setEmail(user.id, b.email);
       return send(res, 200, { ok: true, email: acc.emailOf(user.id) });
+    }
+    // Feedback to the people running Cabover (hosted, not the demo): anyone signed in, even when read-only.
+    if (route.startsWith('/api/feedback')) {
+      if (!hosted || isDemo) return send(res, 404, { error: 'Feedback isn’t available here.' });
+      if (method === 'GET' && route === '/api/feedback') {
+        const threads = control.feedbackForUser(record.id, user.id).map(t => ({ id: t.id, status: t.status, created: t.created, updated: t.updated, unread: !!t.unread_user, page: t.page, messages: t.messages }));
+        return send(res, 200, { threads });
+      }
+      if (method === 'POST') {
+        const b = await readJSON(req), body = String(b.body || '').trim();
+        if (route === '/api/feedback/read') { const t = control.feedbackGet(b.id); if (t && t.workspace_id === record.id && t.user_id === user.id) control.feedbackSeen(t.id, false); return send(res, 200, { ok: true }); }
+        if (!body) return send(res, 400, { error: 'Write a message first.' });
+        if (body.length > 4000) return send(res, 400, { error: 'Keep it under 4,000 characters.' });
+        const key = `${record.id}:${user.id}`;
+        if (feedbackLimit.blocked(key)) return send(res, 429, { error: 'That’s a lot of messages in an hour. Try again a bit later.' });
+        feedbackLimit.fail(key);
+        const who = user.name || user.username;
+        if (route === '/api/feedback') {
+          const id = control.feedbackAdd(record.id, { id: user.id, name: `${who} (${record.slug})` }, body, String(b.page || '').slice(0, 80));
+          log.note(`Feedback from ${who} at ${record.slug}.`);
+          return send(res, 200, { ok: true, id });
+        }
+        if (route === '/api/feedback/reply') {
+          const t = control.feedbackGet(b.id);
+          if (!t || t.workspace_id !== record.id || t.user_id !== user.id) return send(res, 404, { error: 'That conversation wasn’t found.' });
+          control.feedbackMsg(t.id, false, `${who} (${record.slug})`, body);
+          return send(res, 200, { ok: true });
+        }
+      }
+      return send(res, 404, { error: 'Not found.' });
     }
     if (method === 'POST' && route === '/api/logout-others') { acc.endOtherSessions(user.id, token); return send(res, 200, { ok: true }); }
 

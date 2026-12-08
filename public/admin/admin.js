@@ -202,7 +202,7 @@ async function dashboard() {
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
   const settings = settingsSection(H);
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings, restoreSection()), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, feedbackSection(), business, moneySection(), customers, signups, settings, restoreSection()), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
@@ -430,6 +430,56 @@ function watchUpdate() {
 }
 
 /* ---------- restore: one company or all of them, from any backup in any place ---------- */
+/* ---- Feedback: customers' messages from the feedback button in Cabover, with replies ---- */
+let fbShow = 'open';
+const when = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function feedbackSection() {
+  const sec = h('section', { class: 'sec fb' }, h('h2', {}, 'Feedback'), h('div', { class: 'box' }, h('span', { class: 'muted small' }, 'Loading…')));
+  const box = sec.querySelector('.box');
+  const draw = threads => {
+    const open = threads.filter(t => t.status === 'open'), unread = threads.filter(t => t.unread).length;
+    sec.querySelector('h2').replaceChildren('Feedback', unread ? h('small', {}, `${unread} new`) : open.length ? h('small', {}, `${open.length} open`) : null);
+    const shown = threads.filter(t => fbShow === 'all' || t.status === fbShow);
+    const seg = h('div', { class: 'seg small', role: 'group', 'aria-label': 'Show' }, [['open', `Open (${open.length})`], ['closed', 'Done'], ['all', 'All']].map(([v, l]) =>
+      h('button', { type: 'button', 'aria-pressed': String(fbShow === v), onclick: () => { fbShow = v; draw(threads); } }, l)));
+    if (!threads.length) return box.replaceChildren(h('p', { class: 'muted small', style: 'margin:0' }, 'No feedback yet. Customers send it from the feedback button under Settings in Cabover.'));
+    box.replaceChildren(seg, shown.length ? h('div', { class: 'fb-list' }, shown.map(t => thread(t, threads, draw))) : h('p', { class: 'muted small' }, fbShow === 'open' ? 'Nothing open. All caught up.' : 'Nothing here.'));
+  };
+  const load = () => api('/api/feedback').then(r => draw(r.threads)).catch(x => box.replaceChildren(h('p', { class: 'error small' }, x.message)));
+  load();
+  return sec;
+}
+function thread(t, threads, redraw) {
+  const last = t.messages[t.messages.length - 1];
+  const reply = h('textarea', { rows: 3, maxlength: 4000, placeholder: `Reply to ${t.from || 'them'}…`, 'aria-label': 'Reply' });
+  const out = h('p', { class: 'error small', role: 'alert' });
+  const el = h('details', { class: 'fb-t' + (t.unread ? ' new' : '') },
+    h('summary', {},
+      h('span', { class: 'fb-who' }, t.unread ? h('span', { class: 'lamp warn', title: 'New' }) : null, h('b', {}, t.from || 'Someone'), h('small', {}, ` ${t.workspace.name || t.workspace.slug} · ${t.workspace.slug}`)),
+      h('span', { class: 'fb-peek' }, last.fromAdmin ? `You: ${last.body}` : last.body),
+      h('small', { class: 'muted' }, when(t.updated), t.status === 'closed' ? ' · done' : '')),
+    h('div', { class: 'fb-body' },
+      t.page ? h('p', { class: 'muted small', style: 'margin:0' }, `Sent from: ${t.page}`) : null,
+      h('div', { class: 'fb-msgs' }, t.messages.map(m => h('div', { class: 'fb-m' + (m.fromAdmin ? ' me' : '') },
+        h('small', {}, `${m.fromAdmin ? 'You' : t.from || 'Them'} · ${when(m.ts)}`), h('p', {}, m.body)))),
+      last.fromAdmin ? h('p', { class: 'muted small', style: 'margin:0' }, t.theyRead ? 'They’ve seen your reply.' : 'They haven’t opened your reply yet.') : null,
+      reply, out,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', onclick: async e => {
+          out.textContent = '';
+          if (!reply.value.trim()) { out.textContent = 'Write a reply first.'; return; }
+          e.currentTarget.disabled = true;
+          try { const r = await post('/api/action', { action: 'feedback-reply', id: t.id, body: reply.value }); toast(r.message); t.messages.push({ ts: Date.now(), fromAdmin: true, body: reply.value.trim() }); t.status = 'open'; t.updated = Date.now(); t.theyRead = false; redraw(threads); }
+          catch (x) { out.textContent = x.message; e.currentTarget.disabled = false; }
+        } }, 'Send reply'),
+        h('button', { type: 'button', class: 'textbtn', onclick: async () => {
+          const status = t.status === 'closed' ? 'open' : 'closed';
+          try { const r = await post('/api/action', { action: 'feedback-status', id: t.id, status }); toast(r.message); t.status = status; t.unread = false; redraw(threads); } catch (x) { out.textContent = x.message; }
+        } }, t.status === 'closed' ? 'Reopen' : 'Mark done'))));
+  el.addEventListener('toggle', () => { if (el.open && t.unread) { t.unread = false; post('/api/action', { action: 'feedback-seen', id: t.id }).catch(() => {}); el.classList.remove('new'); el.querySelector('.lamp')?.remove(); } });
+  return el;
+}
+
 const PLACE = { local: 'this server', bucket: 'bucket', folder: 'mounted folder' };
 let restorePick = null; // the backup open in Restore, kept across dashboard refreshes
 function restoreSection() {

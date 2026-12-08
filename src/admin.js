@@ -234,6 +234,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       if (bk.last && !bk.last.ok) add('error', 'The last backup had a problem', bk.last.error || (bk.last.shipped || []).filter(x => !x.ok).map(x => `${x.where}: ${x.error}`).join('; '), fix);
       else if (bk.destinations.length && bk.everyHours && health.uptime > 3600e3 && (!bk.lastOk || now - bk.lastOk.at > 2 * bk.everyHours * 3600e3)) add('error', bk.lastOk ? 'Backups are overdue' : 'No backup yet', bk.lastOk ? `Last good backup ${Math.round((now - bk.lastOk.at) / 3600e3)} hours ago.` : 'Nothing has been backed up since Cabover started.', fix);
     }
+    const fb = control.feedbackUnreadForAdmin();
+    if (fb) add('warn', `${fb} feedback message${fb > 1 ? 's' : ''} to read`, 'Read and reply under Feedback.');
     const otherErrors = errors24.filter(l => !/email failed|backup/.test(l.msg));
     if (otherErrors.length) add('warn', `${otherErrors.length} error${otherErrors.length > 1 ? 's' : ''} logged in the last day`, otherErrors[0].msg.split('\n')[0]);
     return out;
@@ -243,6 +245,20 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     const ws = () => { const w = control.bySlug(String(b.slug || '')); if (!w) throw userError('No such workspace.', 404); return w; };
     const host = slug => `${slug}.${config.baseDomain}`;
     switch (b.action) {
+      case 'feedback-reply': {
+        const t = control.feedbackGet(b.id), body = String(b.body || '').trim();
+        if (!t) throw userError('That conversation wasn’t found.', 404);
+        if (!body) throw userError('Write a reply first.');
+        if (body.length > 4000) throw userError('Keep it under 4,000 characters.');
+        control.feedbackMsg(t.id, true, 'Cabover', body);
+        return { ok: true, message: 'Reply sent. They’ll see it under Feedback in Cabover.' };
+      }
+      case 'feedback-status': {
+        if (!control.feedbackGet(b.id)) throw userError('That conversation wasn’t found.', 404);
+        control.feedbackStatus(b.id, b.status);
+        return { ok: true, message: b.status === 'closed' ? 'Marked done.' : 'Reopened.' };
+      }
+      case 'feedback-seen': { if (control.feedbackGet(b.id)) control.feedbackSeen(b.id, true); return { ok: true }; }
       case 'proxy-sync': {
         const w = ws(); const r = await proxy.add(w.slug, host(w.slug), site.workspaceUrl(w.slug));
         control.setProxyState(w.id, r); audit(op, `proxy step for ${w.slug}: ${r.ok ? 'ok' : r.error}`);
@@ -493,6 +509,12 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     if (method === 'GET' && route === '/api/restore/contents') {
       if (!backups?.configured) throw userError('Backups are off.', 409);
       return send(res, 200, { companies: await backups.contents(url.searchParams.get('where'), url.searchParams.get('name')) });
+    }
+    if (method === 'GET' && route === '/api/feedback') {
+      const names = new Map(control.list().map(w => [w.id, { slug: w.slug, name: w.name }]));
+      const threads = control.feedbackThreads().map(t => ({ id: t.id, status: t.status, created: t.created, updated: t.updated, unread: !!t.unread_admin, theyRead: !t.unread_user,
+        page: t.page, from: (t.user_name || '').replace(/ \([^)]*\)$/, ''), workspace: names.get(t.workspace_id) || { slug: '(removed)', name: '' }, messages: t.messages }));
+      return send(res, 200, { threads });
     }
     if (method === 'GET' && route === '/api/update') return send(res, 200, await updateView(url.searchParams.get('fresh') === '1'));
     if (method === 'GET' && route === '/api/money') return send(res, 200, await money(url.searchParams.get('tz'), url.searchParams.get('fresh') === '1'));

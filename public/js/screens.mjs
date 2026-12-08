@@ -3,6 +3,7 @@ import { h, icon, money, moneyK, signed, num, fmtDate, fmtLong, today, daysUntil
 import { store, load, saveMeta } from './store.mjs';
 import { post, api } from './api.mjs';
 import * as C from './calc.mjs';
+import * as Fb from './feedback.mjs';
 import * as P from './prefs.mjs';
 
 import { serviceAlerts } from './tools.mjs';
@@ -397,6 +398,12 @@ export function students(ctx) {
       h('div', { class: 'list' }, [...se].sort((a, b) => String(b.date).localeCompare(String(a.date))).map(e => entryRow(ctx, 'expenses', e)))) : null);
 }
 
+/* ---------------- Feedback ---------------- */
+export function feedback(ctx) {
+  if (!ctx.session.feedback) return h('section', { class: 'panel' }, h('h1', {}, 'Feedback'), h('p', {}, ctx.demo ? 'Feedback is switched off in the demo.' : 'Feedback goes to the people who host Cabover, so it isn’t part of a self-hosted copy.'));
+  return Fb.view(ctx, head);
+}
+
 /* ---------------- Load paperwork (loaded when opened) ---------------- */
 export function loads(ctx) {
   const root = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
@@ -558,6 +565,7 @@ export function more(ctx) {
       P.on('students') ? tile('students', 'user', 'Students', d.students.length ? `${d.students.length} this year` : 'Training costs') : null),
     h('div', { class: 'list' },
       row('settings', 'gear', 'Settings', 'Business, looks, features, people, your sign-in'),
+      ctx.session.feedback ? h('a', { href: '#/feedback', class: 'item', onclick: Fb.from }, h('span', { class: 'ic' }, icon('chat', 18)), h('span', { class: 't' }, h('b', {}, 'Feedback'), h('small', {}, 'Tell us what works, what doesn’t; replies show up here')), Fb.badge()) : null,
       h('button', { type: 'button', class: 'item', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, h('span', { class: 'ic' }, icon('help', 18)), h('span', { class: 't' }, h('b', {}, 'How Cabover works'), h('small', {}, 'A short guide to everything')))),
     appearance());
 }

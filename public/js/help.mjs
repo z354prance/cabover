@@ -14,7 +14,10 @@ function sections(ctx) {
       ul([b('+ Add'), ' (top right) adds anything. On the Fuel, Trips, Expenses or Costs & settlements page it opens that form straight away; on Receipts it opens the camera.'],
         [b('Search everything'), ' (top of every page, or press / on a keyboard) looks through every entry in the year you’re viewing: places, customers, trip numbers, amounts, notes.'],
         [b('The year menu'), ' at the top switches years. An entry dated in another year saves into that year.'],
-        ['Cabover runs in your web browser on any phone, tablet or computer. On a phone, “Add to Home Screen” in the browser’s menu puts it next to your other apps.']),
+        ['Cabover runs in your web browser on any phone, tablet or computer. To put it on your phone’s home screen next to your other apps:'],
+        [b('iPhone or iPad:'), ' in Safari, tap the Share button, then “Add to Home Screen”.'],
+        [b('Android:'), ' in Chrome, tap the ⋮ menu, then “Add to home screen” (some phones say “Install app”). Samsung Internet: the ☰ menu, then “Add page to” → “Home screen”.'],
+        ['It opens full screen with your logo as the icon, and keeps working where there’s no signal.']),
     ]],
     ['Logging fuel', [
       p('Log every fill-up as Diesel', P.on('reefer') ? ', Reefer' : '', ' or DEF. Enter gallons and the price per gallon, or the total; Cabover works out the rest.'),
