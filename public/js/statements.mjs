@@ -18,7 +18,7 @@ async function pdfLib() {
 export async function readPdf(file) {
   const lib = await pdfLib();
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
-  const out = [];
+  const out = [], cells = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const tc = await (await doc.getPage(p)).getTextContent();
     const rows = [];
@@ -30,9 +30,14 @@ export async function readPdf(file) {
       r.items.push({ x, s: it.str });
     }
     rows.sort((a, b) => b.y - a.y);
-    for (const r of rows) out.push(r.items.sort((a, b) => a.x - b.x).map(i => i.s.trim()).join(' ').replace(/\s+/g, ' ').trim());
+    for (const r of rows) {
+      const parts = r.items.sort((a, b) => a.x - b.x).map(i => i.s.trim());
+      cells.push(parts);
+      out.push(parts.join(' ').replace(/\s+/g, ' ').trim());
+    }
   }
   await doc.destroy();
+  out.cells = cells; // each line's separate text pieces, which helps tell table columns apart
   return out;
 }
 

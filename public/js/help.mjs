@@ -34,6 +34,14 @@ function sections(ctx) {
         [b('Snap now, sort later:'), ' + Add → Snap a receipt saves the photo to Receipts. Cabover can read the total, gallons and date from it and turn it into a fuel stop or an expense.'],
         ['Receipt photos are shrunk before they’re saved and kept encrypted. Every one is printed inside the tax package report.']),
     ]],
+    ['Load paperwork and your share of line haul', [
+      p('+ Add → ', b('Read load paperwork'), ' turns rate confirmations into trips. Choose one PDF to open the trip filled in, or a stack to check them in a list and save the ones you tick.'),
+      ul(['Landstar rate confirmations and BCO Load Detail sheets are read in full. Other carriers’ and brokers’ rate confirmations are read by their usual labels (rate, fuel surcharge, miles, pickup and delivery), and anything it isn’t sure of is flagged.'],
+        ['A load that’s already in your trips is flagged and left unticked, so nothing gets counted twice.'],
+        [b('Paid a percentage?'), ' Set your share of line haul in Settings → How you run. Each load keeps the line haul booked and your %, works out your line haul, and adds fuel surcharge and accessorials at 100%. Change the % on any load.'],
+        [b('Your carrier'), ' (Settings → How you run) sets the fee groups for settlement lines and the deductions a new usual week starts with: Prime, Landstar, or another carrier.'],
+        ['Home can show how each month covered its fixed costs, who got the load money, and fuel surcharge against fuel. Reports has a Monthly summary, month by month like a spreadsheet.']),
+    ]],
     ['Settlement statements', [
       prime ? p(b('Prime statements'), ' read themselves in: open the PDF from + Add → Read statements. Cabover fills in the week’s deductions (truck payment, insurance, permits, mileage charge…), Prime’s fuel discounts and other Prime pay, and checks every number against Prime’s printed totals before you save.')
         : p('Open your carrier’s settlement PDF from + Add → Read statements. The first week, you say what each line is; after that Cabover remembers, so later weeks fill themselves in.'),

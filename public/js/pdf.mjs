@@ -188,10 +188,14 @@ export function renderReport(spec) {
       }
     }
     if (sec.cols) {
-      const size = 8.5, rowH = 15, pad = 4;
-      // Column widths: the widest text in each column, scaled to fit the page.
-      const want = sec.cols.map((c, i) => c.w || Math.min(220, Math.max(textWidth(c.label, size, true),
-        ...sec.rows.slice(0, 400).map(r => textWidth(r[i], size)), sec.totals ? textWidth(sec.totals[i], size, true) : 0) + pad * 2));
+      let size = 8.5;
+      const rowH = 15, pad = 4;
+      // Column widths: the widest text in each column, scaled to fit the page. A table too wide for the page
+      // (the monthly summary, say) gets smaller type, down to 6 pt, rather than overlapping columns.
+      const measure = sz => sec.cols.map((c, i) => c.w || Math.min(220, Math.max(textWidth(c.label, sz, true),
+        ...sec.rows.slice(0, 400).map(r => textWidth(r[i], sz)), sec.totals ? textWidth(sec.totals[i], sz, true) : 0) + pad * 2));
+      let want = measure(size);
+      { const t0 = want.reduce((a, b) => a + b, 0); const pads = pad * 2 * sec.cols.length; if (t0 > CW) { size = Math.max(6, Math.floor(size * (CW - pads) / (t0 - pads) * 20) / 20); want = measure(size); } }
       const total = want.reduce((a, b) => a + b, 0);
       const widths = want.map(w => w * Math.min(1.6, CW / total));
       const used = widths.reduce((a, b) => a + b, 0), scale = CW / used;

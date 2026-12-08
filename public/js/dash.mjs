@@ -143,3 +143,88 @@ export function expenseBars(ctx, d) {
     rows.length > 8 ? h('a', { href: '#/expenses' }, `All ${rows.length} categories`) : null);
 }
 
+
+/* ---------- fixed-cost goal: did each month cover its fixed costs? ---------- */
+/**
+ * For each month: what was left after fuel and expenses (what pays the fixed costs), against that month's
+ * fixed costs (the settlements logged, or the usual week spread over the month when none are in yet).
+ */
+export function fixedGoal(d, year, today, usualWeek) {
+  const m = C.monthly(d), last = lastMonth(m, year, today), ms = m.slice(0, last + 1);
+  const days = i => new Date(year, i + 1, 0).getDate();
+  const rows = ms.map((x, i) => {
+    const goal = x.fixed || (usualWeek ? usualWeek * days(i) / 7 : 0);
+    return { i, have: x.rev - x.fuel - x.exp - x.stud, goal, est: !x.fixed && !!usualWeek };
+  });
+  if (!rows.some(r => r.goal)) return null;
+  const met = rows.filter(r => r.goal && r.have >= r.goal).length, withGoal = rows.filter(r => r.goal).length;
+  const draw = (W, H) => {
+    const mx = Math.max(1, ...rows.map(r => Math.max(r.have, r.goal)));
+    const narrow = W < 520, L = narrow ? 34 : 46, B = 22, T = 18, cw = (W - L - 4) / rows.length, bw = Math.min(26, cw * 0.55);
+    const y = v => T + (H - T - B) * (1 - Math.max(0, v) / mx);
+    const step = mx > 40000 ? 20000 : mx > 20000 ? 10000 : mx > 8000 ? 5000 : 2000;
+    let g = '';
+    for (let v = 0; v <= mx; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${v ? '$' + v / 1000 + 'k' : '0'}</text>`;
+    for (const r of rows) {
+      const cx = L + cw * r.i + cw / 2, ok = r.have >= r.goal;
+      g += `<rect x="${cx - bw / 2}" y="${y(r.have)}" width="${bw}" height="${Math.max(0, y(0) - y(r.have))}" rx="2" fill="${ok ? REV : 'var(--c-chart1)'}"><title>${MONTHS[r.i]}: ${money(r.have)} after fuel and expenses, ${money(r.goal)} fixed${r.est ? ' (from your usual week)' : ''}</title></rect>`;
+      if (r.goal) g += `<line x1="${cx - bw / 2 - 4}" x2="${cx + bw / 2 + 4}" y1="${y(r.goal)}" y2="${y(r.goal)}" stroke="var(--c-ink)" stroke-width="2.5" ${r.est ? 'stroke-dasharray="4 3"' : ''}/>`;
+      g += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${narrow ? MONTHS[r.i][0] : MONTHS[r.i]}</text>`;
+    }
+    return g;
+  };
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Covering your fixed costs'),
+    h('div', { class: 'legend' },
+      h('span', {}, h('i', { style: `background:${REV}` }), 'Covered'), h('span', {}, h('i', { style: 'background:var(--c-chart1)' }), 'Short'),
+      h('span', {}, h('i', { style: 'background:var(--c-ink);height:3px' }), 'Fixed costs (dashed: your usual week)'),
+      h('span', { class: 'muted' }, `${met} of ${withGoal} month${withGoal === 1 ? '' : 's'} covered`)),
+    figure('What was left after fuel and expenses each month, against that month’s fixed costs', 200, draw));
+}
+
+/* ---------- line haul split: your share against the carrier's and agent's ---------- */
+export function haulSplit(d) {
+  const shared = d.trips.filter(t => C.n(t.gross) > 0);
+  if (!shared.length) return null;
+  const gross = shared.reduce((a, t) => a + C.n(t.gross), 0), yours = shared.reduce((a, t) => a + C.n(t.lineHaul), 0);
+  const fsc = shared.reduce((a, t) => a + C.n(t.fsc), 0), acc = shared.reduce((a, t) => a + C.n(t.other), 0);
+  const cut = Math.max(0, gross - yours), all = gross + fsc + acc || 1;
+  const parts = [['Your line haul', yours, REV], ['Fuel surcharge', fsc, 'var(--c-chart2)'], ['Accessorials', acc, 'var(--c-chart4)'], ['Carrier & agent', cut, 'var(--c-chart3)']].filter(p => p[1] > 0);
+  const pct = gross ? yours / gross * 100 : 0;
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Who gets the load money'),
+    h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13.5px' }, `${shared.length} load${shared.length === 1 ? '' : 's'} · you kept ${num(pct, 1)}% of ${money(gross)} line haul booked`),
+    h('div', { class: 'split', role: 'img', 'aria-label': parts.map(p => `${p[0]} ${money(p[1])}`).join(', '), style: 'height:16px' },
+      parts.map(p => h('i', { style: `width:${(p[1] / all * 100).toFixed(2)}%;background:${p[2]}` }))),
+    h('ul', { class: 'dleg', style: 'margin-top:10px' }, parts.map(p => h('li', {}, h('i', { style: `background:${p[2]}` }), h('span', {}, p[0]), h('b', {}, `${Math.round(p[1] / all * 100)}%`), h('small', {}, moneyK(p[1]))))));
+}
+
+/* ---------- fuel surcharge against diesel bought ---------- */
+export function fscVsFuel(d, year, today) {
+  const a = Array.from({ length: 12 }, () => ({ fsc: 0, fuel: 0 }));
+  for (const t of d.trips) { const i = +String(t.date || '').slice(5, 7) - 1; if (i >= 0) a[i].fsc += C.n(t.fsc); }
+  for (const f of d.fuel) { const i = +String(f.date || '').slice(5, 7) - 1; if (i >= 0 && f.type !== 'def') a[i].fuel += C.n(f.cost); }
+  for (const w of d.fixed) { const i = +String(w.date || '').slice(5, 7) - 1; if (i >= 0) a[i].fuel -= C.fxDisc(w); }
+  const fscAll = a.reduce((s, x) => s + x.fsc, 0), fuelAll = a.reduce((s, x) => s + Math.max(0, x.fuel), 0);
+  if (!fscAll) return null;
+  const last = Math.max(...a.map((x, i) => (x.fsc || x.fuel ? i : 0)), String(year) === today.slice(0, 4) ? +today.slice(5, 7) - 1 : 0);
+  const ms = a.slice(0, last + 1);
+  const draw = (W, H) => {
+    const mx = Math.max(1, ...ms.map(x => Math.max(x.fsc, x.fuel)));
+    const L = 40, B = 20, T = 14, cw = (W - L - 4) / ms.length, bw = Math.min(14, cw * 0.32), narrow = W < 420;
+    const y = v => T + (H - T - B) * (1 - Math.max(0, v) / mx);
+    let g = `<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(mx) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${moneyK(mx)}</text>`;
+    ms.forEach((x, i) => {
+      const cx = L + cw * i + cw / 2;
+      g += `<rect x="${cx - bw - 1}" y="${y(x.fsc)}" width="${bw}" height="${y(0) - y(x.fsc)}" rx="2" fill="var(--c-chart2)"><title>${MONTHS[i]}: fuel surcharge ${money(x.fsc)}</title></rect>`;
+      g += `<rect x="${cx + 1}" y="${y(x.fuel)}" width="${bw}" height="${y(0) - y(x.fuel)}" rx="2" fill="var(--c-chart1)"><title>${MONTHS[i]}: fuel ${money(x.fuel)}</title></rect>`;
+      g += `<text x="${cx}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${narrow ? MONTHS[i][0] : MONTHS[i]}</text>`;
+    });
+    return g;
+  };
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Fuel surcharge against fuel'),
+    h('div', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--c-chart2)' }), 'Fuel surcharge'), h('span', {}, h('i', { style: 'background:var(--c-chart1)' }), 'Fuel, after discounts'),
+      h('span', { class: 'muted' }, fuelAll ? `Surcharge covered ${Math.round(fscAll / fuelAll * 100)}% of fuel` : '')),
+    figure('Fuel surcharge paid against fuel bought, by month', 170, draw));
+}

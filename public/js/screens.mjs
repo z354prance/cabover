@@ -128,6 +128,9 @@ export function home(ctx) {
     kpis: () => Dash.minis(d, T, store.year, today()),
     chart: () => Dash.inOut(d, store.year, today()),
     diesel: () => Dash.dieselPrice(d),
+    goal: () => Dash.fixedGoal(d, store.year, today(), (store.template.items || []).reduce((a, i) => a + C.n(i.amt), 0)),
+    split: () => Dash.haulSplit(d),
+    fsc: () => Dash.fscVsFuel(d, store.year, today()),
     latest: () => h('section', { style: 'display:flex;flex-direction:column;gap:6px' },
       h('div', { class: 'pagehead' }, h('h2', { style: 'font-size:16px;margin:0' }, 'Latest')),
       h('div', { class: 'list' }, recent.length ? recent.map(([k, r]) => entryRow(ctx, k, r)) : empty('Nothing logged yet.'))),
@@ -394,6 +397,14 @@ export function students(ctx) {
       h('div', { class: 'list' }, [...se].sort((a, b) => String(b.date).localeCompare(String(a.date))).map(e => entryRow(ctx, 'expenses', e)))) : null);
 }
 
+/* ---------------- Load paperwork (loaded when opened) ---------------- */
+export function loads(ctx) {
+  const root = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
+  import('./loadview.mjs').then(m => root.replaceChildren(m.view(ctx, () => ctx.go('loads', { replace: true }))))
+    .catch(e => root.replaceChildren(h('p', { class: 'error' }, `The paperwork reader didn’t load: ${e.message}`)));
+  return root;
+}
+
 /* ---------------- Settlement statements (loaded when opened) ---------------- */
 export function statements(ctx) {
   const root = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
@@ -630,7 +641,7 @@ export function settings(ctx, q = {}) {
 
 /** Features on or off, expense categories (rename, hide, add), and what Home shows. */
 function howYouRunCards(ctx) {
-  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' }), mc = h('section', { class: 'card' }), bc = h('section', { class: 'card' });
+  const fc = h('section', { class: 'card' }), cc = h('section', { class: 'card' }), hc = h('section', { class: 'card' }), mc = h('section', { class: 'card' }), bc = h('section', { class: 'card' }), kc = h('section', { class: 'card' });
   const ro = !ctx.canWrite && !ctx.demo;
   const save = async (path, data, msg) => { try { await saveMeta(path, data); toast(msg || 'Saved.'); } catch (x) { toast(x.message); } paint(); };
   function paint() {
@@ -656,6 +667,22 @@ function howYouRunCards(ctx) {
         } }, hidden ? 'Show' : mine && !used.has(key) ? 'Remove' : 'Hide'));
     };
     const newCat = h('input', { placeholder: 'New category', maxlength: 40, 'aria-label': 'New category', disabled: ro });
+    // Your carrier: fee groups, starter usual week, what the readers offer, and your usual share of line haul.
+    const car = P.carrier(), pct = P.payPct();
+    const pctIn = h('input', { type: 'number', min: '1', max: '100', step: '0.1', inputmode: 'decimal', value: pct, disabled: ro, 'aria-label': 'Your share of line haul, percent', style: 'max-width:110px' });
+    kc.replaceChildren(...[h('h2', {}, 'Your carrier'),
+      h('p', { class: 'muted' }, 'Sets the fee groups on settlement lines, the deductions a new usual week starts with, and which paperwork Cabover reads.'),
+      h('div', { class: 'seg carrier-seg', role: 'group', 'aria-label': 'Your carrier' }, Object.entries(P.CARRIERS).map(([id, c]) => h('button', { type: 'button', disabled: ro, 'aria-pressed': String(car === id),
+        onclick: () => save('meta/features', { ...feats, carrier: id, ...(feats.payPct == null && c.pct ? { payPct: c.pct } : {}) }, `Carrier set to ${c.name}.`) }, c.name))),
+      h('p', { class: 'hint', style: 'margin:8px 0 0' }, P.CARRIERS[car].note),
+      h('h3', { style: 'margin:14px 0 4px' }, 'Your share of line haul'),
+      h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'If you’re paid a percentage of each load’s line haul (a Landstar BCO, for example), set it here. Every new load starts with it, and you can change it on any load. Fuel surcharge counts at 100%. Leave it at 100 if you keep the whole line haul.'),
+      h('form', { class: 'row', style: 'gap:8px', onsubmit: e => {
+        e.preventDefault();
+        const v = Math.round(+pctIn.value * 10) / 10;
+        if (!(v > 0 && v <= 100)) { toast('Enter a percent from 1 to 100.'); pctIn.focus(); return; }
+        save('meta/features', { ...feats, payPct: v }, `Your share of line haul is ${v}%.`);
+      } }, h('label', { class: 'row', style: 'gap:6px;font-weight:600' }, pctIn, '%'), ro ? null : h('button', { type: 'submit', class: 'quiet' }, 'Save'))].filter(Boolean));
     fc.replaceChildren(h('h2', {}, 'Features'),
       h('p', { class: 'muted' }, 'Turn on what fits how you run. Off hides the screens and report lines for it; nothing you’ve logged is lost.'),
       h('div', { class: 'switches' }, P.FEATURES.map(f => toggle(f.name, f.note, P.on(f.id), v => save('meta/features', { ...feats, [f.id]: v }, `${f.name} ${v ? 'on' : 'off'}.`)))));
@@ -743,7 +770,7 @@ function howYouRunCards(ctx) {
       ro ? null : h('div', { class: 'set-foot' }, h('button', { type: 'button', class: 'quiet', onclick: () => save('meta/menu', {}, 'Menu is back to how it started.') }, 'Reset menu')));
   }
   paint();
-  return [fc, bc, cc, hc, mc];
+  return [kc, fc, bc, cc, hc, mc];
 }
 
 const ROLE_INFO = {

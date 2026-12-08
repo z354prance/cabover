@@ -4,6 +4,7 @@ import { store, save, remove, saveMeta } from './store.mjs';
 import { api } from './api.mjs';
 import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
+import * as L from './loads.mjs';
 
 const TITLES = { fuel: 'fuel', expenses: 'expense', trips: 'trip', fixed: 'settlement week', receipts: 'receipt', students: 'student', studentpay: 'student pay' };
 
@@ -378,12 +379,24 @@ function studentPayForm(ctx, rec, q) {
 
 /* ---------- trip ---------- */
 function tripForm(ctx, rec, q = {}) {
-  const r = rec || { date: q.date || today() };
-  const lh = money_('lineHaul', r.lineHaul, { placeholder: '0.00' }), fsc = money_('fsc', r.fsc, { placeholder: '0.00' }), oth = money_('other', r.other, { placeholder: '0.00' });
+  // A trip read from load paperwork arrives as q.read: filled in, with what the reader wasn't sure of, to check before saving.
+  // (Kept, not cleared: the route can render twice in a row.)
+  if (q.read && !rec && L.pending.trip) q = { ...q, ...L.pending.trip };
+  const r = rec || { date: q.date || today(), ...(q.fill || {}) };
+  // Paid a share of line haul (a Landstar BCO, say): the booked line haul and your % work out your line haul.
+  const share = P.payPct() < 100 || r.gross != null || (r.pct != null && +r.pct < 100);
+  const gross = money_('gross', r.gross, { placeholder: '0.00' });
+  const pctIn = inp('pct', r.pct ?? (share ? P.payPct() : ''), { type: 'number', inputmode: 'decimal', step: '0.1', min: '1', max: '100', placeholder: String(P.payPct()) });
+  const lh = money_('lineHaul', r.lineHaul, { placeholder: '0.00' }), fsc = money_('fsc', r.fsc, { placeholder: '0.00' }), oth = money_('other', r.other ?? r.acc, { placeholder: '0.00' });
   const pay = money_('revenue', r.revenue, { class: 'huge', placeholder: '0.00' });
   let payTouched = rec && r.revenue != null && (r.lineHaul == null && r.fsc == null);
+  let lhTouched = rec && r.lineHaul != null && r.gross == null;
   pay.addEventListener('input', () => { payTouched = pay.value !== ''; update(); });
-  for (const el of [lh, fsc, oth]) el.addEventListener('input', () => { if (!payTouched) pay.value = ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); update(); });
+  lh.addEventListener('input', () => { lhTouched = lh.value !== ''; });
+  const addUp = () => { if (!payTouched) pay.value = ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); };
+  const shareUp = () => { if (share && !lhTouched && gross.value !== '') lh.value = (Math.round(+gross.value * (+pctIn.value || P.payPct())) / 100).toFixed(2); };
+  for (const el of [gross, pctIn]) el.addEventListener('input', () => { shareUp(); addUp(); update(); });
+  for (const el of [lh, fsc, oth]) el.addEventListener('input', () => { addUp(); update(); });
   const tripIn = inp('trip', r.trip, { autocomplete: 'off', placeholder: '48213' });
   const actual = miles_('actual', r.actual), disp = miles_('dispatch', r.dispatch), dead = miles_('deadhead', r.deadhead);
   const fuelOv = money_('fuelCost', r.fuelCost, { placeholder: 'From the fuel log' });
@@ -392,9 +405,10 @@ function tripForm(ctx, rec, q = {}) {
   function update() {
     const t = { trip: tripIn.value, revenue: pay.value === '' ? null : +pay.value, lineHaul: +lh.value || null, fsc: +fsc.value || null, other: +oth.value || null, actual: +actual.value || null, fuelCost: fuelOv.value === '' ? null : +fuelOv.value };
     const c = C.tripCalc(t, C.byTrip(store.data));
-    const A = +actual.value || 0, D = +disp.value || 0, DH = +dead.value || 0;
+    const A = +actual.value || 0, D = +disp.value || 0, DH = +dead.value || 0, G = +gross.value || 0;
     sum.paint(money(c.kept, true), 'kept after fuel and expenses', [
       ['Pay', money(c.pay, true)],
+      share && G ? ['Carrier & agent keep', money(G - (+lh.value || 0), true)] : null,
       ['Fuel', money(-c.fuel, true)],
       ['Expenses', money(-c.exp, true)],
       A ? ['Per mile', money(c.pay / A, true), 'hi'] : null,
@@ -402,26 +416,35 @@ function tripForm(ctx, rec, q = {}) {
       D && A ? ['Out-of-route miles', num(A - D)] : null,
     ], C.tripKey(tripIn.value) ? `Fuel and expenses logged with trip ${C.tripKey(tripIn.value)} count here.` : 'Add the trip number to tie fuel and expenses to this load.');
   }
+  const showLoadIds = P.carrier() !== 'prime' || r.load || r.agent;
   const view = frame(ctx, 'trips', rec, [
+    q.warn?.length ? h('div', { class: 'note-box' }, h('b', {}, 'Check these: '), q.warn.join(' ')) : null,
+    q.from ? h('p', { class: 'muted small', style: 'margin:0' }, `Read from ${q.from}. Check it, then save.`) : null,
     group('Load',
-      h('div', { class: 'two' }, field('Trip number', tripIn), field('Date', inp('date', r.date, { type: 'date', required: true }))),
+      h('div', { class: 'two' }, field(P.carrier() === 'landstar' ? 'Freight bill #' : 'Trip number', tripIn), field('Date', inp('date', r.date, { type: 'date', required: true }))),
+      showLoadIds ? h('div', { class: 'two' }, field('Load #', inp('load', r.load, { placeholder: 'Optional' })), field(P.carrier() === 'landstar' ? 'Landstar agent' : 'Agent or broker', inp('agent', r.agent, { placeholder: 'Optional' }))) : null,
       h('div', { class: 'two' }, field('Customer', inp('customer', r.customer, { placeholder: 'Optional' })), field('Trailer', inp('trailer', r.trailer, { placeholder: 'Optional' })))),
     group('Route',
       h('div', { class: 'two route' }, field('Pickup', inp('pickup', r.pickup, { placeholder: 'Springdale, AR' })), field('Delivery', inp('delivery', r.delivery, { placeholder: 'Dallas, TX' }))),
-      h('div', { class: 'three' }, field('Miles driven', actual), field('Dispatched', disp), field('Deadhead', dead))),
+      h('div', { class: 'three' }, field('Miles driven', actual), field('Dispatched', disp), field('Deadhead', dead)),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'mty', checked: !!r.mty }), 'Empty move (no load on)')),
     group('Pay',
-      h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
-      field('Total pay', pay, 'Adds up the three above, or type the total.'),
+      share ? h('div', { class: 'three' }, field('Load line haul', gross, 'As booked, before anyone’s cut'), field('Your %', pctIn), field('Your line haul', lh)) : null,
+      share ? h('div', { class: 'two' }, field('Fuel surcharge', fsc, 'Paid to you at 100%'), field('Accessorials & other pay', oth)) : h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
+      field('Total pay', pay, share ? 'Your line haul + fuel surcharge + accessorials, or type what the settlement paid.' : 'Adds up the three above, or type the total.'),
       h('details', { class: 'more', open: r.fuelCost != null && r.fuelCost !== '' }, h('summary', {}, 'Fuel cost for this trip'),
         field('Fuel cost', fuelOv, 'Leave blank to add up the fuel logged with this trip number. Fill it in only if the log is missing fuel.'))),
   ], async d => {
     need(d.date, 'Pick a date.');
     const parts = (+d.lineHaul || 0) + (+d.fsc || 0) + (+d.other || 0);
-    const nz = k => (d[k] === '' ? null : +d[k]);
+    const nz = k => (d[k] === '' || d[k] == null ? null : +d[k]);
+    const extra = { ...(share ? { gross: nz('gross'), pct: nz('pct') } : {}), ...(showLoadIds ? { load: (d.load || '').trim(), agent: (d.agent || '').trim() } : {}), mty: !!d.mty };
+    if (q.fill?.accLines?.length) extra.accLines = q.fill.accLines;
     return save('trips', { ...(rec || {}), trip: d.trip.trim(), date: d.date, pickup: d.pickup.trim(), delivery: d.delivery.trim(), customer: d.customer.trim(), trailer: d.trailer.trim(),
-      lineHaul: nz('lineHaul'), fsc: nz('fsc'), other: nz('other'), revenue: d.revenue !== '' ? +d.revenue : parts,
+      lineHaul: nz('lineHaul'), fsc: nz('fsc'), other: nz('other'), revenue: d.revenue !== '' ? +d.revenue : parts, ...extra,
       actual: +d.actual || null, dispatch: +d.dispatch || null, deadhead: +d.deadhead || null, fuelCost: nz('fuelCost'), ...(rec ? {} : { ts: Date.now() }) }, oldYear(rec));
   }, { summary: sum.el });
+  shareUp(); if (!rec && q.fill) addUp();
   update();
   return view;
 }
@@ -479,6 +502,15 @@ function templateForm(ctx) {
       'Leave an amount blank for a line that changes every week, like a mileage charge.');
   };
   const draw = () => {
+    // An empty usual week offers the carrier's usual deductions to start from (amounts left blank to fill in).
+    const car = P.CARRIERS[P.carrier()];
+    if (!items.length) {
+      rows.replaceChildren(h('div', { class: 'tpl-start' },
+        h('p', { class: 'muted', style: 'margin:0' }, `No lines yet. Start with the usual deductions for ${car.name === 'Another carrier' ? 'an owner-operator' : car.name}, then fill in your amounts and remove what you don’t pay.`),
+        h('button', { type: 'button', class: 'quiet', onclick: () => { items = car.starter.map(x => ({ ...x })); draw(); } }, `Start with the usual ${car.name === 'Another carrier' ? '' : car.name.replace(/ \(BCO\)| Inc\./, '') + ' '}deductions`)));
+      paint();
+      return;
+    }
     rows.replaceChildren(...items.map((it, i) => h('div', { class: 'line tpl' },
       h('input', { value: it.name || '', 'aria-label': 'Line', placeholder: 'Truck payment', oninput: e => { it.name = e.target.value; } }),
       h('select', { 'aria-label': 'Group', onchange: e => { it.group = e.target.value; paint(); } }, [...new Set([...P.groups(), it.group || 'Other fixed'])].map(g => h('option', { selected: g === (it.group || 'Other fixed') }, g))),

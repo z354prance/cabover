@@ -13,6 +13,7 @@ const R = { align: 'right' };
 
 export const REPORTS = [
   { id: 'pl', title: 'Profit & loss', desc: 'Income, every cost, what you kept, and month by month.' },
+  { id: 'monthly', title: 'Monthly summary', desc: 'Month by month: loads, miles, line haul, fuel surcharge, fuel, fixed costs and what you kept.' },
   { id: 'trips', title: 'Trip profitability', desc: 'Each trip’s pay, its fuel and expenses, what it kept and its rate per mile.' },
   { id: 'customers', title: 'Revenue by customer', desc: 'Trips, miles, pay and rate per mile for each customer.' },
   { id: 'fuel', title: 'Fuel by month and state', desc: 'Gallons and cost by month and by state, and every fill-up.' },
@@ -159,6 +160,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
       totals: ['Total', `${rows.length} trips`, '', '', N(sum(rows, r => r.t.actual)), M(sum(rows, r => r.c.pay)), M(sum(rows, r => r.c.fuel)), M(sum(rows, r => r.c.exp)), M(sum(rows, r => r.c.kept)), ''],
       note: 'Kept is the trip’s pay minus its own fuel and expenses. Fixed costs are counted for the whole period, not per trip.' }];
   }
+  if (id === 'monthly') spec.sections = monthlySections(Dp);
   if (id === 'customers') {
     const by = {};
     for (const t of Dp.trips) { const c = C.tripCalc(t, idx), k = t.customer || 'No customer'; const x = by[k] = by[k] || { n: 0, miles: 0, pay: 0, kept: 0 }; x.n++; x.miles += C.n(t.actual); x.pay += c.pay; x.kept += c.kept; }
@@ -195,6 +197,38 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
     spec.receipts = receipts; // the browser adds the pictures
   }
   return spec;
+}
+
+/** Month by month, like a spreadsheet: what the loads paid, what fuel cost, and what was left after fixed costs. */
+function monthlySections(Dp) {
+  const M = v => '$' + Math.round(+v || 0).toLocaleString('en-US').replace('-', '−'); // whole dollars, so every column fits the page
+  const m = C.monthly(Dp);
+  const t = Array.from({ length: 12 }, () => ({ loads: 0, miles: 0, gross: 0, lh: 0, fsc: 0, acc: 0, pay: 0, mty: 0, mtyMi: 0 }));
+  for (const x of Dp.trips) {
+    const i = +String(x.date || '').slice(5, 7) - 1; if (i < 0) continue;
+    const o = t[i], pay = C.tripRevenue(x), fsc = C.n(x.fsc), acc = C.n(x.other);
+    o.miles += C.n(x.actual); o.pay += pay; o.fsc += fsc; o.acc += acc;
+    o.lh += x.lineHaul != null && x.lineHaul !== '' ? C.n(x.lineHaul) : pay - fsc - acc;
+    o.gross += C.n(x.gross);
+    if (x.mty) { o.mty++; o.mtyMi += C.n(x.actual); } else o.loads++;
+  }
+  const used = [...Array(12).keys()].filter(i => t[i].pay || m[i].fuel || m[i].fixed || m[i].exp || m[i].stud || m[i].rev);
+  const shared = Dp.trips.some(x => C.n(x.gross) > 0), anyMty = Dp.trips.some(x => x.mty);
+  const row = (label, o, x) => {
+    const loadProfit = o.pay - x.fuel, other = x.exp + x.stud;
+    return [label, N(o.loads), N(o.miles), ...(shared ? [o.gross ? M(o.gross) : ''] : []), M(o.lh), M(o.fsc), M(o.acc), M(x.fuel), M(loadProfit), M(x.fixed), M(other), M(x.net),
+      o.miles ? '$' + (o.lh / o.miles).toFixed(2) : '', ...(anyMty ? [`${N(o.mty)} · ${N(o.mtyMi)} mi`] : [])];
+  };
+  const add = (a, b) => { const out = { ...a }; for (const k in b) out[k] = (out[k] || 0) + b[k]; return out; };
+  const tt = used.reduce((a, i) => add(a, t[i]), {}), mt = used.reduce((a, i) => add(a, m[i]), { rev: 0, fuel: 0, exp: 0, fixed: 0, stud: 0, net: 0 });
+  const cols = [{ label: 'Month' }, { label: 'Loads', ...R }, { label: 'Miles', ...R }, ...(shared ? [{ label: 'Booked', ...R }] : []), { label: shared ? 'Your share' : 'Line haul', ...R },
+    { label: 'Surcharge', ...R }, { label: 'Other pay', ...R }, { label: 'Fuel', ...R }, { label: 'Load profit', ...R }, { label: 'Fixed', ...R }, { label: 'Expenses', ...R }, { label: 'Kept', ...R },
+    { label: 'Haul/mi', ...R }, ...(anyMty ? [{ label: 'Empty', ...R }] : [])];
+  return [{ h: 'By month', cols, rows: used.map(i => row(MON[i], t[i], m[i])), totals: used.length ? row('Total', tt, mt) : null,
+    note: [shared ? 'Booked is the line haul on the loads; your share is your percentage of it, and the rest went to the carrier and agent.' : '',
+      'Surcharge is fuel surcharge. Haul/mi is your line haul per mile.',
+      'Load profit is what the loads paid (line haul, fuel surcharge and other pay) less fuel, after fuel discounts. Kept is after fixed costs and expenses too, and counts other settlement pay and training pay.',
+      anyMty ? 'Empty moves are counted under Empty, not as loads.' : ''].filter(Boolean).join(' ') }];
 }
 
 function attachedTo(r, Dp) {

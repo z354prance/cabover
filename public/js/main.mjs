@@ -222,7 +222,7 @@ export function render() {
   else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
   document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
-const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', students: 'Students', search: 'Search' })[r] || 'Cabover';
+const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', loads: 'Load paperwork', students: 'Students', search: 'Search' })[r] || 'Cabover';
 
 /* ---------- quick add ---------- */
 /**
@@ -241,6 +241,7 @@ function openAdd() {
       h('div', { class: 'am-big' }, big('new/fuel', 'fuel', 'Fuel'), big('new/trips', 'truck', 'Trip'), big('new/expenses', 'receipt', 'Expense')),
       h('div', { class: 'am-list' },
         row(() => go('statements'), 'doc', P.on('prime') ? 'Read a Prime statement' : 'Read a settlement statement', st ? 'PDF · fills in the week, fuel discounts and student pay' : 'PDF · fills in the week and fuel discounts'),
+        row(() => go('loads'), 'truck', 'Read load paperwork', P.carrier() === 'landstar' ? 'PDF · rate confirmations and BCO Load Detail sheets become trips' : 'PDF · rate confirmations become trips'),
         row(() => { close(); snapReceipt(); }, 'camera', 'Snap a receipt', 'The photo goes to Receipts; turn it into an entry any time')),
       h('span', { class: 'am-head' }, 'Without a statement'),
       h('div', { class: 'am-two' },
