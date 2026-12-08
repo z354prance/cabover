@@ -35,10 +35,10 @@ function sections(ctx) {
         ['Receipt photos are shrunk before they’re saved and kept encrypted. Every one is printed inside the tax package report.']),
     ]],
     ['Load paperwork and your share of line haul', [
-      p('+ Add → ', b('Read load paperwork'), ' turns rate confirmations into trips. Choose one PDF to open the trip filled in, or a stack to check them in a list and save the ones you tick.'),
+      p('+ Add → ', b('Read load paperwork'), ' turns rate confirmations into trips. Only what’s printed on the paper is filled in (miles go in as dispatched; you add miles driven). Choose one PDF to open the trip, or a stack to check them in a list and save the ones you tick.'),
       ul(['Landstar rate confirmations and BCO Load Detail sheets are read in full. Other carriers’ and brokers’ rate confirmations are read by their usual labels (rate, fuel surcharge, miles, pickup and delivery), and anything it isn’t sure of is flagged.'],
         ['A load that’s already in your trips is flagged and left unticked, so nothing gets counted twice.'],
-        [b('Paid a percentage?'), ' Set your share of line haul in Settings → How you run. Each load keeps the line haul booked and your %, works out your line haul, and adds fuel surcharge and accessorials at 100%. Change the % on any load.'],
+        [b('Paid a percentage?'), ' Set your share of line haul under 100 in Settings → How you run. Each load then has Line haul booked and Your %; type the %, and your line haul and total pay are worked out, with fuel surcharge and accessorials at 100%.'],
         [b('Your carrier'), ' (Settings → How you run) sets the fee groups for settlement lines and the deductions a new usual week starts with: Prime, Landstar, or another carrier.'],
         ['Home can show how each month covered its fixed costs, who got the load money, and fuel surcharge against fuel. Reports has a Monthly summary, month by month like a spreadsheet.']),
     ]],

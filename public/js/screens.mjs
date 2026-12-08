@@ -676,7 +676,7 @@ function howYouRunCards(ctx) {
         onclick: () => save('meta/features', { ...feats, carrier: id, ...(feats.payPct == null && c.pct ? { payPct: c.pct } : {}) }, `Carrier set to ${c.name}.`) }, c.name))),
       h('p', { class: 'hint', style: 'margin:8px 0 0' }, P.CARRIERS[car].note),
       h('h3', { style: 'margin:14px 0 4px' }, 'Your share of line haul'),
-      h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'If you’re paid a percentage of each load’s line haul (a Landstar BCO, for example), set it here. Every new load starts with it, and you can change it on any load. Fuel surcharge counts at 100%. Leave it at 100 if you keep the whole line haul.'),
+      h('p', { class: 'muted', style: 'margin:0 0 8px' }, 'If you’re paid a percentage of each load’s line haul (a Landstar BCO, for example), set it under 100 and loads get Line haul booked and Your % fields. You type each load’s %; nothing is filled in for you. Fuel surcharge counts at 100%. Leave it at 100 if you keep the whole line haul.'),
       h('form', { class: 'row', style: 'gap:8px', onsubmit: e => {
         e.preventDefault();
         const v = Math.round(+pctIn.value * 10) / 10;

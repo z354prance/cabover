@@ -139,22 +139,27 @@ export function readPaper(lines, cells) {
   return R;
 }
 
-/** The trip a reading turns into. `pct` is your share of line haul (100 when you keep all of it). */
 /** "GOOGLE DEDICATED TEAM % BERMAN" → "Google Dedicated Team % Berman"; mixed-case names are left alone. */
 const tidy = s => (s && s === s.toUpperCase() && /[A-Z]{3}/.test(s) ? s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\b(Llc|Inc|Usa|Ltd)\b/g, w => w.toUpperCase()) : s || '');
-export function toTrip(R, pct = 100) {
+
+/**
+ * The trip a reading turns into: only what's printed on the paper. Miles go in as dispatched (the paper doesn't
+ * know what you drove). Paid a share of line haul (`share`)? The booked line haul goes in, and your line haul and
+ * total pay are worked out only once your % is given; nothing is assumed.
+ */
+export function toTrip(R, pct = null, share = pct != null && pct < 100) {
   const code = R.code || (/^[A-Z]{3}$/.test(R.agent || '') ? R.agent : '');
-  const share = pct < 100;
-  const lineHaul = R.gross != null ? r2(R.gross * pct / 100) : null;
+  const p = +pct > 0 && +pct <= 100 ? +pct : null;
+  const lineHaul = R.gross == null ? null : share ? (p ? r2(R.gross * p / 100) : null) : R.gross;
   const t = {
     date: R.date || '', trip: R.trip ? code + R.trip : '', load: R.load || '', agent: R.agent || '', customer: tidy(R.customer),
     pickup: R.pickup || '', delivery: R.delivery || '', trailer: R.trailer || '',
-    dispatch: R.miles || null, actual: R.miles || null,
+    dispatch: R.miles || null, actual: null,
     lineHaul, fsc: R.fsc ?? null, other: R.acc || null,
-    revenue: r2((lineHaul || 0) + (R.fsc || 0) + (R.acc || 0)),
+    revenue: lineHaul == null ? null : r2(lineHaul + (R.fsc || 0) + (R.acc || 0)),
     source: R.reader || 'paper',
   };
-  if (share) { t.gross = R.gross ?? null; t.pct = pct; }
+  if (share) { t.gross = R.gross ?? null; t.pct = p; }
   if (R.accLines?.length) t.accLines = R.accLines;
   return t;
 }

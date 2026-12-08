@@ -23,11 +23,6 @@ const money_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', i
 const miles_ = (name, value, attrs = {}) => inp(name, value, { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: '0', ...attrs });
 const tripList = () => h('datalist', { id: 'tripnums' }, [...new Set(store.data.trips.map(t => C.tripKey(t.trip)).filter(Boolean))].slice(0, 60).map(t => h('option', { value: t })));
 /** The trip number used most recently on anything (trips, fuel, expenses): new entries start with it. */
-const lastTrip = () => {
-  const all = [...store.data.trips, ...store.data.fuel, ...store.data.expenses].filter(r => r.trip && r.date)
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.ts || 0) - (a.ts || 0));
-  return all[0]?.trip || '';
-};
 const group = (title, ...kids) => h('fieldset', { class: 'fgroup' }, title ? h('legend', {}, title) : null, ...kids);
 const NOUN = { fuel: 'Fuel stop', expenses: 'Expense', trips: 'Trip', fixed: 'Settlement week', receipts: 'Receipt', students: 'Student', studentpay: 'Student pay' };
 const KINDS = () => [['fuel', 'Fuel', 'fuel'], ['expenses', 'Expense', 'receipt'], ['trips', 'Trip', 'truck'], ['fixed', 'Settlement week', 'week'],
@@ -164,7 +159,7 @@ function receiptBox(ctx, rec, kind, fromVault) {
 /* ---------- fuel ---------- */
 function fuelForm(ctx, rec, q = {}) {
   const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
-  const r = rec || { date: q.date || receipt?.date || today(), type: 'diesel', trip: lastTrip(), partial: false };
+  const r = rec || { date: q.date || receipt?.date || today(), type: 'diesel', trip: '', partial: false };
   let type = r.type || 'diesel';
   const types = { ...P.fuelTypes(), ...(type === 'reefer' ? { reefer: C.FUEL_TYPES.reefer } : {}) };
   const seg = h('div', { class: 'seg wide', role: 'group', 'aria-label': 'Fuel type' }, Object.entries(types).map(([k, label]) =>
@@ -249,7 +244,7 @@ function fuelForm(ctx, rec, q = {}) {
 function expenseForm(ctx, rec, q) {
   const from = q.from ? store.data.expenses.find(e => e.id === q.from) : null;
   const receipt = q.receipt ? store.data.receipts.find(x => x.id === q.receipt && !x.expense) : null;
-  const r = rec || { date: q.date || receipt?.date || today(), trip: lastTrip(), cat: from?.cat || q.cat || 'Lumper', cost: from?.cost, desc: from?.desc };
+  const r = rec || { date: q.date || receipt?.date || today(), trip: '', cat: from?.cat || q.cat || '', cost: from?.cost, desc: from?.desc };
   let cat = r.cat;
   const catIn = h('input', { type: 'hidden', name: 'cat', value: cat });
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Category' });
@@ -276,9 +271,9 @@ function expenseForm(ctx, rec, q) {
     const inYear = others.reduce((a, e) => a + C.n(e.cost), 0) + (String(dateIn.value).startsWith(store.year) ? amt : 0);
     const k = C.tripKey(tripIn.value);
     const onTrip = k ? store.data.expenses.filter(e => e.id !== r.id && C.tripKey(e.trip) === k).reduce((a, e) => a + C.n(e.cost), 0) + amt : 0;
-    sum.paint(money(amt, true), P.catLabel(cat), [
-      mon ? [`${P.catLabel(cat)} this month`, money(inMonth, true)] : null,
-      [`${P.catLabel(cat)} in ${store.year}`, money(inYear, true)],
+    sum.paint(money(amt, true), cat ? P.catLabel(cat) : 'Pick a category', [
+      cat && mon ? [`${P.catLabel(cat)} this month`, money(inMonth, true)] : null,
+      cat ? [`${P.catLabel(cat)} in ${store.year}`, money(inYear, true)] : null,
       k ? [`Expenses on trip ${k}`, money(onTrip, true)] : null,
     ], 'The category decides where it lands on the tax worksheet.');
   }
@@ -292,7 +287,7 @@ function expenseForm(ctx, rec, q) {
       P.on('students') && store.data.students.length ? field('Student (if it was for one)', h('select', { name: 'student' }, h('option', { value: '' }, 'None'), store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name)))) : null),
     group('Receipt', rbox.el),
   ], async d => {
-    need(+d.cost > 0, 'Enter the amount.'); need(d.date, 'Pick a date.');
+    need(+d.cost > 0, 'Enter the amount.'); need(d.cat, 'Pick a category.'); need(d.date, 'Pick a date.');
     const id = await save('expenses', { ...(rec || {}), date: d.date, cost: +d.cost, cat: d.cat, desc: d.desc.trim(), trip: d.trip.trim(), ...(d.student !== undefined ? { student: d.student } : {}), ...(rec ? {} : { ts: Date.now() }) }, oldYear(rec));
     if (receipt) await save('receipts', { ...receipt, expense: id, kind: 'expenses' });
     return id;
@@ -348,7 +343,7 @@ function studentForm(ctx, rec) {
 }
 
 function studentPayForm(ctx, rec, q) {
-  const r = rec || { date: today(), student: q.student || store.data.students[0]?.id || '' };
+  const r = rec || { date: today(), student: q.student || '' };
   if (!store.data.students.length) return h('section', { class: 'panel' }, h('h1', {}, 'Add a student first'),
     h('p', {}, 'Student pay belongs to a student.'), h('a', { class: 'button', href: '#/new/students' }, 'Add a student'));
   const sum = summary('This week');
@@ -361,7 +356,7 @@ function studentPayForm(ctx, rec, q) {
   };
   const body = [group(null,
     h('div', { class: 'two' }, field('Week ending (settlement date)', inp('date', r.date, { type: 'date', required: true })),
-      field('Student', h('select', { name: 'student', required: true }, store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name))))),
+      field('Student', h('select', { name: 'student', required: true }, h('option', { value: '', disabled: true, selected: !r.student }, 'Pick the student'), store.data.students.map(s => h('option', { value: s.id, selected: s.id === r.student }, s.name))))),
     h('div', { class: 'two' }, field('Wages paid', money_('wages', r.wages)), field('Payroll taxes (FICA, FUTA, SUTA)', money_('taxes', r.taxes))),
     h('div', { class: 'two' }, field('Workers’ comp', money_('workComp', r.workComp)), field('Other (payroll fee…)', money_('other', r.other))),
     field('Training pay you received', money_('trainingPay', r.trainingPay)),
@@ -386,15 +381,16 @@ function tripForm(ctx, rec, q = {}) {
   // Paid a share of line haul (a Landstar BCO, say): the booked line haul and your % work out your line haul.
   const share = P.payPct() < 100 || r.gross != null || (r.pct != null && +r.pct < 100);
   const gross = money_('gross', r.gross, { placeholder: '0.00' });
-  const pctIn = inp('pct', r.pct ?? (share ? P.payPct() : ''), { type: 'number', inputmode: 'decimal', step: '0.1', min: '1', max: '100', placeholder: String(P.payPct()) });
+  const pctIn = inp('pct', r.pct ?? '', { type: 'number', inputmode: 'decimal', step: '0.1', min: '1', max: '100', placeholder: '%' });
   const lh = money_('lineHaul', r.lineHaul, { placeholder: '0.00' }), fsc = money_('fsc', r.fsc, { placeholder: '0.00' }), oth = money_('other', r.other ?? r.acc, { placeholder: '0.00' });
   const pay = money_('revenue', r.revenue, { class: 'huge', placeholder: '0.00' });
   let payTouched = rec && r.revenue != null && (r.lineHaul == null && r.fsc == null);
   let lhTouched = rec && r.lineHaul != null && r.gross == null;
   pay.addEventListener('input', () => { payTouched = pay.value !== ''; update(); });
   lh.addEventListener('input', () => { lhTouched = lh.value !== ''; });
-  const addUp = () => { if (!payTouched) pay.value = ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); };
-  const shareUp = () => { if (share && !lhTouched && gross.value !== '') lh.value = (Math.round(+gross.value * (+pctIn.value || P.payPct())) / 100).toFixed(2); };
+  // Total pay adds up what's typed; on share-of-line-haul loads it waits for your line haul (so for your %).
+  const addUp = () => { if (!payTouched) pay.value = share && lh.value === '' ? '' : ((+lh.value || 0) + (+fsc.value || 0) + (+oth.value || 0)).toFixed(2); };
+  const shareUp = () => { if (share && !lhTouched && gross.value !== '' && +pctIn.value > 0) lh.value = (Math.round(+gross.value * +pctIn.value) / 100).toFixed(2); };
   for (const el of [gross, pctIn]) el.addEventListener('input', () => { shareUp(); addUp(); update(); });
   for (const el of [lh, fsc, oth]) el.addEventListener('input', () => { addUp(); update(); });
   const tripIn = inp('trip', r.trip, { autocomplete: 'off', placeholder: '48213' });
@@ -429,7 +425,7 @@ function tripForm(ctx, rec, q = {}) {
       h('div', { class: 'three' }, field('Miles driven', actual), field('Dispatched', disp), field('Deadhead', dead)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'mty', checked: !!r.mty }), 'Empty move (no load on)')),
     group('Pay',
-      share ? h('div', { class: 'three' }, field('Load line haul', gross, 'As booked, before anyone’s cut'), field('Your %', pctIn), field('Your line haul', lh)) : null,
+      share ? h('div', { class: 'three' }, field('Load line haul', gross, 'As booked, before anyone’s cut'), field('Your %', pctIn, 'Of this load’s line haul'), field('Your line haul', lh)) : null,
       share ? h('div', { class: 'two' }, field('Fuel surcharge', fsc, 'Paid to you at 100%'), field('Accessorials & other pay', oth)) : h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
       field('Total pay', pay, share ? 'Your line haul + fuel surcharge + accessorials, or type what the settlement paid.' : 'Adds up the three above, or type the total.'),
       h('details', { class: 'more', open: r.fuelCost != null && r.fuelCost !== '' }, h('summary', {}, 'Fuel cost for this trip'),

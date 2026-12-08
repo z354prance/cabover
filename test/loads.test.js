@@ -54,6 +54,14 @@ test('Landstar rate confirmation reads into a share-of-line-haul trip', async ()
   assert.equal(t.lineHaul, 1296);
   assert.equal(t.revenue, 1296 + 210 + 50);
   assert.equal(t.trailer, 'VAN');
+  // Only what's on the paper: miles are dispatched miles, and no % is assumed.
+  assert.equal(t.dispatch, 412);
+  assert.equal(t.actual, null);
+  const noPct = L.toTrip(R, null, true);
+  assert.equal(noPct.gross, 1800);
+  assert.equal(noPct.pct, null);
+  assert.equal(noPct.lineHaul, null);
+  assert.equal(noPct.revenue, null);
   // Keeping the whole line haul: no share fields.
   const whole = L.toTrip(R, 100);
   assert.equal(whole.lineHaul, 1800);
