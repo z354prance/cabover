@@ -65,3 +65,15 @@ Cabover is built in pieces, on a base made for many workspaces, encryption and t
 - Optional zero-knowledge mode (data key locked by user passwords)
 - Custom domains for hosted workspaces
 - More carrier statement readers
+
+## 6. Since launch (December 2026)
+- [x] Carriers (Prime, Landstar, another carrier), share-of-line-haul pay, load #/agent/empty moves on trips
+- [x] Read load paperwork: Landstar rate confirmations and BCO Load Detail, plus other rate confirmations
+- [x] Home blocks: covering fixed costs, who gets the load money, fuel surcharge against fuel; Monthly summary report
+- [x] Demo switches between carriers
+- [x] Entry forms fill in nothing that's guessed
+- [x] Feedback: dialog with screenshots, replies, admin Feedback panel
+- [x] Reports fit half-width windows; backups skip the demo; free workspaces aren't sign-ups
+- [x] QR code for authenticator setup on the admin dashboard
+- [ ] Live feedback updates (optional)
+- [ ] Lawyer's review of the terms and privacy policy
