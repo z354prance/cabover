@@ -179,3 +179,56 @@ test('backups on this server: kept a few at a time, downloaded as one .tar that 
     assert.equal(ws.getFile(f1).bytes.toString(), 'a receipt kept on the server');
   } finally { pool.closeAll(); c.close(); }
 });
+
+test('restoring companies from the dashboard: one company back to a backup, a removed one brought back, the rest untouched', async t => {
+  const off = tmp(t);
+  const s = await start({ CABOVER_NO_SCHEDULE: '1', BACKUP_TO_DIR: off, BACKUP_LOCAL: 'on' });
+  t.after(s.stop);
+  const web = s.client();
+  await web.post('/api/setup', { ...OWNER, code: s.app.setupCodes.default });
+  await web.put('/api/doc?p=years/2026/trips/t1', { trip: 'BEFORE', revenue: 1000 });
+  const photo = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.from('PHOTO'.repeat(40))]);
+  const f1 = await receipt(web, photo);
+  // A second company, with its own record.
+  const other = s.app.control.create({ slug: 'acme', name: 'Acme Freight' });
+  s.app.pool.get(other).putDoc('years/2026/trips/a1', { trip: 'ACME-1' });
+  assert.equal((await s.app.backups.run('test')).ok, true);
+
+  // Things change after the backup.
+  await web.put('/api/doc?p=years/2026/trips/t1', { trip: 'AFTER', revenue: 1 });
+  await web.put('/api/doc?p=years/2026/trips/t2', { trip: 'NEW-AFTER' });
+  s.app.pool.get(other).putDoc('years/2026/trips/a1', { trip: 'ACME-CHANGED' });
+
+  const B = s.app.backups;
+  const { backups } = await B.catalog();
+  assert.deepEqual([...new Set(backups.map(x => x.where))].sort(), ['folder', 'local'], 'every place is listed');
+  const pick = backups.find(x => x.where === 'folder');
+  assert.ok(pick.at > Date.now() - 60e3);
+  const list = await B.contents(pick.where, pick.name);
+  assert.deepEqual(list.map(c => [c.slug, c.receipts, c.now]), [['acme', 0, 'active'], ['default', 1, 'active']]);
+
+  // Restore just the default company: its record and receipt come back; Acme keeps its change; the old state is set aside.
+  const def = list.find(c => c.slug === 'default');
+  let r = await B.restoreCompany(pick.where, pick.name, def.id);
+  assert.equal(r.files, 1); assert.equal(r.fromBackup, 0, 'the receipt it still had is copied, not downloaded');
+  assert.ok(fs.existsSync(path.join(r.setAside, 'workspace.db')));
+  const ws = s.app.pool.get(s.app.control.bySlug('default'));
+  assert.equal(ws.getDoc('years/2026/trips/t1').trip, 'BEFORE');
+  assert.equal(ws.getDoc('years/2026/trips/t2'), undefined);
+  assert.ok(ws.getFile(f1).bytes.equals(photo));
+  assert.equal(s.app.pool.get(s.app.control.bySlug('acme')).getDoc('years/2026/trips/a1').trip, 'ACME-CHANGED');
+
+  // Acme is removed for good, then brought back from the backup at its old address, receipts from the backup.
+  s.app.pool.close(other.id); s.app.control.deleteWorkspaceRecord(other.id); fs.rmSync(s.app.control.workspaceDir(other.id), { recursive: true, force: true });
+  assert.equal((await B.contents(pick.where, pick.name)).find(c => c.slug === 'acme').now, 'removed');
+  r = await B.restoreCompany(pick.where, pick.name, other.id);
+  assert.equal(r.cameBack, true);
+  assert.equal(s.app.control.bySlug('acme').id, other.id);
+  assert.equal(s.app.pool.get(s.app.control.bySlug('acme')).getDoc('years/2026/trips/a1').trip, 'ACME-1');
+
+  // A backup place that isn't set up, or a made-up name, is refused.
+  await assert.rejects(B.contents('bucket', pick.name), /isn’t set up/);
+  await assert.rejects(B.contents('folder', '../etc/passwd'), /Pick a backup/);
+  // Every place has the README explaining what's in it.
+  assert.match(fs.readFileSync(path.join(off, 'README.txt'), 'utf8'), /Cabover backups/);
+});

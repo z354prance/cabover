@@ -252,3 +252,20 @@ table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .upd-last summary { cursor: pointer; font-size: 13px; color: var(--c-muted); }
 .upd-last pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 12px; background: color-mix(in srgb, var(--c-line) 35%, var(--c-panel)); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; }
+/* ---- restore ---- */
+.rst { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.rst p { margin: 0; }
+.rst code { font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--c-line) 60%, var(--c-panel)); }
+.rst .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rst select { min-height: 40px; padding: 6px 10px; font-size: 15px; border-radius: 8px; max-width: 100%; flex: 1 1 260px; }
+.rst > .row > button { min-height: 40px; padding: 6px 16px; font-size: 14px; }
+.rst-rows { border: 1px solid var(--c-line); border-radius: 8px; overflow: hidden; }
+.rst-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 12px; border-bottom: 1px solid var(--c-line); }
+.rst-row:last-child { border-bottom: 0; }
+.rst-row.gone .rst-name b { color: var(--c-muted); }
+.rst-name { display: flex; flex-direction: column; flex: 1 1 220px; min-width: 0; }
+.rst-name small { color: var(--c-muted); font-size: 13px; }
+.rst-now { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.rst-row .acts, .rst-all .acts { align-items: flex-end; }
+.rst-all { display: flex; justify-content: flex-end; margin-top: 6px; }
+.rst .rm-ask input { width: 150px; }

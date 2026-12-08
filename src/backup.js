@@ -32,6 +32,25 @@ const FMAGIC = Buffer.from('CABOVERBF1\n');     // one receipt file
 const CHUNK = 1024 * 1024;
 const PARALLEL = 4;
 
+/** Written into every backup place, so whoever opens the bucket or folder knows what they're looking at. */
+const README = `Cabover backups
+===============
+
+Everything here is encrypted (AES-256-GCM). It can only be opened with your Cabover master key (or the
+backup passphrase, if you set BACKUP_PASSPHRASE). Keep the master key in your password manager.
+
+snapshots/cabover-<date and time>.cbk
+    One backup: every company's records, the customer list and which receipts each company had.
+    The newest are kept (BACKUP_KEEP_REMOTE, 30 by default).
+
+files/<company id>/<receipt id>
+    Receipt photos and PDFs, each sent once. Receipts never change, so later backups only add new ones,
+    and every snapshot shares them. That keeps backups fast and the bucket small.
+
+To restore one company or all of them: Cabover's admin dashboard, Restore.
+To rebuild a whole server: sudo cabover backup-restore latest <new folder>   (see docs/HOSTING.md).
+`;
+
 /* ---------------- keys ---------------- */
 function backupKey(salt, { passphrase, masterKey }) {
   if (passphrase) return crypto.scryptSync(String(passphrase).normalize('NFKC'), salt, 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
@@ -271,6 +290,7 @@ function createBackups({ config, control, pool, log = console.log }) {
     const r = { where: dest.where, ok: false, newFiles: 0, newBytes: 0, removed: 0 };
     const snapBody = fs.readFileSync(snap.file);
     await dest.put(`snapshots/${name}`, snapBody);
+    await dest.put('README.txt', Buffer.from(README)).catch(() => {});
     r.snapshotSize = snapBody.length;
 
     const have = new Set(await dest.list('files/'));
@@ -380,7 +400,101 @@ function createBackups({ config, control, pool, log = console.log }) {
     yield* tarEntries(entries);
   }
 
+  /* ---- restoring companies from the admin dashboard ---- */
+  const placeOf = d => (d.local ? 'local' : d.where === 'bucket' ? 'bucket' : 'folder');
+  const nice = (m, status = 409) => Object.assign(new Error(m), { status, expose: true });
+  const stampTime = n => { const m = n.match(/^cabover-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)/); return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) : null; };
+  /** Every backup in every place, newest first. */
+  async function catalog() {
+    const out = [], problems = [];
+    for (const d of dests) {
+      try {
+        for (const k of await d.list('snapshots/')) if (/cabover-.*\.cbk$/.test(k)) { const name = k.slice('snapshots/'.length); out.push({ where: placeOf(d), label: d.where, name, at: stampTime(name) }); }
+      } catch (e) { problems.push(`${d.where}: ${e.message}`); }
+    }
+    return { backups: out.sort((a, x) => (x.at || 0) - (a.at || 0)), problems };
+  }
+  let opened = null; // the last backup opened, kept ten minutes so restoring several companies reads it once
+  async function openBackup(where, name) {
+    const d = dests.find(x => placeOf(x) === where);
+    if (!d) throw nice('That backup place isn’t set up.');
+    if (!/^cabover-[\w-]+\.cbk$/.test(String(name))) throw nice('Pick a backup from the list.', 400);
+    if (opened && opened.where === where && opened.name === name && Date.now() - opened.at < 10 * 60e3) return opened;
+    const keys = keyCache({ masterKey: control.masterKey, passphrase: b.passphrase });
+    let tar;
+    try { tar = decryptSnapshot(await d.get(`snapshots/${name}`), keys); } catch (e) { throw nice(e.message); }
+    const files = new Map();
+    untar(tar, (n, data) => files.set(n, Buffer.from(data)));
+    if (!files.get('control.db')) throw nice('This backup has no customer list in it.');
+    const tmp = path.join(config.dataDir, `.restore-${crypto.randomBytes(6).toString('hex')}.db`);
+    fs.writeFileSync(tmp, files.get('control.db'), { mode: 0o600 });
+    let rows, bills;
+    const db = new DatabaseSync(tmp, { readOnly: true });
+    try { rows = db.prepare('SELECT id, slug, name, status, wrapped_key, created FROM workspaces').all(); bills = db.prepare('SELECT * FROM billing').all(); }
+    finally { db.close(); fs.rmSync(tmp, { force: true }); }
+    opened = { where, name, at: Date.now(), d, keys, files, rows, bills, manifest: JSON.parse((files.get('manifest.json') || '{}').toString()) };
+    return opened;
+  }
+  /** The companies in a backup, and how each stands now. */
+  async function contents(where, name) {
+    const o = await openBackup(where, name);
+    return o.rows.filter(r => r.slug !== 'demo').map(r => {
+      const now = control.byId(r.id), taken = !now ? control.bySlug(r.slug) : null;
+      const db = o.files.get(`workspaces/${r.id}/workspace.db`);
+      return { id: r.id, slug: r.slug, name: r.name, statusThen: r.status, receipts: (o.manifest.workspaces?.[r.id] || []).length, size: db ? db.length : 0, hasRecords: !!db,
+        now: now ? now.status : 'removed', takenBy: taken ? taken.name : null };
+    }).sort((a, x) => a.name.localeCompare(x.name));
+  }
+  /**
+   * Restores one company from a backup: its records and receipts replace what it has now, which is set aside in
+   * DATA_DIR/replaced/ first (kept 30 days). A removed company comes back at its old address with its old record.
+   */
+  async function restoreCompany(where, name, wsId) {
+    if (running) throw nice('A backup is running. Try again in a minute.');
+    const o = await openBackup(where, name);
+    const row = o.rows.find(r => r.id === wsId);
+    if (!row || row.slug === 'demo') throw nice('That company isn’t in this backup.', 404);
+    const dbBuf = o.files.get(`workspaces/${wsId}/workspace.db`);
+    if (!dbBuf) throw nice('This backup has no records for that company.');
+    const had = control.byId(wsId), dir = control.workspaceDir(wsId);
+    const replacedRoot = path.join(config.dataDir, 'replaced');
+    try { for (const n of fs.readdirSync(replacedRoot)) if (Date.now() - fs.statSync(path.join(replacedRoot, n)).mtimeMs > 30 * 864e5) fs.rmSync(path.join(replacedRoot, n), { recursive: true, force: true }); } catch {}
+    if (!had && control.bySlug(row.slug)) throw nice(`The address ${row.slug} is now used by ${control.bySlug(row.slug).name}. Remove or rename that one first.`);
+    pool.close(wsId);
+    let setAside = null;
+    if (had && fs.existsSync(dir)) {
+      setAside = path.join(replacedRoot, `${row.slug}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`);
+      fs.mkdirSync(replacedRoot, { recursive: true, mode: 0o700 });
+      fs.renameSync(dir, setAside);
+    }
+    try {
+      const rec = control.restoreRecord(row, o.bills.find(x => x.workspace_id === wsId));
+      fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'workspace.db'), dbBuf, { mode: 0o600 });
+      // Receipts never change, so one it still had is copied across; the rest come from the backup.
+      const ids = (o.manifest.workspaces?.[wsId] || []).filter(id => /^[a-f0-9]{24}$/.test(id));
+      let files = 0, fromBackup = 0; const missing = [];
+      await inParallel(ids, PARALLEL, async id => {
+        const to = path.join(dir, 'files', id), old = setAside && path.join(setAside, 'files', id);
+        try {
+          if (old && fs.existsSync(old)) fs.copyFileSync(old, to);
+          else { fs.writeFileSync(to, openFile(await o.d.get(`files/${wsId}/${id}`), o.keys, wsId, id), { mode: 0o600 }); fromBackup++; }
+          files++;
+        } catch { missing.push(id); }
+      });
+      (log.note || log)(`restored ${row.slug} from backup ${name} (${where}): ${files} receipts${missing.length ? `, ${missing.length} missing` : ''}${setAside ? `; what it had is in ${setAside}` : '; it had been removed'}`);
+      return { workspace: rec, files, fromBackup, missing: missing.length, setAside, cameBack: !had };
+    } catch (e) {
+      // Put things back as they were.
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (setAside) fs.renameSync(setAside, dir);
+      else if (!had) control.deleteWorkspaceRecord(wsId);
+      throw e;
+    }
+  }
+
   return {
+    catalog, contents, restoreCompany,
     run, schedule, listSnapshots, localSnapshots, localDownload,
     local: !!local, offsite: dests.some(d => !d.local),
     status: () => control.getKV('backup_last') || null,

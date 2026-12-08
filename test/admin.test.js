@@ -128,6 +128,10 @@ test('admin dashboard: setup with a code and an authenticator, sign-in, overview
   r = await adm.get('/api/update');
   assert.deepEqual([r.json.helper, r.json.pending, r.json.running.commit], [true, true, 'aaaaaaa']);
 
+  // Restore: nothing to list while backups are off; actions refuse.
+  assert.equal((await adm.get('/api/restore/backups')).json.off, true);
+  assert.equal((await adm.post('/api/action', { action: 'restore-all', where: 'local', name: 'x', confirm: 'restore all' })).status, 409);
+
   // Removing a customer for good: only once closed, not while Stripe can still charge them, and only with the address typed back.
   const gone = s.app.control.create({ slug: 'goner', name: 'Goner Freight' });
   const fs = require('node:fs');

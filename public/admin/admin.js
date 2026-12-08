@@ -202,7 +202,7 @@ async function dashboard() {
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
   const settings = settingsSection(H);
-  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, business, moneySection(), customers, signups, settings, restoreSection()), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
@@ -427,4 +427,73 @@ function watchUpdate() {
     } else if (Date.now() - updating.since > 15 * 60e3) { clearInterval(watchUpdate.t); watchUpdate.t = null; updating = null; toast('The update is taking a long time. Check the server: sudo cabover logs'); dashboard(); }
   };
   watchUpdate.t = setInterval(tick, 3000);
+}
+
+/* ---------- restore: one company or all of them, from any backup in any place ---------- */
+const PLACE = { local: 'this server', bucket: 'bucket', folder: 'mounted folder' };
+let restorePick = null; // the backup open in Restore, kept across dashboard refreshes
+function restoreSection() {
+  const sec = h('section', { class: 'sec restore' }, h('h2', {}, 'Restore'), h('div', { class: 'box rst' }, h('span', { class: 'muted small' }, 'Looking for backups…')));
+  const box = sec.querySelector('.rst');
+  api('/api/restore/backups').then(cat => {
+    if (cat.off) return box.replaceChildren(h('p', { class: 'muted small' }, 'Backups are off, so there’s nothing to restore yet. Turn them on under Settings → Backups.'));
+    if (!cat.backups.length) return box.replaceChildren(h('p', { class: 'muted small' }, 'No backups yet. Use Back up now, or wait for the first scheduled one.'), ...cat.problems.map(p => h('p', { class: 'error small' }, p)));
+    const label = x => `${x.at ? new Date(x.at).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : x.name} · ${PLACE[x.where] || x.label}`;
+    const sel = h('select', { 'aria-label': 'Backup' }, cat.backups.map(x => h('option', { value: `${x.where}|${x.name}`, selected: restorePick === `${x.where}|${x.name}` }, label(x))));
+    const list = h('div', { class: 'rst-list' });
+    const open = () => {
+      restorePick = sel.value;
+      const [where, name] = sel.value.split('|');
+      list.replaceChildren(h('p', { class: 'muted small' }, 'Opening the backup…'));
+      api(`/api/restore/contents?where=${encodeURIComponent(where)}&name=${encodeURIComponent(name)}`)
+        .then(r => list.replaceChildren(restoreList(where, name, r.companies)))
+        .catch(x => list.replaceChildren(h('p', { class: 'error small' }, x.message)));
+    };
+    box.replaceChildren(
+      h('p', { class: 'small', style: 'margin:0' }, 'Pick a backup to see the companies in it. Restoring a company replaces its records and receipts with the backup’s; what it has now is set aside on the server for 30 days. A removed company comes back at its old address.'),
+      h('div', { class: 'row' }, sel, h('button', { type: 'button', onclick: open }, 'Open')),
+      ...cat.problems.map(p => h('p', { class: 'error small' }, `Couldn’t list ${p}`)),
+      list,
+      h('p', { class: 'muted small', style: 'margin:0' }, 'Rebuilding a whole server (a new machine, everything lost)? Use ', h('code', {}, 'sudo cabover backup-restore latest <new folder>'), ' on the new server; it needs the master key.'));
+    if (restorePick && cat.backups.some(x => `${x.where}|${x.name}` === restorePick)) open();
+  }).catch(x => box.replaceChildren(h('p', { class: 'error small' }, x.message)));
+  return sec;
+}
+function restoreList(where, name, companies) {
+  if (!companies.length) return h('p', { class: 'muted small' }, 'No companies in this backup.');
+  const size = n => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+  const nowText = c => (c.now === 'removed' ? 'Removed' : `Now ${c.now === 'readonly' ? 'read-only' : c.now}`);
+  const rows = companies.map(c => {
+    const acts = h('div', { class: 'acts' });
+    const ask = () => {
+      const typed = h('input', { placeholder: c.slug, 'aria-label': `Type ${c.slug} to confirm`, autocomplete: 'off', spellcheck: 'false' });
+      const go = h('button', { type: 'button', class: 'dangerbtn', disabled: true, onclick: e => act({ action: 'restore-company', where, name, id: c.id, confirm: typed.value }, e.currentTarget) }, c.now === 'removed' ? 'Bring it back' : 'Restore');
+      typed.addEventListener('input', () => { go.disabled = typed.value.trim().toLowerCase() !== c.slug; });
+      acts.replaceChildren(h('div', { class: 'rm-ask' },
+        h('p', {}, c.now === 'removed' ? [h('b', {}, `Bring back ${c.name}?`), ' It returns at its old address with the records and receipts in this backup.']
+          : [h('b', {}, `Restore ${c.name}?`), ' Its records and receipts go back to this backup’s. Anything added since is set aside on the server, not kept in the workspace.'], ' Type ', h('code', {}, c.slug), ' to confirm.'),
+        h('div', { class: 'row' }, typed, go, h('button', { type: 'button', class: 'textbtn', onclick: show }, 'Cancel'))));
+      typed.focus();
+    };
+    const show = () => acts.replaceChildren(c.takenBy ? h('small', { class: 'muted' }, `Its address is now used by ${c.takenBy}`)
+      : !c.hasRecords ? h('small', { class: 'muted' }, 'No records in this backup')
+        : h('button', { type: 'button', class: 'textbtn', onclick: ask }, c.now === 'removed' ? 'Bring back…' : 'Restore…'));
+    show();
+    return h('div', { class: 'rst-row' + (c.now === 'removed' ? ' gone' : '') },
+      h('div', { class: 'rst-name' }, h('b', {}, c.name), h('small', {}, `${c.slug} · ${c.receipts} receipt${c.receipts === 1 ? '' : 's'} · ${size(c.size)} of records`)),
+      h('span', { class: 'rst-now' }, h('span', { class: `lamp ${c.now === 'active' ? 'ok' : c.now === 'removed' ? 'bad' : 'warn'}` }), nowText(c)),
+      acts);
+  });
+  const allActs = h('div', { class: 'acts' });
+  const showAll = () => allActs.replaceChildren(h('button', { type: 'button', class: 'textbtn danger-text', onclick: askAll }, 'Restore every company…'));
+  const askAll = () => {
+    const typed = h('input', { placeholder: 'RESTORE ALL', 'aria-label': 'Type RESTORE ALL to confirm', autocomplete: 'off' });
+    const go = h('button', { type: 'button', class: 'dangerbtn', disabled: true, onclick: e => act({ action: 'restore-all', where, name, confirm: typed.value }, e.currentTarget) }, 'Restore all');
+    typed.addEventListener('input', () => { go.disabled = typed.value.trim().toLowerCase() !== 'restore all'; });
+    allActs.replaceChildren(h('div', { class: 'rm-ask' }, h('p', {}, h('b', {}, `Restore all ${companies.length} companies?`), ' Each goes back to this backup; removed ones come back. Type ', h('code', {}, 'RESTORE ALL'), ' to confirm.'),
+      h('div', { class: 'row' }, typed, go, h('button', { type: 'button', class: 'textbtn', onclick: showAll }, 'Cancel'))));
+    typed.focus();
+  };
+  showAll();
+  return h('div', {}, h('div', { class: 'rst-rows' }, rows), h('div', { class: 'rst-all' }, allActs));
 }

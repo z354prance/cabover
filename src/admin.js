@@ -109,6 +109,15 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       return value;
     } catch (e) { ghCache = { at: Date.now(), key, value: null, error: e.message }; return null; }
   }
+  /** Restores one company, routes its address again, and says what happened. */
+  async function restoreOne(op, where, name, c) {
+    const r = await backups.restoreCompany(where, name, c.id);
+    sizeCache.at = 0;
+    if (r.workspace.status !== 'closed') { try { const p = await proxy.add(r.workspace.slug, `${r.workspace.slug}.${config.baseDomain}`, site.workspaceUrl(r.workspace.slug)); control.setProxyState(r.workspace.id, p); } catch {} }
+    audit(op, `restored ${c.slug} from backup ${name} (${where})`);
+    return `${c.name} is restored from that backup, with ${r.files} receipt${r.files === 1 ? '' : 's'}${r.missing ? ` (${r.missing} couldn’t be found)` : ''}.` +
+      (r.cameBack ? ` It had been removed and is back at its address, ${r.workspace.status}.` : ' What it had before is set aside on the server for 30 days, in replaced/.');
+  }
   async function updateView(fresh) {
     const d = updDir(), v = readJsonFile(path.join(d, 'version.json')), st = readJsonFile(path.join(d, 'status.json'));
     if (fresh) ghCache.at = 0;
@@ -274,6 +283,23 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
         sizeCache.at = 0;
         audit(op, `removed workspace ${w.slug} (${w.name}) for good`);
         return { ok: true, message: `${w.name} (${w.slug}) is removed. Its address is free again.` };
+      }
+      case 'restore-company': {
+        if (!backups?.configured) throw userError('Backups are off.', 409);
+        const list = await backups.contents(b.where, b.name);
+        const c = list.find(x => x.id === b.id);
+        if (!c) throw userError('That company isn’t in this backup.', 404);
+        if (String(b.confirm || '').trim().toLowerCase() !== c.slug) throw userError(`Type ${c.slug} to confirm.`);
+        const r = await restoreOne(op, b.where, b.name, c);
+        return { ok: true, message: r };
+      }
+      case 'restore-all': {
+        if (!backups?.configured) throw userError('Backups are off.', 409);
+        if (String(b.confirm || '').trim().toLowerCase() !== 'restore all') throw userError('Type RESTORE ALL to confirm.');
+        const list = (await backups.contents(b.where, b.name)).filter(x => x.hasRecords && !x.takenBy);
+        const done = [], failed = [];
+        for (const c of list) { try { await restoreOne(op, b.where, b.name, c); done.push(c.slug); } catch (e) { failed.push(`${c.slug}: ${e.message}`); } }
+        return { ok: !failed.length, message: `Restored ${done.length} compan${done.length === 1 ? 'y' : 'ies'}${failed.length ? `. Not restored: ${failed.join('; ')}` : '.'}` };
       }
       case 'update-now': {
         const d = updDir();
@@ -460,6 +486,14 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
 
     if (!op) return send(res, 401, { error: 'Please sign in.' });
     if (method === 'GET' && route === '/api/overview') return send(res, 200, await overview());
+    if (method === 'GET' && route === '/api/restore/backups') {
+      if (!backups?.configured) return send(res, 200, { backups: [], problems: [], off: true });
+      return send(res, 200, await backups.catalog());
+    }
+    if (method === 'GET' && route === '/api/restore/contents') {
+      if (!backups?.configured) throw userError('Backups are off.', 409);
+      return send(res, 200, { companies: await backups.contents(url.searchParams.get('where'), url.searchParams.get('name')) });
+    }
     if (method === 'GET' && route === '/api/update') return send(res, 200, await updateView(url.searchParams.get('fresh') === '1'));
     if (method === 'GET' && route === '/api/money') return send(res, 200, await money(url.searchParams.get('tz'), url.searchParams.get('fresh') === '1'));
     if (method === 'POST' && route === '/api/action') return send(res, 200, await action(op, await readJSON(req)));

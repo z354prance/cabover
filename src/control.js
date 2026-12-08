@@ -157,6 +157,24 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
     return this.byId(id);
   }
 
+  /**
+   * Puts a workspace's record back as a backup had it (same id, address, name and locked data key), with its
+   * billing row if it has none now. Used when restoring a company; the key must be the one its data was locked with.
+   */
+  restoreRecord({ id, slug, name, status, wrapped_key, created }, billing) {
+    try { unwrapKey(this.masterKey, toBuffer(wrapped_key), id); } catch { throw Object.assign(new Error('This backup was made with a different master key, so this server can’t open it.'), { status: 409, expose: true }); }
+    if (this.byId(id)) this.db.prepare('UPDATE workspaces SET wrapped_key=? WHERE id=?').run(wrapped_key, id);
+    else {
+      const other = this.bySlug(slug);
+      if (other) throw Object.assign(new Error(`The address ${slug} is now used by ${other.name}.`), { status: 409, expose: true });
+      this.q.add.run(id, slug, cleanName(name) || slug, STATUSES.includes(status) ? status : 'active', wrapped_key, created || Date.now());
+    }
+    if (billing && !this.billing(id)) this.db.prepare('INSERT INTO billing(workspace_id,email,stripe_customer,stripe_subscription,sub_status,updated) VALUES(?,?,?,?,?,?)')
+      .run(id, billing.email, billing.stripe_customer, billing.stripe_subscription, billing.sub_status, Date.now());
+    fs.mkdirSync(this.workspaceDir(id), { recursive: true });
+    return this.byId(id);
+  }
+
   bySlug(slug) { return this.q.bySlug.get(String(slug).toLowerCase()) || null; }
   byId(id) { return this.q.byId.get(String(id)) || null; }
   list() { return this.q.all.all(); }

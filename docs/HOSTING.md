@@ -215,7 +215,16 @@ Restoring needs the backups *and* the master key, so keep a copy of the key in y
 
 The dashboard shows the last backup, has **Back up now**, and warns when a backup fails or is overdue.
 
-**Restore** into an empty folder, then start Cabover on it:
+**Restore one company, or all of them,** from the admin dashboard's **Restore** section: pick a backup from
+any place (this server, the bucket, the mounted folder), see the companies in it, and restore one (type its address
+to confirm) or every one (type RESTORE ALL). A restored company's records and receipts go back to the backup's; what
+it had is moved to `cabover-data/replaced/<address>-<time>/` and deleted after 30 days. A removed company comes back
+at its old address, with its old billing record. Receipts it still has are copied, not downloaded again.
+
+Each backup place also gets a `README.txt` explaining its layout: one snapshot file per backup, plus receipt files
+sent once and shared by every snapshot (so later backups only send new receipts). It's all encrypted.
+
+**Rebuild a whole server** (everything lost) into an empty folder, then start Cabover on it:
 
 ```
 node src/cli.js backup-list
