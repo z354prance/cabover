@@ -11,6 +11,8 @@ const PRIME = [
   'NP 0306 TRUCK PAYMENT 0.00 850.00', 'OW 0306 OCCUPATIONAL ACCIDENT 0.00 42.10', 'MG 0306 MILEAGE CHARGE 0.00 91.20',
   'UF 0303 FUEL PURCHASE 0.00 600.00', 'UD 0303 FUEL DISCOUNT 0.00 35.40-', 'ZQ 0306 NEW THING PRIME ADDED 0.00 12.00',
   'TOTAL DEDUCTIONS FROM TRUCK 1,559.90',
+  'REIMBURSEMENT SECTION', 'PC 0000000 00 1 0305 PETTY CASH REIM A896934 .00 59.25', 'TOTAL REIMBURSED: 59.25',
+  'ACCOUNTS', 'SETTLEMENT .00 79.74 EXCESS MILE/TIRE AMOUNT: 79.74- *',
 ];
 
 test('Prime: date, fixed costs, fuel discount, trips, totals check, unknown codes', async () => {
@@ -27,7 +29,9 @@ test('Prime: date, fixed costs, fuel discount, trips, totals check, unknown code
   assert.equal(t.lineHaul, 2450); assert.equal(t.fsc, 410.25); assert.equal(t.miles, 912);
   assert.deepEqual(S.routeParts(t.route), { pickup: 'SPRINGFIELD MO', delivery: 'DALLAS TX' });
   assert.deepEqual(r.unknown.map(u => u.key), ['ded:ZQ']);
-  assert.ok(r.check.length === 2 && r.check.every(c => c.ok), JSON.stringify(r.check));
+  assert.ok(r.check.length === 3 && r.check.every(c => c.ok), JSON.stringify(r.check));
+  assert.equal(r.credits.find(c => c.name === 'Petty cash reimbursed')?.amt, 59.25);
+  assert.equal(fx['Tire fund (excess mile/tire)'], 79.74);
   // Once you've said what ZQ is, it's handled without asking.
   const again = S.parsePrime(PRIME, 'x.pdf', { 'ded:ZQ': { as: 'fixed', group: 'Prime fees & services' } });
   assert.equal(again.unknown.length, 0);

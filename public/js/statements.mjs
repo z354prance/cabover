@@ -172,6 +172,7 @@ export function parsePrime(lines, file = '', learned = {}) {
       if (code === 'SF' || code === 'SR') { addFx('Fuel tax refunds', 'Permits & road taxes', -amt); continue; }
       if (PRIME_REPAIR.has(code) || code === 'AW') { extra.push({ kind: 'fixed', name: 'Prime shop repair reimbursed', group: 'Repairs (Prime shop)', amt: -amt }); continue; }
       if (PRIME_FIXED[code]) { const [n, g] = PRIME_FIXED[code]; addFx(n + ' refund', g, -amt); continue; }
+      if (code === 'PC') { cred['Petty cash reimbursed'] = (cred['Petty cash reimbursed'] || 0) + amt; continue; }
       if (code === 'RF') { cred['Reefer fuel reimbursed'] = (cred['Reefer fuel reimbursed'] || 0) + amt; continue; }
       if (/^(WI|TW|UW)$/.test(code)) { cred['Washes reimbursed'] = (cred['Washes reimbursed'] || 0) + amt; continue; }
       unknown('reimb', p, amt); continue;
@@ -200,6 +201,9 @@ export function parsePrime(lines, file = '', learned = {}) {
     R.student = { name: nm, code: wage.code, wages: r2(wage.wages), taxes: r2(wage.taxes), workComp: r2(wage.workComp), other: r2(wage.other) };
   } else if (wage.other) R.fixed.push({ name: 'Payroll fee', group: 'Prime fees & services', amt: r2(wage.other) });
   const pr = re => { const m = txt.match(re); return m ? val(m[1] + (m[2] || '')) : null; };
+  // The tire fund: Prime holds back a little a mile for tires ("excess mile/tire amount", under Accounts). Prime's
+  // operating statement counts it as a tire expense; tires later paid from the fund are skipped (code TI) so it isn't counted twice.
+  { const tire = pr(/EXCESS\s+MILE\/TIRE\s+AMOUNT:?\s+([\d,]*\.\d\d)(-?)/i); if (tire) R.fixed.push({ name: 'Tire fund (excess mile/tire)', group: 'Repairs (Prime shop)', amt: r2(Math.abs(tire)) }); }
   const chk = [];
   const tRev = pr(/TOTAL\s+REV(?:ENUE)?\s+([\d,]*\.\d\d)(-?)/i), tDed = pr(/TOTAL\s+DEDUCTIONS\s+FROM\s+TRUCK\s+([\d,]*\.\d\d)(-?)/i),
     tWage = pr(/TOTAL\s+WAGE\s+EXPENSE:?\s+([\d,]*\.\d\d)(-?)/i), tReimb = pr(/TOTAL\s+REIMBURSED:?\s+([\d,]*\.\d\d)(-?)/i);

@@ -140,12 +140,14 @@ export function readPaper(lines, cells) {
 }
 
 /** The trip a reading turns into. `pct` is your share of line haul (100 when you keep all of it). */
+/** "GOOGLE DEDICATED TEAM % BERMAN" → "Google Dedicated Team % Berman"; mixed-case names are left alone. */
+const tidy = s => (s && s === s.toUpperCase() && /[A-Z]{3}/.test(s) ? s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\b(Llc|Inc|Usa|Ltd)\b/g, w => w.toUpperCase()) : s || '');
 export function toTrip(R, pct = 100) {
   const code = R.code || (/^[A-Z]{3}$/.test(R.agent || '') ? R.agent : '');
   const share = pct < 100;
   const lineHaul = R.gross != null ? r2(R.gross * pct / 100) : null;
   const t = {
-    date: R.date || '', trip: R.trip ? code + R.trip : '', load: R.load || '', agent: R.agent || '', customer: R.customer || '',
+    date: R.date || '', trip: R.trip ? code + R.trip : '', load: R.load || '', agent: R.agent || '', customer: tidy(R.customer),
     pickup: R.pickup || '', delivery: R.delivery || '', trailer: R.trailer || '',
     dispatch: R.miles || null, actual: R.miles || null,
     lineHaul, fsc: R.fsc ?? null, other: R.acc || null,
