@@ -110,7 +110,7 @@ ok "added the command: sudo cabover <command> (try: sudo cabover help)"
 
 say "6/8  Building Cabover (a few minutes the first time)"
 as_app podman system migrate >/dev/null 2>&1 || true   # clears a half-started state from an earlier failed run
-as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
+as_app podman build -q --format docker -t localhost/cabover:latest "$SRC" >/dev/null  # docker format keeps the health check
 ok "image built"
 
 say "7/8  Master key and settings"

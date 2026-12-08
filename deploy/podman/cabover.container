@@ -1,7 +1,7 @@
-# Cabover as a rootless Podman container, run by systemd (Quadlet). Needs Podman 4.4 or newer.
+# Cabover as a rootless Podman container, run by systemd (Quadlet). Needs Podman 4.5 or newer (Debian 13 has 5.4).
 # On a fresh Debian 13 or Ubuntu 24.04 server, deploy/setup-server.sh does all of this for you.
 #
-#   1. Build the image:          podman build -t localhost/cabover:latest .
+#   1. Build the image:          podman build --format docker -t localhost/cabover:latest .
 #   2. Store the master key:     head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -
 #                                (also save a copy in your password manager: backups can't be read without it)
 #   3. Settings:                 mkdir -p ~/.config/cabover && cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env
@@ -34,6 +34,11 @@ Environment=MASTER_KEY_FILE=/run/secrets/cabover-master.key
 EnvironmentFile=%h/.config/cabover/cabover.env
 NoNewPrivileges=true
 DropCapability=ALL
+# Podman checks Cabover is answering every 30 seconds (whatever format the image was built in).
+HealthCmd=wget -qO- http://127.0.0.1:8080/api/health
+HealthInterval=30s
+HealthTimeout=3s
+HealthRetries=3
 
 [Service]
 # Brings Cabover back after a crash, a reboot, or the admin dashboard's Restart button.

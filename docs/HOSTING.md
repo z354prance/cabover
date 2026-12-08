@@ -280,7 +280,7 @@ and the free download doesn't include the desktop app.
 boot, restarts on crash or from the dashboard. The steps are at the top of that file. In short:
 
 ```
-podman build -t localhost/cabover:latest .
+podman build --format docker -t localhost/cabover:latest .
 head -c 32 /dev/urandom | base64 | podman secret create cabover-master-key -   # and save it in your password manager
 mkdir -p ~/.config/cabover ~/.config/containers/systemd ~/cabover-data
 cp deploy/podman/cabover.env.example ~/.config/cabover/cabover.env && chmod 600 ~/.config/cabover/cabover.env
@@ -292,7 +292,7 @@ sudo loginctl enable-linger $USER
 Caddy stays on the server itself (it needs ports 80 and 443). The container shares the server's network and Cabover
 listens on 127.0.0.1 only (`HOST=127.0.0.1`), so Caddy reaches it and its admin API without either being public.
 
-To update: `git pull`, `podman build -t localhost/cabover:latest .`, `systemctl --user restart cabover`.
+To update: `git pull`, `podman build --format docker -t localhost/cabover:latest .`, `systemctl --user restart cabover`.
 Commands: `podman exec cabover node src/cli.js admin-setup`. Logs: `journalctl --user -u cabover -f`.
 
 Docker works the same way (`docker-compose.yml`); self-hosted exports keep using Docker because more people have it.

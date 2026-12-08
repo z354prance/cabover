@@ -14,7 +14,7 @@ if [ "${1:-}" != "--restart" ]; then
   as_app git -C "$SRC" pull -q --ff-only
   after=$(as_app git -C "$SRC" rev-parse --short HEAD)
   echo "Code: $before → $after"
-  as_app podman build -q -t localhost/cabover:latest "$SRC" >/dev/null
+  as_app podman build -q --format docker -t localhost/cabover:latest "$SRC" >/dev/null  # docker format keeps the health check
   install -o "$APP_USER" -g "$APP_USER" -m 644 "$SRC/deploy/podman/cabover.container" "$HOME_DIR/.config/containers/systemd/cabover.container"
   install -m 755 "$SRC/deploy/cabover-cli.sh" /usr/local/bin/cabover
   as_app systemctl --user daemon-reload
