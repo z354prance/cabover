@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
     const suCols = this.db.prepare('PRAGMA table_info(signups)').all().map(c => c.name);
     const billCols = this.db.prepare('PRAGMA table_info(billing)').all().map(c => c.name);
     if (!billCols.includes('first_paid')) this.db.exec('ALTER TABLE billing ADD COLUMN first_paid INTEGER; ALTER TABLE billing ADD COLUMN last_paid INTEGER;');
+    const fbCols = this.db.prepare('PRAGMA table_info(feedback)').all().map(c => c.name);
+    for (const [c, t] of [['agent', 'TEXT'], ['shot', 'BLOB'], ['shot_mime', 'TEXT'], ['deleted_at', 'INTEGER']]) if (!fbCols.includes(c)) this.db.exec(`ALTER TABLE feedback ADD COLUMN ${c} ${t}`);
     if (!suCols.includes('agreed_terms')) this.db.exec('ALTER TABLE signups ADD COLUMN agreed_terms TEXT');
     if (!suCols.includes('source')) this.db.exec('ALTER TABLE signups ADD COLUMN source TEXT');
     if (!suCols.includes('stripe_customer')) this.db.exec('ALTER TABLE signups ADD COLUMN stripe_customer TEXT; ALTER TABLE signups ADD COLUMN stripe_subscription TEXT;');
@@ -115,31 +117,41 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
     this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id);
   }
 
-  /* ---- feedback: a customer's messages to the operators, and the replies ---- */
-  /** Starts a conversation. `user` is {id, name}; `page` is where in the app they were. */
-  feedbackAdd(wsId, user, body, page) {
+  /* ---- feedback: what customers send with the Feedback button (text, the screen they were on, their browser, one
+     optional screenshot) and the conversation with the operators. A conversation marked done takes no more replies
+     from the customer (they send new feedback); an operator's reply opens it again unless sent as done. Deleting
+     keeps it 10 minutes for Undo. ---- */
+  feedbackAdd(wsId, user, body, { page, agent, shot, mime } = {}) {
     const id = require('node:crypto').randomBytes(9).toString('base64url'), now = Date.now();
-    this.db.prepare('INSERT INTO feedback(id,workspace_id,user_id,user_name,page,status,created,updated,unread_admin,unread_user) VALUES(?,?,?,?,?,?,?,?,1,0)')
-      .run(id, wsId, user.id, user.name || null, page || null, 'open', now, now);
-    this.feedbackMsg(id, false, user.name, body, now);
+    this.db.prepare('INSERT INTO feedback(id,workspace_id,user_id,user_name,page,agent,shot,shot_mime,status,created,updated,unread_admin,unread_user) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,0)')
+      .run(id, wsId, user.id, user.name || null, page || null, agent || null, shot || null, shot ? mime : null, 'open', now, now);
+    this.db.prepare('INSERT INTO feedback_msgs(feedback_id,ts,from_admin,author,body) VALUES(?,?,0,?,?)').run(id, now, user.name || null, String(body).slice(0, 4000));
     return id;
   }
-  feedbackMsg(id, fromAdmin, author, body, now = Date.now()) {
+  feedbackMsg(id, fromAdmin, author, body, { done = false } = {}) {
+    const now = Date.now();
     this.db.prepare('INSERT INTO feedback_msgs(feedback_id,ts,from_admin,author,body) VALUES(?,?,?,?,?)').run(id, now, fromAdmin ? 1 : 0, author || null, String(body).slice(0, 4000));
-    // A reply from the operators is unread for the customer, and the other way round; either reopens it.
-    this.db.prepare(`UPDATE feedback SET updated=?, status='open', ${fromAdmin ? 'unread_user=1, unread_admin=0' : 'unread_admin=1'} WHERE id=?`).run(now, id);
+    if (fromAdmin) this.db.prepare('UPDATE feedback SET updated=?, status=?, unread_user=1, unread_admin=0 WHERE id=?').run(now, done ? 'closed' : 'open', id);
+    else this.db.prepare('UPDATE feedback SET updated=?, unread_admin=1 WHERE id=?').run(now, id);
   }
-  feedbackGet(id) { return this.db.prepare('SELECT * FROM feedback WHERE id=?').get(String(id || '')) || null; }
+  feedbackGet(id) { return this.db.prepare('SELECT id,workspace_id,user_id,user_name,page,agent,status,created,updated,unread_admin,unread_user,shot IS NOT NULL AS has_shot FROM feedback WHERE id=? AND deleted_at IS NULL').get(String(id || '')) || null; }
+  feedbackShot(id) { return this.db.prepare('SELECT shot, shot_mime FROM feedback WHERE id=? AND deleted_at IS NULL AND shot IS NOT NULL').get(String(id || '')) || null; }
   feedbackThreads(where = '1=1', ...args) {
-    const rows = this.db.prepare(`SELECT * FROM feedback WHERE ${where} ORDER BY updated DESC LIMIT 500`).all(...args);
+    // Deleted ones go for good once their 10 minutes of Undo are up.
+    const gone = Date.now() - 10 * 60e3;
+    this.db.prepare('DELETE FROM feedback_msgs WHERE feedback_id IN (SELECT id FROM feedback WHERE deleted_at IS NOT NULL AND deleted_at<?)').run(gone);
+    this.db.prepare('DELETE FROM feedback WHERE deleted_at IS NOT NULL AND deleted_at<?').run(gone);
+    const rows = this.db.prepare(`SELECT id,workspace_id,user_id,user_name,page,agent,status,created,updated,unread_admin,unread_user,shot IS NOT NULL AS has_shot FROM feedback WHERE deleted_at IS NULL AND ${where} ORDER BY created DESC LIMIT 500`).all(...args);
     const msgs = this.db.prepare('SELECT ts, from_admin, author, body FROM feedback_msgs WHERE feedback_id=? ORDER BY id');
-    return rows.map(r => ({ ...r, messages: msgs.all(r.id).map(m => ({ ts: m.ts, fromAdmin: !!m.from_admin, author: m.author, body: m.body })) }));
+    return rows.map(r => ({ ...r, has_shot: !!r.has_shot, messages: msgs.all(r.id).map(m => ({ ts: m.ts, fromAdmin: !!m.from_admin, author: m.author, body: m.body })) }));
   }
   feedbackForUser(wsId, userId) { return this.feedbackThreads('workspace_id=? AND user_id=?', wsId, userId); }
-  feedbackUnreadForUser(wsId, userId) { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE workspace_id=? AND user_id=? AND unread_user=1').get(wsId, userId).n; }
-  feedbackUnreadForAdmin() { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE unread_admin=1').get().n; }
+  feedbackUnreadForUser(wsId, userId) { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE workspace_id=? AND user_id=? AND unread_user=1 AND deleted_at IS NULL').get(wsId, userId).n; }
+  feedbackUnreadForAdmin() { return this.db.prepare('SELECT COUNT(*) n FROM feedback WHERE unread_admin=1 AND deleted_at IS NULL').get().n; }
   feedbackSeen(id, byAdmin) { this.db.prepare(`UPDATE feedback SET ${byAdmin ? 'unread_admin' : 'unread_user'}=0 WHERE id=?`).run(id); }
   feedbackStatus(id, status) { this.db.prepare('UPDATE feedback SET status=?, unread_admin=0 WHERE id=?').run(status === 'closed' ? 'closed' : 'open', id); }
+  feedbackDelete(id) { this.db.prepare('UPDATE feedback SET deleted_at=? WHERE id=?').run(Date.now(), id); }
+  feedbackRestore(id) { return this.db.prepare('UPDATE feedback SET deleted_at=NULL WHERE id=?').run(String(id || '')).changes > 0; }
   /* ---- operations log (shown in the admin dashboard) ---- */
   addLog(level, msg) {
     this.db.prepare('INSERT INTO ops_log(ts,level,msg) VALUES(?,?,?)').run(Date.now(), level, String(msg).slice(0, 2000));

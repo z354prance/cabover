@@ -139,6 +139,7 @@ export function home(ctx) {
   };
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
     head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, yearPicker()),
+    ctx.session.feedback ? Fb.homeNote() : null,
     // "Welcome" only for a brand-new business; a new year for an existing one just says it's empty.
     nothing ? (store.years.filter(y => y !== store.year).length
       ? h('section', { class: 'panel note' }, h('h2', {}, `Nothing in ${store.year} yet`),
@@ -399,9 +400,10 @@ export function students(ctx) {
 }
 
 /* ---------------- Feedback ---------------- */
-export function feedback(ctx) {
-  if (!ctx.session.feedback) return h('section', { class: 'panel' }, h('h1', {}, 'Feedback'), h('p', {}, ctx.demo ? 'Feedback is switched off in the demo.' : 'Feedback goes to the people who host Cabover, so it isn’t part of a self-hosted copy.'));
-  return Fb.view(ctx, head);
+export function feedback(ctx, q) {
+  // An old link to the feedback page: Home, with the Feedback dialog open.
+  if (ctx.session.feedback) setTimeout(() => Fb.open());
+  return home(ctx, q);
 }
 
 /* ---------------- Load paperwork (loaded when opened) ---------------- */
@@ -565,7 +567,7 @@ export function more(ctx) {
       P.on('students') ? tile('students', 'user', 'Students', d.students.length ? `${d.students.length} this year` : 'Training costs') : null),
     h('div', { class: 'list' },
       row('settings', 'gear', 'Settings', 'Business, looks, features, people, your sign-in'),
-      ctx.session.feedback ? h('a', { href: '#/feedback', class: 'item', onclick: Fb.from }, h('span', { class: 'ic' }, icon('chat', 18)), h('span', { class: 't' }, h('b', {}, 'Feedback'), h('small', {}, 'Tell us what works, what doesn’t; replies show up here')), Fb.badge()) : null,
+      ctx.session.feedback ? h('button', { type: 'button', class: 'item', onclick: () => Fb.open() }, h('span', { class: 'ic' }, icon('chat', 18)), h('span', { class: 't' }, h('b', {}, 'Feedback'), h('small', {}, 'Something wrong, or an idea? Tell us; replies show up here')), Fb.badge()) : null,
       h('button', { type: 'button', class: 'item', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, h('span', { class: 'ic' }, icon('help', 18)), h('span', { class: 't' }, h('b', {}, 'How Cabover works'), h('small', {}, 'A short guide to everything')))),
     appearance());
 }

@@ -182,7 +182,7 @@ function sideNav() {
       ...items.map(m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 20), m.name)),
       h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'),
       // Feedback to the people who run Cabover (hosted only); lights up when there's a reply.
-      ctx.session.feedback ? h('a', { href: '#/feedback', 'data-route': 'feedback', class: 'side-fb', onclick: Fb.from }, icon('chat', 18), 'Feedback', Fb.badge()) : null].filter(Boolean));
+      ctx.session.feedback ? h('button', { type: 'button', class: 'side-fb', onclick: () => Fb.open() }, icon('chat', 18), 'Feedback', Fb.badge()) : null].filter(Boolean));
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
   fill(); onChange(fill);

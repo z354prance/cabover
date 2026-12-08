@@ -290,31 +290,45 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (b.email !== undefined) acc.setEmail(user.id, b.email);
       return send(res, 200, { ok: true, email: acc.emailOf(user.id) });
     }
-    // Feedback to the people running Cabover (hosted, not the demo): anyone signed in, even when read-only.
+    // Feedback to the people who run Cabover (hosted, not the demo): anyone signed in, even when read-only.
+    // Text, the screen they were on, their browser, and one optional screenshot (checked by its bytes).
     if (route.startsWith('/api/feedback')) {
       if (!hosted || isDemo) return send(res, 404, { error: 'Feedback isn’t available here.' });
       if (method === 'GET' && route === '/api/feedback') {
-        const threads = control.feedbackForUser(record.id, user.id).map(t => ({ id: t.id, status: t.status, created: t.created, updated: t.updated, unread: !!t.unread_user, page: t.page, messages: t.messages }));
+        const threads = control.feedbackForUser(record.id, user.id).map(t => ({ id: t.id, status: t.status, created: t.created, updated: t.updated, unread: !!t.unread_user, page: t.page, shot: t.has_shot, messages: t.messages }));
         return send(res, 200, { threads });
       }
       if (method === 'POST') {
-        const b = await readJSON(req), body = String(b.body || '').trim();
-        if (route === '/api/feedback/read') { const t = control.feedbackGet(b.id); if (t && t.workspace_id === record.id && t.user_id === user.id) control.feedbackSeen(t.id, false); return send(res, 200, { ok: true }); }
-        if (!body) return send(res, 400, { error: 'Write a message first.' });
-        if (body.length > 4000) return send(res, 400, { error: 'Keep it under 4,000 characters.' });
+        const b = await readJSON(req, 5 * 1024 * 1024), body = String(b.body || '').trim();
+        const mine = () => { const t = control.feedbackGet(b.id); if (!t || t.workspace_id !== record.id || t.user_id !== user.id) throw userError('That feedback is gone.', 404); return t; };
+        if (route === '/api/feedback/read') { control.feedbackSeen(mine().id, false); return send(res, 200, { ok: true, unread: control.feedbackUnreadForUser(record.id, user.id) }); }
         const key = `${record.id}:${user.id}`;
         if (feedbackLimit.blocked(key)) return send(res, 429, { error: 'That’s a lot of messages in an hour. Try again a bit later.' });
-        feedbackLimit.fail(key);
-        const who = user.name || user.username;
+        if (!body) return send(res, 400, { error: route === '/api/feedback' ? 'Describe what happened first.' : 'Write a reply first.' });
+        if (body.length > 4000) return send(res, 400, { error: 'That’s a lot to read. Keep it under 4,000 characters.' });
+        const who = `${user.name || user.username} (${record.slug})`;
         if (route === '/api/feedback') {
-          const id = control.feedbackAdd(record.id, { id: user.id, name: `${who} (${record.slug})` }, body, String(b.page || '').slice(0, 80));
-          log.note(`Feedback from ${who} at ${record.slug}.`);
+          let shot = null, mime = null;
+          if (b.shot) {
+            const m = /^data:image\/(webp|png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.shot));
+            if (!m) return send(res, 400, { error: 'Attach a PNG, JPG or WebP screenshot.' });
+            shot = Buffer.from(m[2], 'base64');
+            if (shot.length > 3 * 1024 * 1024) return send(res, 400, { error: 'That screenshot is too big. Try a smaller one.' });
+            mime = shot.length > 12 && shot.toString('ascii', 0, 4) === 'RIFF' && shot.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp'
+              : shot[0] === 0x89 && shot.toString('ascii', 1, 4) === 'PNG' ? 'image/png' : shot[0] === 0xFF && shot[1] === 0xD8 && shot[2] === 0xFF ? 'image/jpeg' : null;
+            if (!mime) return send(res, 400, { error: 'That file isn’t a picture Cabover can show.' });
+          }
+          feedbackLimit.fail(key);
+          const clean = (v, n) => String(v || '').replace(/[\x00-\x1F\x7F]/g, ' ').slice(0, n);
+          const id = control.feedbackAdd(record.id, { id: user.id, name: who }, body, { page: clean(b.page, 120), agent: clean(b.agent, 300), shot, mime });
+          log.note(`Feedback from ${who}.`);
           return send(res, 200, { ok: true, id });
         }
         if (route === '/api/feedback/reply') {
-          const t = control.feedbackGet(b.id);
-          if (!t || t.workspace_id !== record.id || t.user_id !== user.id) return send(res, 404, { error: 'That conversation wasn’t found.' });
-          control.feedbackMsg(t.id, false, `${who} (${record.slug})`, body);
+          const t = mine();
+          if (t.status === 'closed') return send(res, 403, { error: 'This was marked done. Send new feedback if there’s more.' });
+          feedbackLimit.fail(key);
+          control.feedbackMsg(t.id, false, who, body);
           return send(res, 200, { ok: true });
         }
       }

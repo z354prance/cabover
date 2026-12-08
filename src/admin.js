@@ -247,16 +247,25 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     switch (b.action) {
       case 'feedback-reply': {
         const t = control.feedbackGet(b.id), body = String(b.body || '').trim();
-        if (!t) throw userError('That conversation wasn’t found.', 404);
+        if (!t) throw userError('That feedback is gone.', 404);
         if (!body) throw userError('Write a reply first.');
         if (body.length > 4000) throw userError('Keep it under 4,000 characters.');
-        control.feedbackMsg(t.id, true, 'Cabover', body);
-        return { ok: true, message: 'Reply sent. They’ll see it under Feedback in Cabover.' };
+        control.feedbackMsg(t.id, true, 'Cabover', body, { done: !!b.done });
+        return { ok: true, message: b.done ? 'Reply sent and marked done.' : 'Reply sent. They’ll see it in Cabover.' };
       }
       case 'feedback-status': {
-        if (!control.feedbackGet(b.id)) throw userError('That conversation wasn’t found.', 404);
+        if (!control.feedbackGet(b.id)) throw userError('That feedback is gone.', 404);
         control.feedbackStatus(b.id, b.status);
-        return { ok: true, message: b.status === 'closed' ? 'Marked done.' : 'Reopened.' };
+        return { ok: true, message: b.status === 'closed' ? 'Marked done.' : 'Moved back to open.' };
+      }
+      case 'feedback-delete': {
+        if (!control.feedbackGet(b.id)) throw userError('That feedback is gone.', 404);
+        control.feedbackDelete(b.id);
+        return { ok: true, message: 'Feedback deleted.' };
+      }
+      case 'feedback-restore': {
+        if (!control.feedbackRestore(b.id)) throw userError('Too late to undo: it’s gone.', 404);
+        return { ok: true, message: 'Feedback is back.' };
       }
       case 'feedback-seen': { if (control.feedbackGet(b.id)) control.feedbackSeen(b.id, true); return { ok: true }; }
       case 'proxy-sync': {
@@ -513,8 +522,15 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
     if (method === 'GET' && route === '/api/feedback') {
       const names = new Map(control.list().map(w => [w.id, { slug: w.slug, name: w.name }]));
       const threads = control.feedbackThreads().map(t => ({ id: t.id, status: t.status, created: t.created, updated: t.updated, unread: !!t.unread_admin, theyRead: !t.unread_user,
-        page: t.page, from: (t.user_name || '').replace(/ \([^)]*\)$/, ''), workspace: names.get(t.workspace_id) || { slug: '(removed)', name: '' }, messages: t.messages }));
+        page: t.page, agent: t.agent, shot: t.has_shot, from: (t.user_name || '').replace(/ \([^)]*\)$/, ''), workspace: names.get(t.workspace_id) || { slug: '(removed)', name: '' }, messages: t.messages }));
       return send(res, 200, { threads });
+    }
+    // A screenshot sent with feedback: operators only, and shown with a sandbox so it can never run anything.
+    if (method === 'GET' && route === '/api/feedback/shot') {
+      const r = control.feedbackShot(url.searchParams.get('id'));
+      if (!r) return send(res, 404, { error: 'No screenshot.' });
+      res.writeHead(200, { 'Content-Type': r.shot_mime, 'Content-Length': r.shot.length, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' });
+      return res.end(r.shot);
     }
     if (method === 'GET' && route === '/api/update') return send(res, 200, await updateView(url.searchParams.get('fresh') === '1'));
     if (method === 'GET' && route === '/api/money') return send(res, 200, await money(url.searchParams.get('tz'), url.searchParams.get('fresh') === '1'));
