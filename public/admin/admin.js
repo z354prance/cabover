@@ -470,43 +470,64 @@ function feedbackSection() {
   load();
   return sec;
 }
+/** "Mozilla/5.0 (…) Chrome/158… · 1360x900 · light" → "Chrome 158 on Linux · 1360×900 · light". */
+function shortAgent(a) {
+  const [ua, ...rest] = String(a || '').split(' · ');
+  const m = (re, name) => { const x = ua.match(re); return x ? `${name} ${x[1]}` : ''; };
+  const browser = m(/Edg\/(\d+)/, 'Edge') || m(/SamsungBrowser\/(\d+)/, 'Samsung Internet') || m(/Firefox\/(\d+)/, 'Firefox') || m(/CriOS\/(\d+)/, 'Chrome') || m(/Chrome\/(\d+)/, 'Chrome') || m(/Version\/(\d+)[\d.]* .*Safari/, 'Safari') || 'A browser';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return [browser + (os ? ` on ${os}` : ''), ...rest.map(x => x.replace(/(\d+)x(\d+)/, '$1×$2'))].join(' · ');
+}
+/** One feedback conversation, in a panel from the right: header and reply box stay put, the thread scrolls. */
 function view(t, reload) {
-  const [first, ...replies] = t.messages;
-  const dlg = h('dialog', { class: 'fb-dlg', 'aria-label': `Feedback from ${t.from}` });
+  const dlg = h('dialog', { class: 'fbp', 'aria-label': `Feedback from ${t.from}` });
   const close = () => dlg.close();
   dlg.addEventListener('close', () => dlg.remove());
   dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
-  const text = h('textarea', { rows: 3, maxlength: 4000, placeholder: 'Write a reply. Only this person sees it, in Cabover.', 'aria-label': 'Reply' });
-  const doneCb = h('input', { type: 'checkbox' });
-  const err = h('p', { class: 'error small', role: 'alert' });
-  const mark = async (done, undoable = true) => {
-    const r = await post('/api/action', { action: 'feedback-status', id: t.id, status: done ? 'closed' : 'open' });
-    reload(); toast(r.message, undoable ? { label: 'Undo', run: () => mark(!done, false) } : undefined);
+  const done = t.status === 'closed';
+  const mark = async (d, undoable = true) => {
+    const r = await post('/api/action', { action: 'feedback-status', id: t.id, status: d ? 'closed' : 'open' });
+    reload(); toast(r.message, undoable ? { label: 'Undo', run: () => mark(!d, false) } : undefined);
   };
-  dlg.append(h('div', { class: 'fb-dlg-in' },
-    h('div', { class: 'fb-dlg-head' }, h('h2', {}, `Feedback from ${t.from || 'someone'}`), h('button', { type: 'button', class: 'textbtn', onclick: close, 'aria-label': 'Close' }, 'Close')),
-    h('p', { class: 'muted small', style: 'margin:0' }, [`${t.workspace.name || ''} · ${t.workspace.slug}`, when(t.created), t.page ? `from ${t.page}` : ''].filter(Boolean).join(' · ')),
-    h('p', { class: 'fb-text' }, first.body),
-    t.shot ? h('a', { href: `/api/feedback/shot?id=${encodeURIComponent(t.id)}`, target: '_blank', rel: 'noopener', title: 'Open the screenshot full size' }, h('img', { class: 'fb-img', src: `/api/feedback/shot?id=${encodeURIComponent(t.id)}`, alt: 'Screenshot sent with this feedback' })) : null,
-    t.agent ? h('p', { class: 'muted small fb-agent' }, t.agent) : null,
-    replies.length ? h('h3', { class: 'fb-h3' }, 'Conversation') : null,
-    h('div', { class: 'fb-msgs' }, replies.map(m => h('div', { class: 'fb-m' + (m.fromAdmin ? ' me' : '') }, h('small', {}, `${m.fromAdmin ? 'You' : t.from || 'Them'} · ${when(m.ts)}`), h('p', {}, m.body)))),
-    replies.length && replies[replies.length - 1].fromAdmin ? h('p', { class: 'muted small', style: 'margin:0' }, t.theyRead ? 'They’ve seen your reply.' : 'They haven’t opened your reply yet.') : null,
-    h('form', { class: 'fb-replyform', onsubmit: async e => {
+  const shotUrl = `/api/feedback/shot?id=${encodeURIComponent(t.id)}`;
+  const bubble = (m, i) => h('div', { class: 'fbp-m' + (m.fromAdmin ? ' me' : '') },
+    h('div', { class: 'fbp-mh' }, h('b', {}, m.fromAdmin ? 'You' : t.from || 'Them'), h('span', {}, when(m.ts))),
+    h('p', {}, m.body),
+    i === 0 && t.shot ? h('a', { class: 'fbp-shot', href: shotUrl, target: '_blank', rel: 'noopener', title: 'Open the screenshot full size' },
+      h('img', { src: shotUrl, alt: 'Screenshot sent with this feedback' }), h('span', {}, 'Screenshot · open full size')) : null);
+  const last = t.messages[t.messages.length - 1];
+  const text = h('textarea', { rows: 3, maxlength: 4000, placeholder: `Reply to ${t.from || 'them'}…`, 'aria-label': 'Reply' });
+  const doneCb = h('input', { type: 'checkbox' });
+  const err = h('p', { class: 'fbp-err', role: 'alert' });
+  const thread = h('div', { class: 'fbp-body' },
+    h('dl', { class: 'fbp-meta' },
+      h('dt', {}, 'Business'), h('dd', {}, `${t.workspace.name || '—'} · ${t.workspace.slug}`),
+      t.page ? [h('dt', {}, 'Screen'), h('dd', {}, t.page)] : null,
+      t.agent ? [h('dt', {}, 'Browser'), h('dd', { title: t.agent }, shortAgent(t.agent))] : null),
+    h('div', { class: 'fbp-thread' }, t.messages.map(bubble)),
+    last.fromAdmin ? h('p', { class: 'fbp-seen' }, t.theyRead ? 'They’ve seen your reply.' : 'They haven’t opened your reply yet.') : null);
+  dlg.append(h('div', { class: 'fbp-in' },
+    h('header', { class: 'fbp-head' },
+      h('div', { class: 'fbp-title' }, h('h2', {}, t.from || 'Someone'), h('span', { class: 'fb-pill' + (done ? ' ok' : '') }, done ? 'Done' : 'Open'), h('small', {}, `Sent ${when(t.created)}`)),
+      h('div', { class: 'fbp-tools' },
+        h('button', { type: 'button', class: 'fbp-btn', onclick: () => { close(); mark(!done); } }, done ? 'Reopen' : 'Mark done'),
+        h('button', { type: 'button', class: 'fbp-btn danger', onclick: async () => {
+          close(); const r = await post('/api/action', { action: 'feedback-delete', id: t.id }); reload();
+          toast(r.message, { label: 'Undo', run: async () => { try { await post('/api/action', { action: 'feedback-restore', id: t.id }); reload(); } catch (x) { toast(x.message); } } });
+        } }, 'Delete'),
+        h('button', { type: 'button', class: 'fbp-x', 'aria-label': 'Close', onclick: close }, '×'))),
+    thread,
+    h('form', { class: 'fbp-reply', onsubmit: async e => {
       e.preventDefault(); err.textContent = '';
-      if (!text.value.trim()) { err.textContent = 'Write a reply first.'; return; }
+      if (!text.value.trim()) { err.textContent = 'Write a reply first.'; text.focus(); return; }
       const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
       try { const r = await post('/api/action', { action: 'feedback-reply', id: t.id, body: text.value, done: doneCb.checked }); toast(r.message); close(); reload(); }
       catch (x) { err.textContent = x.message; btn.disabled = false; }
-    } }, text, err, h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Send reply'), h('label', { class: 'fb-donecb' }, doneCb, ' Mark done after sending'))),
-    h('div', { class: 'row fb-acts' },
-      h('button', { type: 'button', class: 'quietbtn', onclick: () => { close(); mark(t.status !== 'closed'); } }, t.status === 'closed' ? 'Move back to open' : 'Mark done'),
-      h('button', { type: 'button', class: 'quietbtn danger', onclick: async () => {
-        close(); const r = await post('/api/action', { action: 'feedback-delete', id: t.id }); reload();
-        toast(r.message, { label: 'Undo', run: async () => { try { await post('/api/action', { action: 'feedback-restore', id: t.id }); reload(); } catch (x) { toast(x.message); } } });
-      } }, 'Delete'))));
+    } }, text, err,
+      h('div', { class: 'fbp-send' }, h('label', {}, doneCb, 'Mark done after sending'), h('button', { type: 'submit', class: 'fbp-primary' }, 'Send reply')))));
   document.body.append(dlg);
   dlg.showModal();
+  thread.scrollTop = thread.scrollHeight;
   if (t.unread) { t.unread = false; post('/api/action', { action: 'feedback-seen', id: t.id }).then(reload).catch(() => {}); }
 }
 
