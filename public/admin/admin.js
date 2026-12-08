@@ -1,5 +1,5 @@
 // Cabover admin dashboard (hosted service). Shows health, workspaces, sign-ups and problems, with one-click fixes.
-import { h, toast } from '/js/ui.mjs';
+import { h, toast, qrSvg } from '/js/ui.mjs';
 import { api, post } from '/js/api.mjs';
 
 const $main = document.getElementById('main'), $who = document.getElementById('who');
@@ -34,10 +34,13 @@ function setup() {
     form([field('Setup code', { name: 'code', required: true, autocomplete: 'off' }), field('Username', { name: 'username', required: true, autocomplete: 'username' }),
       field('Password (10 characters or more)', { name: 'password', type: 'password', required: true, minlength: 10, autocomplete: 'new-password' })], 'Next', async d => {
       const r = await post('/api/setup/start', d);
+      const qr = await qrSvg(r.uri, 'QR code for your authenticator app');
       $main.replaceChildren(h('section', { class: 'card narrow' }, h('h1', {}, 'Add Cabover to your authenticator app'),
-        h('p', {}, 'In the app, choose to add an account by entering a key, then type this key (time-based):'),
-        h('div', { class: 'key' }, r.key),
-        h('p', { class: 'muted' }, 'On a phone with the app installed, you can also tap: ', h('a', { href: r.uri }, 'add to authenticator')),
+        h('div', { class: 'totp-setup' }, qr,
+          h('div', { class: 'stack' },
+            h('p', { style: 'margin:0' }, 'Scan this with your authenticator app (Google Authenticator, Authy, 1Password, Bitwarden…). On a phone with the app, you can tap ', h('a', { href: r.uri }, 'add to authenticator'), ' instead.'),
+            h('p', { class: 'muted', style: 'margin:0' }, 'Can’t scan? Choose to enter a key in the app, and type this one (time-based):'),
+            h('div', { class: 'key' }, r.key))),
         form([field('Enter the 6-digit code it shows', { name: 'code', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '\\d{6}' })], 'Finish', async d2 => {
           await post('/api/setup/finish', { token: r.token, code: d2.code }); start();
         })));

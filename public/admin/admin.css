@@ -326,3 +326,5 @@ table.cust tr.is-closed td.c-name a { color: var(--c-muted); }
 .fbp-err { margin: 0; color: var(--bad); font-size: 13px; }
 .fbp-err:empty { display: none; }
 .fb-pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); border-color: transparent; color: var(--ok); }
+.card .totp-setup { margin: 6px 0 14px; }
+.card .totp-setup .key { font-size: 15px; }

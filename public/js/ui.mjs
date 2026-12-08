@@ -132,3 +132,19 @@ export async function shrinkImage(file) {
     return new File([blob], (file.name || 'receipt').replace(/\.\w+$/, '') + ext, { type: blob.type });
   } catch { return file; }
 }
+
+/** A QR code for `text` as an SVG (black on white, with a quiet border), for authenticator apps to scan. */
+export async function qrSvg(text, label = 'QR code') {
+  const { default: qrcode } = await import('/vendor/qrcode/qrcode.mjs');
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label);
+  const bg = document.createElementNS(NS, 'rect');
+  for (const [k, v] of [['x', -4], ['y', -4], ['width', n + 8], ['height', n + 8], ['fill', '#fff']]) bg.setAttribute(k, v);
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
+  const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', '#000');
+  svg.append(bg, path);
+  return svg;
+}

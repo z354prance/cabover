@@ -411,14 +411,8 @@ async function securityCard() {
         h('button', { type: 'button', onclick: async e => {
           e.target.disabled = true;
           const t = await post('/api/security/totp/start', {});
-          const { default: qrcode } = await import('/vendor/qrcode/qrcode.mjs');
-          const q = qrcode(0, 'M'); q.addData(t.uri); q.make();
-          const n = q.getModuleCount(), NS = 'http://www.w3.org/2000/svg';
-          const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR code for your authenticator app');
-          const bg = document.createElementNS(NS, 'rect'); bg.setAttribute('x', -4); bg.setAttribute('y', -4); bg.setAttribute('width', n + 8); bg.setAttribute('height', n + 8); bg.setAttribute('fill', '#fff'); svg.append(bg);
-          let d = '';
-          for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-          const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', '#000'); svg.append(path);
+          const { qrSvg } = await import('/js/ui.mjs');
+          const svg = await qrSvg(t.uri, 'QR code for your authenticator app');
           const f = h('form', {}, field('Code shown in the app', { name: 'code', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6 }), h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Turn on'));
           onSubmit(f, async dd => { const r = await post('/api/security/totp/confirm', dd); await paint(); showCodes(r.codes); });
           e.target.replaceWith(h('div', { class: 'totp-setup' }, svg,
