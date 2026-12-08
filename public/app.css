@@ -834,3 +834,5 @@ a{color:var(--c-accent)}
 .lr-main small{color:var(--c-muted);overflow-wrap:anywhere}
 .lr-main small.neg{color:var(--c-neg,#b3261e)}
 .lr-amt{font-weight:700;font-variant-numeric:tabular-nums}
+.demo-bar .demo-car{min-height:36px;padding:4px 30px 4px 12px;font-size:14px;width:auto}
+@media (max-width:640px){.demo-bar .demo-car{min-height:32px;font-size:13px}}

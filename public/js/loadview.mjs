@@ -4,6 +4,8 @@ import { store, save } from './store.mjs';
 import * as P from './prefs.mjs';
 import * as S from './statements.mjs';
 import * as L from './loads.mjs';
+import { sampleLines } from './demoshape.mjs';
+import { today } from './ui.mjs';
 
 const state = { results: null, busy: '' };
 
@@ -15,6 +17,17 @@ export function view(ctx, rerender) {
 function choose(ctx, rerender) {
   const status = h('p', { class: 'muted', 'aria-live': 'polite', style: 'margin:0' }, state.busy);
   const input = h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, hidden: true });
+  // One reading opens the trip form filled in; several go to the tick list.
+  const finish = out => {
+    if (out.length === 1) {
+      const { file, R } = out[0], dup = L.findDup(R, store.data.trips);
+      L.pending.trip = { fill: L.toTrip(R, P.payPct()), warn: [...R.warnings, dup ? `This load looks like it’s already in your trips (${dup.trip}, ${fmtLong(dup.date)}); saving makes a second copy.` : ''].filter(Boolean), from: `${file} (${R.kind})` };
+      ctx.go('new/trips?read=1');
+      return;
+    }
+    state.results = out;
+    rerender();
+  };
   input.addEventListener('change', async () => {
     const files = [...input.files]; input.value = '';
     if (!files.length) return;
@@ -25,15 +38,7 @@ function choose(ctx, rerender) {
       catch (e) { console.error(e); out.push({ file: f.name, R: { warnings: ['This PDF couldn’t be opened.'], accLines: [], kind: 'unreadable' } }); }
     }
     status.textContent = '';
-    if (out.length === 1) {
-      // One load: open the trip form filled in, to check and save.
-      const { file, R } = out[0], dup = L.findDup(R, store.data.trips);
-      L.pending.trip = { fill: L.toTrip(R, P.payPct()), warn: [...R.warnings, dup ? `This load looks like it’s already in your trips (${dup.trip}, ${fmtLong(dup.date)}); saving makes a second copy.` : ''].filter(Boolean), from: `${file} (${R.kind})` };
-      ctx.go('new/trips?read=1');
-      return;
-    }
-    state.results = out;
-    rerender();
+    finish(out);
   });
   const drop = h('button', { type: 'button', class: 'dropzone', onclick: () => input.click() },
     h('span', { class: 'dz-ic' }, icon('doc', 30)), h('b', {}, 'Choose load PDFs'), h('small', {}, 'or drop them here · one load, or a stack at once'));
@@ -52,6 +57,11 @@ function choose(ctx, rerender) {
     h('div', { class: 'pagehead' }, h('div', {}, h('h1', {}, 'Read load paperwork'), h('p', { class: 'sub' }, 'Rate confirmations and load sheets, turned into trips you check before saving.'))),
     h('div', { class: 'entry-grid' },
       h('div', { class: 'form entry-form' }, drop, input, status,
+        // The demo has no paperwork of its own, so it offers a made-up rate confirmation to read.
+        store.demo ? h('button', { type: 'button', class: 'quiet', onclick: () => {
+          const lines = sampleLines(P.carrier(), today());
+          finish([{ file: car === 'landstar' ? 'sample Landstar rate confirmation' : 'sample rate confirmation', R: L.readPaper(lines, []) }]);
+        } }, car === 'landstar' ? 'Try it with a sample Landstar rate confirmation' : 'Try it with a sample rate confirmation') : null,
         h('p', { class: 'hint', style: 'margin:0' }, pct < 100 ? `Your line haul is worked out at your ${num(pct, 1)}% share (Settings → How you run). Change it on any load.` : 'Paid a share of line haul instead of the whole thing? Set your % in Settings → How you run first.')),
       h('aside', { class: 'entry-side after' }, h('section', { class: 'sumcard full' },
         h('span', { class: 'sum-k' }, 'How it works'),

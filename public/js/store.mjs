@@ -1,6 +1,7 @@
 // One year's records, kept in memory and refreshed live. Paths: years/<year>/<kind>/<id>.
 import { api, post } from './api.mjs';
 import * as outbox from './outbox.mjs';
+import { reshape } from './demoshape.mjs';
 
 export const KINDS = ['fuel', 'trips', 'expenses', 'fixed', 'receipts', 'students', 'studentpay'];
 const listeners = new Set();
@@ -37,9 +38,19 @@ export async function load(year = store.year) {
   store.company = company || {};
   const now = String(new Date().getFullYear());
   store.years = [...new Set([...(years?.years || []), now, store.year])].sort().reverse();
+  if (store.demo) { demoRaw = { data: { ...store.data }, template: store.template }; demoShape(); }
   await applyWaiting(year);
   store.loaded = true;
   notify();
+}
+
+/** The demo's sample as stored, and the same books reshaped for the carrier and share the visitor picked. */
+let demoRaw = null;
+function demoShape() {
+  if (!demoRaw) return;
+  const out = reshape(demoRaw, store.prefs.features || {});
+  for (const k of KINDS) store.data[k] = out.data[k] || [];
+  store.template = out.template;
 }
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -79,6 +90,7 @@ export async function saveMeta(path, data) {
     if (!/^meta\/(features|categories|home|menu|reports|breakeven)$/.test(path)) throw new Error('This is the live demo, so changes are switched off. Start a free trial to keep your own books.');
     store.prefs[k] = data;
     try { sessionStorage.setItem(DEMO_PREFS, JSON.stringify({ ...demoPrefs(), [k]: data })); } catch {}
+    if (k === 'features') demoShape(); // picking a carrier or a share reshapes the sample books
     notify();
     return;
   }

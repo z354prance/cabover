@@ -1,6 +1,6 @@
 // The signed-in app: shell (sidebar on desktop, tab bar on phones), routing and the quick-add sheet.
 import { h, icon, sheet, toast, shrinkImage, today } from './ui.mjs';
-import { store, load, live, onChange, save } from './store.mjs';
+import { store, load, live, onChange, save, saveMeta } from './store.mjs';
 import { uploadFile } from './api.mjs';
 import * as outbox from './outbox.mjs';
 import * as screens from './screens.mjs';
@@ -40,6 +40,7 @@ export async function mount(session, cards) {
     h('span', {}, h('b', {}, 'Live demo.'), h('span', { class: 'demo-long' }, ' Three years of a made-up driver’s books. Open any form and try it;'), ' ',
       h('a', { href: '#/settings?s=business' }, 'change the look in Settings'), h('span', { class: 'demo-long' }, '. Nothing is saved.')),
     h('span', { class: 'demo-acts' },
+      demoCarrier(),
       h('button', { type: 'button', class: 'quiet small-btn', onclick: exitDemo }, 'Exit demo'),
       h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial'))));
   addEventListener('hashchange', () => render());
@@ -58,6 +59,25 @@ export async function mount(session, cards) {
   await load();
   live();
   sendWaiting();
+}
+
+/**
+ * The demo's carrier switch: the same sample year, read as a Prime driver's, a Landstar BCO's (freight bills,
+ * agents, line haul booked and a 72% share), or another carrier's. It stays in this tab, like every demo setting.
+ */
+function demoCarrier() {
+  const sel = h('select', { class: 'pill demo-car', 'aria-label': 'Show the demo as' },
+    Object.entries(P.CARRIERS).map(([id, c]) => h('option', { value: id }, id === 'other' ? 'Another carrier' : `Leased to ${c.name.replace(' (BCO)', '')}`)));
+  const sync = () => { sel.value = P.carrier(); };
+  sel.addEventListener('change', async () => {
+    const feats = store.prefs.features || {}, car = sel.value;
+    // Landstar shows the share-of-line-haul pay; the others keep the whole line haul unless the visitor sets a %.
+    const payPct = car === 'landstar' ? (feats.payPct && feats.payPct < 100 ? feats.payPct : 72) : 100;
+    await saveMeta('meta/features', { ...feats, carrier: car, payPct });
+    toast(car === 'landstar' ? 'Showing the demo as a Landstar BCO: freight bills, agents, and a 72% share of line haul.' : car === 'other' ? 'Showing the demo as another carrier’s driver.' : 'Showing the demo as a Prime leased operator.');
+  });
+  onChange(sync); sync();
+  return sel;
 }
 
 /** Leaves the demo: signs the visitor out, forgets what they tried, and goes back to the home page. */
