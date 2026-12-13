@@ -7,7 +7,8 @@ import * as L from './loads.mjs';
 import { sampleLines } from './demoshape.mjs';
 import { today } from './ui.mjs';
 
-const state = { results: null, busy: '' };
+const state = { results: null, busy: '', queued: null };
+export function queue(files) { state.results = null; state.queued = [...files]; }
 
 export function view(ctx, rerender) {
   if (!ctx.canWrite) return h('section', { class: 'panel' }, h('h1', {}, 'Load paperwork'), h('p', {}, 'Your role can’t add entries.'));
@@ -28,8 +29,7 @@ function choose(ctx, rerender) {
     state.results = out;
     rerender();
   };
-  input.addEventListener('change', async () => {
-    const files = [...input.files]; input.value = '';
+  const readFiles = async files => {
     if (!files.length) return;
     const out = [];
     for (const [i, f] of files.entries()) {
@@ -39,7 +39,9 @@ function choose(ctx, rerender) {
     }
     status.textContent = '';
     finish(out);
-  });
+  };
+  input.addEventListener('change', () => { const files = [...input.files]; input.value = ''; readFiles(files); });
+  if (state.queued?.length) { const q = state.queued; state.queued = null; queueMicrotask(() => readFiles(q)); }
   const drop = h('button', { type: 'button', class: 'dropzone', onclick: () => input.click() },
     h('span', { class: 'dz-ic' }, icon('doc', 30)), h('b', {}, 'Choose load PDFs'), h('small', {}, 'or drop them here · one load, or a stack at once'));
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });

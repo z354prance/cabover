@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { send, readBody, readJSON, parseCookies, cookie, serveStatic } = require('./http');
 const { Accounts, Limiter, clientIp, can, ROLES, userError } = require('./auth');
-const { DEFAULT_THEME, TOKENS, FONT_LIST, LAYOUT, PRESETS, CORNERS, validateTheme, validateLayout, themeCss, contrastWarnings, buildTheme } = require('./theme');
+const { DEFAULT_THEME, TOKENS, FONT_LIST, LAYOUT, PRESETS, CHART_PALETTES, CORNERS, validateTheme, validateLayout, themeCss, contrastWarnings, buildTheme } = require('./theme');
 const { splitPath } = require('./paths');
 const crypto = require('node:crypto');
 const { sha256 } = require('./crypto');
@@ -456,7 +456,8 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
     if (method === 'POST' && route === '/api/branding/preview') {
       if (!isDemo) need('admin'); // demo visitors try looks out; nothing is saved
       const b = await readJSON(req);
-      const theme = validateTheme({ ...buildTheme(b.look || {}), layout: validateLayout(b.layout) });
+      const base = b.theme ? b.theme : buildTheme(b.look || {});
+      const theme = validateTheme({ ...base, layout: validateLayout(b.layout ?? base.layout) });
       // The whole stylesheet, so a font or layout tried here shows exactly as it would once saved.
       return send(res, 200, { theme, css: themeCss(theme), warnings: contrastWarnings(theme) });
     }
@@ -464,8 +465,9 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       if (method === 'GET') {
         const theme = validateTheme(ws.getSetting('theme', DEFAULT_THEME));
         return send(res, 200, { name: record.name, theme, warnings: contrastWarnings(theme), tokens: TOKENS, fonts: Object.entries(FONT_LIST).map(([id, [label]]) => ({ id, label })), layout: LAYOUT,
-          presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, colors: p.colors })), corners: Object.keys(CORNERS),
-          logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '' });
+          presets: Object.entries(PRESETS).map(([id, p]) => ({ id, name: p.name, colors: p.colors })),
+          chartPalettes: Object.entries(CHART_PALETTES).map(([id, p]) => ({ id, name: p.name, desc: p.desc, colors: p.colors || null })),
+          corners: Object.keys(CORNERS), logo: ws.getSetting('logo')?.updated || null, shortName: ws.getSetting('short_name') || '' });
       }
       if (method === 'PUT') {
         need('admin'); writable();

@@ -75,7 +75,7 @@ function showSetup(s) {
   const where = s.workspace.mode === 'selfhost'
     ? 'You’ll find the setup code in Cabover’s log, printed when it started (for Docker: docker logs cabover).'
     : 'Use the setup code you received when this workspace was created.';
-  show(h('section', { class: 'card narrow' },
+  show(h('section', { class: 'card narrow signin' },
     h('h1', {}, 'Set up Cabover'), h('p', { class: 'muted' }, where), form));
 }
 
@@ -105,7 +105,7 @@ function showLogin(s) {
 function showForgot(s) {
   const back = h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back to sign in');
   if (!s.resetByEmail) {
-    return show(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+    return show(h('section', { class: 'card narrow signin' }, h('h1', {}, 'Forgot your password?'),
       h('p', {}, 'Ask the owner of this workspace to help, or if you run Cabover yourself, print a reset link with:'),
       h('p', {}, h('code', {}, 'node src/cli.js reset-link default YOUR-USERNAME')), back));
   }
@@ -114,7 +114,7 @@ function showForgot(s) {
     field('Username or email', { name: 'who', required: true, autocomplete: 'username', autofocus: true }),
     h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Email me a reset link'), done);
   onSubmit(form, async d => { done.textContent = (await post('/api/password/forgot', d)).message; });
-  show(h('section', { class: 'card narrow' }, h('h1', {}, 'Forgot your password?'),
+  show(h('section', { class: 'card narrow signin' }, h('h1', {}, 'Forgot your password?'),
     h('p', { class: 'muted' }, 'We’ll email a link to choose a new one.'), form, back));
 }
 
@@ -127,11 +127,11 @@ function showReset(s) {
   onSubmit(form, async d => {
     await post('/api/password/reset', { token, password: d.password });
     history.replaceState(null, '', '/');
-    show(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? 'You’re all set' : 'Password changed'),
+    show(h('section', { class: 'card narrow signin' }, h('h1', {}, welcome ? 'You’re all set' : 'Password changed'),
       h('p', { class: 'muted' }, welcome ? 'Sign in with your username and the password you just chose.' : 'Every device was signed out. Sign in with your new password.'),
       h('button', { type: 'button', onclick: () => start() }, 'Sign in')));
   });
-  show(h('section', { class: 'card narrow' }, h('h1', {}, welcome ? `Welcome to ${s.workspace.name}` : 'Choose a new password'),
+  show(h('section', { class: 'card narrow signin' }, h('h1', {}, welcome ? `Welcome to ${s.workspace.name}` : 'Choose a new password'),
     h('p', { class: 'muted' }, welcome ? 'Choose a password to finish setting up your account. Then sign in with your username and this password.' : s.workspace.name), form));
 }
 
@@ -204,33 +204,247 @@ function applyDemoLook() {
 async function brandingCard({ demo = false } = {}) {
   const b = await api('/api/branding');
   let theme = structuredClone(b.theme);
-  const look = { preset: 'cabover', accent: null, corners: 'soft', ...(b.theme.look || {}), font: b.theme.font };
+  const look = { preset: 'cabover', accent: null, corners: 'soft', chart: 'own', radius: b.theme.radius ?? 12, ...(b.theme.look || {}), font: b.theme.font };
   const layout = { ...b.theme.layout };
   const root = document.documentElement;
   const kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
-  let css = null;
-  // Shows the look on the page as you choose: the server's stylesheet for it, plus any colours edited by hand.
+  const CORNERS_PX = { square: 2, soft: 12, round: 22 };
+  let css = null, customDirty = false, syncSwatches = () => {};
+
+  const hexLum = hex => {
+    const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const crRatio = (fg, bg) => {
+    const [x, y] = [hexLum(fg), hexLum(bg)].sort((p, q) => q - p);
+    return ((x + 0.05) / (y + 0.05)).toFixed(1);
+  };
+
+  // Shows the look on the page as you choose: the server's stylesheet for it, plus any hand-edited variables.
   const preview = () => {
     if (css) liveTheme(css);
     for (const [k, [l, d]] of Object.entries(theme.colors)) root.style.setProperty('--c-' + kebab(k), `light-dark(${l},${d})`);
+    if (theme.radius != null) root.style.setProperty('--radius', `${theme.radius}px`);
+    syncPreviewAttrs();
+    syncSwatches();
   };
-  const keepForVisit = () => {
-    const colours = Object.entries(theme.colors).map(([k, [l, d]]) => `--c-${kebab(k)}:light-dark(${l},${d});`).join('');
-    try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ css: (css || '') + `:root{${colours}}` })); } catch {}
-    preview(); done.textContent = 'Applied for this visit. In your own Cabover, Save keeps it for everyone in your business.';
+  const keepForVisit = async () => {
+    try {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+        await runPreview(customDirty ? { theme: { ...theme, font: look.font }, layout } : { look, layout });
+      }
+      const colours = Object.entries(theme.colors).map(([k, [l, d]]) => `--c-${kebab(k)}:light-dark(${l},${d});`).join('');
+      try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ css: (css || '') + `:root{--radius:${theme.radius}px;${colours}}` })); } catch {}
+      preview(); done.textContent = 'Applied for this visit. In your own Cabover, Save keeps it for everyone in your business.';
+    } catch (x) { errEl.textContent = x.message || 'Could not apply look.'; }
   };
-  const warnings = h('div', { 'aria-live': 'polite' });
-  const showWarnings = list => warnings.replaceChildren(...list.map(w =>
-    h('p', { class: 'warn' }, `Hard to read in ${w.mode} mode: ${b.tokens[w.text]} on ${b.tokens[w.background]} (contrast ${w.ratio}, needs ${w.needed}).`)));
-  showWarnings(b.warnings);
+
+  const warnings = h('div', { class: 'studio-warns', 'aria-live': 'polite' });
+  const contrastPill = h('span', { class: 'lp-badge' });
+  const showWarnings = list => {
+    const n = (list || []).length;
+    contrastPill.className = 'lp-badge' + (n ? ' alert' : '');
+    contrastPill.textContent = n ? `${n} contrast alert${n === 1 ? '' : 's'}` : '✓ Readable AA+';
+    warnings.replaceChildren(...(list || []).map(w =>
+      h('p', { class: 'warn' }, `Hard to read in ${w.mode} mode: ${b.tokens[w.text]} on ${b.tokens[w.background]} (contrast ${w.ratio}, needs ${w.needed}).`)));
+  };
   const done = h('p', { class: 'ok', 'aria-live': 'polite' });
+  const errEl = h('p', { class: 'error', role: 'alert' });
   const afterSave = r => {
-    showWarnings(r.warnings); done.textContent = 'Saved.';
+    showWarnings(r.warnings); done.textContent = 'Saved.'; errEl.textContent = '';
     root.removeAttribute('style'); liveTheme(null);
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
   };
 
-  /* --- logo --- */
+  /* --- live mini studio preview --- */
+  const livePrev = h('div', { class: 'look-preview lp-sticky' },
+    h('div', { class: 'lp-hd' },
+      h('div', {}, h('b', {}, 'Live Studio Preview'), h('span', {}, 'Updates the whole app as you customize')),
+      contrastPill),
+    h('div', { class: 'lp-stage' },
+      h('div', { class: 'lp-rail' }, h('i', { class: 'lp-livery' }), h('span', { class: 'on' }, 'Home'), h('span', {}, 'Trips'), h('span', {}, 'Fuel')),
+      h('div', { class: 'lp-sheet' },
+        h('div', { class: 'lp-top lp-hero' }, h('div', {}, h('small', {}, 'Net kept'), h('b', {}, '$78,702')), h('span', { class: 'lp-cta' }, '+ Log')),
+        h('div', { class: 'lp-bars', 'aria-hidden': 'true' },
+          h('i', { class: 'in', style: 'height:82%' }), h('i', { class: 'out', style: 'height:54%' }),
+          h('i', { class: 'in', style: 'height:92%' }), h('i', { class: 'out', style: 'height:60%' }),
+          h('i', { class: 'in', style: 'height:76%' }), h('i', { class: 'out', style: 'height:48%' })),
+        h('div', { class: 'lp-foot' }, h('span', { class: 'pos' }, '+$1,274 kept'), h('span', { class: 'neg' }, '−$488 fuel')))));
+  const syncPreviewAttrs = () => {
+    livePrev.dataset.sidebar = layout.sidebar || 'dark';
+    livePrev.dataset.cards = layout.cards || 'dark';
+    livePrev.dataset.stripe = layout.stripe || 'off';
+    livePrev.dataset.navpos = layout.navPos || 'left';
+    livePrev.dataset.navstyle = layout.navStyle || 'pill';
+    livePrev.dataset.chartstyle = layout.chartStyle || 'rounded';
+    livePrev.dataset.surface = layout.surface || 'crisp';
+    livePrev.dataset.pattern = layout.bgPattern || 'none';
+  };
+  syncPreviewAttrs();
+  showWarnings(b.warnings);
+
+  /* --- server preview debouncer --- */
+  let timer;
+  const runPreview = async payload => {
+    const r = await post('/api/branding/preview', payload);
+    theme = r.theme; css = r.css;
+    root.removeAttribute('style');
+    preview();
+    showWarnings(r.warnings);
+  };
+  const refreshLook = (isCustom = false) => {
+    customDirty = isCustom;
+    done.textContent = ''; errEl.textContent = '';
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      timer = null;
+      try {
+        await runPreview(customDirty ? { theme: { ...theme, font: look.font }, layout } : { look, layout });
+      } catch (x) { errEl.textContent = x.message || 'Preview failed.'; }
+    }, 120);
+    paint();
+  };
+
+  /* --- style recipes (curated 1-click combinations) --- */
+  const RECIPES = [
+    { id: 'cabover', name: 'Cabover Classic', desc: 'Floating frame, warm cream sheet & burnt-orange dials',
+      look: { preset: 'cabover', accent: null, corners: 'soft', radius: 12, font: 'system', chart: 'own' },
+      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'dark', cards: 'dark', stripe: 'off', bgPattern: 'none', navWidth: 'regular', navPos: 'left', navStyle: 'pill', chartStyle: 'rounded', numStyle: 'default', headFont: null } },
+    { id: 'swiss', name: 'Swiss Hairline', desc: 'Crisp 2px ledger lines, light rail & monospace figures',
+      look: { preset: 'ink', accent: '#1f5fa8', corners: 'square', radius: 2, font: 'inter', chart: 'editorial' },
+      layout: { density: 'compact', shell: 'flush', surface: 'outlined', sidebar: 'light', cards: 'light', stripe: 'top', bgPattern: 'none', navWidth: 'compact', navPos: 'left', navStyle: 'bar', chartStyle: 'sharp', numStyle: 'mono', headFont: 'inter' } },
+    { id: 'nightcab', name: 'Night Cab', desc: 'Midnight instrument deck, indigo-amber contrast & glow',
+      look: { preset: 'nightshift', accent: '#ffb02e', corners: 'soft', radius: 14, font: 'archivo', chart: 'cobalt' },
+      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'midnight', cards: 'cab', stripe: 'side', bgPattern: 'glow', mode: 'dark', navWidth: 'regular', navPos: 'left', navStyle: 'solid', chartStyle: 'pill', numStyle: 'bold', headFont: 'archivo' } },
+    { id: 'fintech', name: 'Tonal Fintech', desc: 'Elevated paper sheet, tinted sidebar & rounded ocean bars',
+      look: { preset: 'coastal', accent: '#0e6e7a', corners: 'round', radius: 20, font: 'inter', chart: 'ocean' },
+      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'tinted', cards: 'light', stripe: 'off', bgPattern: 'dots', mode: 'auto', navWidth: 'regular', navPos: 'left', navStyle: 'pill', chartStyle: 'rounded', numStyle: 'default', headFont: 'nunito' } },
+    { id: 'diesel', name: 'Diesel Shop', desc: 'Heavy shop-floor borders, high-vis yellow & corner stripe',
+      look: { preset: 'diesel', accent: null, corners: 'square', radius: 4, font: 'barlow', chart: 'copper' },
+      layout: { density: 'compact', shell: 'sheet', surface: 'outlined', sidebar: 'dark', cards: 'cab', stripe: 'both', bgPattern: 'none', navWidth: 'regular', navPos: 'left', navStyle: 'bar', chartStyle: 'sharp', numStyle: 'mono', headFont: 'barlow' } },
+    { id: 'evergreen', name: 'Evergreen Dispatch', desc: 'Full-forest accent frame, wide rail & classic accounting',
+      look: { preset: 'evergreen', accent: null, corners: 'soft', radius: 12, font: 'plex', chart: 'accounting' },
+      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'accent', cards: 'dark', stripe: 'off', bgPattern: 'none', navWidth: 'wide', navPos: 'left', navStyle: 'solid', chartStyle: 'rounded', numStyle: 'default', headFont: 'plex' } },
+  ];
+  const recipeMatches = r => Object.entries(r.look).every(([k, v]) => (look[k] ?? null) === v) && Object.entries(r.layout).every(([k, v]) => (layout[k] ?? null) === v);
+  const applyRecipe = r => {
+    Object.assign(look, r.look);
+    Object.assign(layout, r.layout);
+    theme.radius = r.look.radius;
+    fontSel.value = look.font;
+    headSel.value = layout.headFont || '';
+    refreshLook();
+  };
+
+  /* --- Tab 1: Recipes & Colors --- */
+  const recipeGrid = h('div', { class: 'recipe-grid' });
+  const presetGrid = h('div', { class: 'preset-grid' });
+  const accentRow = h('div', { class: 'accent-row' });
+  const chartGrid = h('div', { class: 'chart-grid' });
+  const ACCENTS = [
+    ['#b84a14', 'Cabover Orange'], ['#1f5fa8', 'Interstate Blue'], ['#0e6e7a', 'Coastal Teal'], ['#2e6b45', 'Evergreen'],
+    ['#1d7854', 'Emerald'], ['#7a3a8c', 'Plum'], ['#9b1c2e', 'Cherry'], ['#b3261e', 'Signal Red'],
+    ['#8a6a00', 'Diesel Gold'], ['#a35f00', 'Amber'], ['#475569', 'Steel Slate'], ['#312e81', 'Midnight Indigo'],
+    ['#6b4423', 'Saddle Brown'], ['#2b2b2b', 'Graphite'],
+  ];
+  const customAccent = h('input', { type: 'color', 'aria-label': 'Custom accent colour', title: 'Custom accent colour', value: look.accent || '#b84a14',
+    oninput: e => { look.accent = e.target.value; accentHex.value = look.accent; refreshLook(); } });
+  const accentHex = h('input', { type: 'text', class: 'hex-in', 'aria-label': 'Accent hex code', placeholder: '#b84a14', maxlength: 7, value: look.accent || '',
+    oninput: e => { const v = e.target.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) { look.accent = v.toLowerCase(); customAccent.value = look.accent; refreshLook(); } } });
+
+  /* --- Tab 2 & Tab 3 & Tab 4 controls --- */
+  const cornerRow = h('div', { class: 'seg' });
+  const radVal = h('span', { class: 'rad-val' }, `${look.radius}px`);
+  const radRange = h('input', { type: 'range', min: 0, max: 24, step: 1, value: look.radius, 'aria-label': 'Corner radius in pixels',
+    oninput: e => { look.radius = Number(e.target.value); theme.radius = look.radius; radVal.textContent = `${look.radius}px`; refreshLook(customDirty); } });
+  const fontSel = h('select', { name: 'font', onchange: e => { look.font = e.target.value; refreshLook(customDirty); } },
+    b.fonts.map(f => h('option', { value: f.id, selected: f.id === look.font }, f.label)));
+  const headSel = h('select', { name: 'headFont', onchange: e => { layout.headFont = e.target.value || null; refreshLook(customDirty); } },
+    h('option', { value: '' }, 'Same as text'), b.fonts.map(f => h('option', { value: f.id, selected: f.id === layout.headFont }, f.label)));
+
+  const STUDIO_LAYOUT_GROUPS = {
+    surfaces: [
+      ['shell', 'Frame & sheet style', { sheet: 'Floating sheet', flush: 'Flush edge-to-edge', elevated: 'Deep float' }, 'How the main page sits inside the workspace frame on computers.'],
+      ['surface', 'Card & panel finish', { crisp: 'Crisp line', soft: 'Soft shadow', outlined: 'Bold border', flat: 'Flat' }, 'Borders and depth around KPI cards, forms and ledger lists.'],
+      ['cards', 'Hero card tone', { dark: 'Cab dark', cab: 'Gradient cab', accent: 'Accent colour', light: 'Paper light' }, 'Top summary block on Home, Fuel, Expenses and entry views.'],
+      ['stripe', 'Accent livery stripe', { off: 'Off', top: 'Top band', side: 'Left edge', both: 'Top + left' }, 'Classic owner-operator cab stripe running along the workspace sheet.'],
+      ['bgPattern', 'Sheet background texture', { none: 'Clean', dots: 'Drafting dots', glow: 'Subtle glow' }, null],
+      ['mode', 'Starts in mode', { auto: 'Match device', light: 'Light', dark: 'Dark' }, 'Default light or dark mode; each person can still switch from the sidebar.'],
+      ['motion', 'Transitions & motion', { normal: 'Smooth', reduced: 'Minimal' }, 'Reduces slide and hover animations across the app.'],
+    ],
+    layout: [
+      ['sidebar', 'Sidebar tone (computers)', { dark: 'Frame dark', light: 'Tinted paper', accent: 'Accent fill', tinted: 'Soft accent', midnight: 'Midnight slate' }, null],
+      ['navWidth', 'Sidebar width', { compact: 'Compact', regular: 'Regular', wide: 'Wide', rail: 'Hover rail' }, 'Hover rail collapses navigation into a slim icon bar until you point at it.'],
+      ['navPos', 'Sidebar placement', { left: 'Left', right: 'Right' }, null],
+      ['navStyle', 'Active link indicator', { pill: 'Soft pill', bar: 'Accent bar', solid: 'Solid badge' }, null],
+      ['density', 'Row & card spacing', { compact: 'Compact', regular: 'Regular', roomy: 'Roomy' }, 'Compact fits more ledger lines on screen; roomy makes buttons larger.'],
+      ['contentWidth', 'Page content width', { focused: 'Focused', normal: 'Balanced', full: 'Full width' }, null],
+      ['sidecar', 'Home sidecar position', { right: 'Right column', left: 'Left column', top: 'Top summary row' }, 'Where "This week" and "Needs a look" sit on the Home screen.'],
+      ['ledgerSplit', 'Trips & ledger split', { split: '50 / 50 split', wide: 'Wide detail', list: 'Wide list' }, 'Split balance between the ledger list and the inspector drawer.'],
+    ],
+    type: [
+      ['scale', 'Overall text scale', { 90: '90% Smaller', 100: '100% Regular', 110: '110% Larger', 120: '120% Largest' }, 'Scales text and controls across every screen for your whole business.'],
+      ['numStyle', 'KPI & ledger numerals', { default: 'Match heading', mono: 'Monospace', bold: 'Heavy poster' }, 'Styles dollar totals, mileage counters and rates.'],
+      ['chartStyle', 'Chart bar & gauge caps', { rounded: 'Rounded', sharp: 'Sharp ledger', pill: 'Full pill' }, null],
+    ],
+  };
+
+  const layoutBoxes = {
+    surfaces: h('div', { class: 'layout-opts' }),
+    layout: h('div', { class: 'layout-opts' }),
+    type: h('div', { class: 'layout-opts' }),
+  };
+
+  function paint() {
+    const curPreset = b.presets.find(p => p.id === look.preset) || b.presets[0];
+    recipeGrid.replaceChildren(...RECIPES.map(r => {
+      const p = b.presets.find(x => x.id === r.look.preset) || b.presets[0];
+      const ac = r.look.accent || p.colors.accent[0];
+      return h('button', { type: 'button', class: 'recipe-card', 'aria-pressed': String(!customDirty && recipeMatches(r)), onclick: () => applyRecipe(r) },
+        h('span', { class: 'rc-sw', 'aria-hidden': 'true' },
+          h('i', { style: `background:${p.colors.bg[0]}` }),
+          h('i', { style: `background:${r.layout.sidebar === 'midnight' ? '#0b1017' : r.layout.sidebar === 'accent' ? ac : p.colors.ink[0]}` }),
+          h('i', { style: `background:${ac}` })),
+        h('span', { class: 'rc-meta' }, h('b', {}, r.name), h('small', {}, r.desc)));
+    }));
+    presetGrid.replaceChildren(...b.presets.map(p => h('button', { type: 'button', class: 'preset', 'aria-pressed': String(p.id === look.preset),
+      onclick: () => { look.preset = p.id; refreshLook(); } },
+      h('span', { class: 'name' }, p.name),
+      h('span', { class: 'dots' }, ['bg', 'ink', 'accent', 'chart1'].map(k => h('span', { style: `background:${p.colors[k][0]}` })), h('span', { class: 'sep' }), ['bg', 'accent'].map(k => h('span', { style: `background:${p.colors[k][1]}` }))))));
+    accentRow.replaceChildren(
+      h('button', { type: 'button', class: 'swatch-btn own', 'aria-pressed': String(!look.accent),
+        onclick: () => { look.accent = null; accentHex.value = ''; refreshLook(); } }, 'Look’s own'),
+      ...ACCENTS.map(([c, label]) => h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label, title: label, 'aria-pressed': String(look.accent === c), style: `background:${c}`,
+        onclick: () => { look.accent = c; customAccent.value = c; accentHex.value = c; refreshLook(); } })),
+      h('label', { class: 'swatch-btn custom', title: 'Custom colour picker' }, customAccent),
+      accentHex);
+    if (b.chartPalettes) {
+      chartGrid.replaceChildren(...b.chartPalettes.map(cp => {
+        const cols = cp.colors || curPreset.colors;
+        return h('button', { type: 'button', class: 'chart-opt', 'aria-pressed': String(cp.id === (look.chart || 'own')),
+          onclick: () => { look.chart = cp.id; refreshLook(); } },
+          h('span', { class: 'co-meta' }, h('b', {}, cp.name), h('small', {}, cp.desc)),
+          h('span', { class: 'co-bars', 'aria-hidden': 'true' },
+            ['positive', 'chart1', 'chart2'].map((k, idx) => h('i', { style: `height:${[22, 14, 18][idx]}px;background:${cols[k][0]}` }))));
+      }));
+    }
+    cornerRow.replaceChildren(...b.corners.map(c => h('button', { type: 'button', 'aria-pressed': String(c === look.corners),
+      onclick: () => { look.corners = c; look.radius = CORNERS_PX[c]; theme.radius = look.radius; radRange.value = String(look.radius); radVal.textContent = `${look.radius}px`; refreshLook(customDirty); } }, c[0].toUpperCase() + c.slice(1))));
+    radRange.value = String(look.radius);
+    radVal.textContent = `${look.radius}px`;
+    for (const [tabKey, rows] of Object.entries(STUDIO_LAYOUT_GROUPS)) {
+      layoutBoxes[tabKey].replaceChildren(...rows.filter(([k]) => b.layout[k]).map(([k, label, names, hint]) =>
+        h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, label),
+          h('div', { class: 'seg', role: 'group', 'aria-label': label }, b.layout[k].map(v =>
+            h('button', { type: 'button', 'aria-pressed': String(String(layout[k] ?? '') === v),
+              onclick: () => { layout[k] = v; refreshLook(customDirty); } }, names[v] || v))),
+          hint ? h('span', { class: 'hint', style: 'margin:0' }, hint) : null)));
+    }
+  }
+
+  /* --- Tab 5: Brand, Custom Tokens & JSON --- */
   const logoBox = h('div', { class: 'logo-preview' });
   const showLogo = v => logoBox.replaceChildren(v ? h('img', { src: `/brand-logo?v=${v}`, alt: 'Your logo' }) : h('span', { class: 'muted' }, 'No logo yet'));
   showLogo(b.logo);
@@ -249,95 +463,166 @@ async function brandingCard({ demo = false } = {}) {
   const removeBtn = h('button', { type: 'button', class: 'quiet', hidden: !b.logo, onclick: async () => {
     await post('/api/branding/logo', {}, 'DELETE'); showLogo(null); removeBtn.hidden = true;
   } }, 'Remove');
-  const logoSection = demo ? h('p', { class: 'muted', style: 'margin:0' }, 'Your own logo shows in the app, on the sign-in page, on the home-screen icon and at the top of every PDF report. Uploading is off in the demo; try a look and colours below.') : h('div', { class: 'logo-row' }, logoBox,
-    h('div', { class: 'stack' },
-      h('div', { class: 'row' }, h('button', { type: 'button', class: 'quiet', onclick: () => fileIn.click() }, 'Upload logo'), removeBtn, fileIn),
-      h('p', { class: 'muted', style: 'margin:0' }, 'Shows in the app, on the sign-in page, on your phone’s home-screen icon and at the top of every PDF report. Square works best.'),
-      logoErr));
+  const logoSection = demo
+    ? h('p', { class: 'muted', style: 'margin:0' }, 'Your own logo shows in the app, on the sign-in page, on the home-screen icon and at the top of every PDF report. Uploading is off in the demo; try any theme or layout below.')
+    : h('div', { class: 'logo-row' }, logoBox,
+      h('div', { class: 'stack' },
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'quiet', onclick: () => fileIn.click() }, 'Upload logo'), removeBtn, fileIn),
+        h('p', { class: 'muted', style: 'margin:0' }, 'Shows in the app, on the sign-in page, on your phone’s home-screen icon and at the top of every PDF report. Square works best.'),
+        logoErr));
 
-  /* --- the look: ready-made, accent, corners, font --- */
-  let timer;
-  const refreshLook = () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      try { const r = await post('/api/branding/preview', { look, layout }); theme = r.theme; css = r.css; root.removeAttribute('style'); preview(); showWarnings(r.warnings); } catch {}
-    }, 120);
-    paint();
+  const SWATCH_GROUPS = [
+    ['Surfaces', ['bg', 'panel', 'line']],
+    ['Brand & text', ['ink', 'muted', 'accent', 'accentInk']],
+    ['Money & graphs', ['positive', 'negative', 'chart1', 'chart2', 'chart3', 'chart4']],
+  ];
+  const swatchPickers = new Map(), swatchHexes = new Map(), swatchCr = new Map();
+  const updateSwatchesUi = () => {
+    for (const [k, [l, d]] of Object.entries(theme.colors)) {
+      if (swatchPickers.has(`${k}:0`)) swatchPickers.get(`${k}:0`).value = l;
+      if (swatchPickers.has(`${k}:1`)) swatchPickers.get(`${k}:1`).value = d;
+      if (swatchHexes.has(`${k}:0`)) swatchHexes.get(`${k}:0`).value = l;
+      if (swatchHexes.has(`${k}:1`)) swatchHexes.get(`${k}:1`).value = d;
+      const crEl = swatchCr.get(k);
+      if (crEl) {
+        const bgK = k === 'accentInk' ? 'accent' : (k === 'positive' || k === 'negative' ? 'panel' : 'bg');
+        crEl.textContent = `${crRatio(l, theme.colors[bgK][0])}:1 / ${crRatio(d, theme.colors[bgK][1])}:1`;
+      }
+    }
   };
-  const presetGrid = h('div', { class: 'preset-grid' });
-  const accentRow = h('div', { class: 'accent-row' });
-  const cornerRow = h('div', { class: 'seg' });
-  const ACCENTS = [['#b84a14', 'Orange'], ['#1f5fa8', 'Blue'], ['#b3261e', 'Red'], ['#2e6b45', 'Green'], ['#7a3a8c', 'Purple'], ['#8a6a00', 'Gold'], ['#2b2b2b', 'Black']];
-  const customAccent = h('input', { type: 'color', 'aria-label': 'Any colour', title: 'Any colour', value: look.accent || '#b84a14', oninput: e => { look.accent = e.target.value; refreshLook(); } });
-  function paint() {
-    presetGrid.replaceChildren(...b.presets.map(p => h('button', { type: 'button', class: 'preset', 'aria-pressed': String(p.id === look.preset), onclick: () => { look.preset = p.id; refreshLook(); } },
-      h('span', { class: 'name' }, p.name),
-      h('span', { class: 'dots' }, ['bg', 'ink', 'accent', 'chart2'].map(k => h('span', { style: `background:${p.colors[k][0]}` })), h('span', { class: 'sep' }), ['bg', 'accent'].map(k => h('span', { style: `background:${p.colors[k][1]}` }))))));
-    accentRow.replaceChildren(
-      h('button', { type: 'button', class: 'swatch-btn own', 'aria-pressed': String(!look.accent), onclick: () => { look.accent = null; refreshLook(); } }, 'Look’s own'),
-      ...ACCENTS.map(([c, label]) => h('button', { type: 'button', class: 'swatch-btn', 'aria-label': label, title: label, 'aria-pressed': String(look.accent === c), style: `background:${c}`, onclick: () => { look.accent = c; customAccent.value = c; refreshLook(); } })),
-      h('label', { class: 'swatch-btn custom', title: 'Any colour' }, customAccent));
-    cornerRow.replaceChildren(...b.corners.map(c => h('button', { type: 'button', 'aria-pressed': String(c === look.corners), onclick: () => { look.corners = c; refreshLook(); } }, c[0].toUpperCase() + c.slice(1))));
-  }
+  syncSwatches = updateSwatchesUi;
+  const swGroups = SWATCH_GROUPS.map(([title, keys]) => h('div', { class: 'sw-group' },
+    h('h4', {}, title),
+    h('div', { class: 'swatches' }, keys.filter(k => k in b.tokens).map(k => {
+      const cells = ['Light', 'Dark'].map((mode, i) => {
+        const picker = h('input', {
+          type: 'color', value: theme.colors[k][i], 'aria-label': `${b.tokens[k]}, ${mode} mode`, title: `${mode} mode`,
+          oninput: e => { theme.colors[k][i] = e.target.value; refreshLook(true); },
+        });
+        const hx = h('input', {
+          type: 'text', class: 'sw-hex', value: theme.colors[k][i], maxlength: 7, 'aria-label': `${b.tokens[k]} ${mode} hex`,
+          oninput: e => { const v = e.target.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) { theme.colors[k][i] = v.toLowerCase(); picker.value = theme.colors[k][i]; refreshLook(true); } },
+        });
+        swatchPickers.set(`${k}:${i}`, picker);
+        swatchHexes.set(`${k}:${i}`, hx);
+        return h('span', { class: 'sw-pair' }, picker, hx);
+      });
+      const showCr = ['ink', 'muted', 'accent', 'accentInk', 'positive', 'negative'].includes(k);
+      const crEl = showCr ? h('small', { class: 'sw-cr', title: 'Light / Dark WCAG contrast ratio' }) : null;
+      if (crEl) swatchCr.set(k, crEl);
+      return h('div', { class: 'swatch' }, h('div', { class: 'sw-head' }, h('span', {}, b.tokens[k]), crEl), h('div', { class: 'sw-inputs' }, ...cells));
+    }))));
+  updateSwatchesUi();
+
+  const jsonBox = h('textarea', { rows: 4, class: 'json-box', placeholder: 'Paste exported theme JSON here to import…', 'aria-label': 'Theme JSON' });
+  const jsonMsg = h('span', { class: 'muted', style: 'font-size:12.5px' });
+  const exportBtn = h('button', { type: 'button', class: 'quiet', onclick: async () => {
+    const payload = JSON.stringify({ theme: { ...theme, font: look.font, radius: look.radius }, layout }, null, 2);
+    jsonBox.value = payload;
+    try { await navigator.clipboard?.writeText(payload); jsonMsg.textContent = 'Copied theme JSON to clipboard.'; } catch { jsonMsg.textContent = 'Shown below — copy to save.'; }
+  } }, 'Export Theme JSON');
+  const importBtn = h('button', { type: 'button', class: 'quiet', onclick: async () => {
+    jsonMsg.textContent = '';
+    try {
+      const parsed = JSON.parse(jsonBox.value.trim());
+      const nextTheme = parsed.theme ? parsed.theme : parsed;
+      const nextLayout = parsed.layout || nextTheme.layout || layout;
+      await runPreview({ theme: nextTheme, layout: nextLayout });
+      Object.assign(layout, theme.layout || {});
+      look.font = theme.font;
+      look.radius = theme.radius;
+      fontSel.value = look.font;
+      headSel.value = layout.headFont || '';
+      customDirty = true;
+      paint();
+      jsonMsg.textContent = 'Imported into live preview. Save changes to keep it.';
+    } catch (x) { jsonMsg.textContent = x.message || 'Could not read that JSON.'; }
+  } }, 'Apply JSON');
+  const resetDefaultsBtn = h('button', { type: 'button', class: 'quiet', onclick: () => {
+    applyRecipe(RECIPES[0]);
+    layout.mode = 'auto';
+    layout.contentWidth = 'normal';
+    layout.sidecar = 'right';
+    layout.ledgerSplit = 'split';
+    layout.motion = 'normal';
+    refreshLook(false);
+    done.textContent = 'Reset to Cabover defaults in preview.';
+  } }, 'Reset to Cabover defaults');
+
+  /* --- 5 Sub-Tabs --- */
+  const STUDIO_TABS = [
+    ['colors', 'Recipes & Colors'],
+    ['surfaces', 'Shape & Surfaces'],
+    ['layout', 'Navigation & Layout'],
+    ['type', 'Typography & Scale'],
+    ['brand', 'Brand & Advanced'],
+  ];
+  let activeTab = 'colors';
+  const shortNameField = field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) });
+  const panes = {
+    colors: h('div', { class: 'studio-pane' },
+      h('h3', {}, 'Style recipes'), h('p', { class: 'muted', style: 'margin:0' }, 'One click switches the whole personality — palette, surfaces, fonts and graph styling.'), recipeGrid,
+      h('h3', {}, 'Colour preset'), presetGrid,
+      h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover automatically keeps text readable and graphs distinct.'), accentRow,
+      b.chartPalettes ? [h('h3', {}, 'Graph & money palette'), h('p', { class: 'muted', style: 'margin:0' }, 'Keep Revenue and Cost bars unmistakably distinct across every look.'), chartGrid] : []),
+    surfaces: h('div', { class: 'studio-pane', hidden: true },
+      h('h3', {}, 'Corners & roundness'),
+      h('div', { class: 'rad-row' }, cornerRow, h('div', { class: 'rad-slider' }, h('span', { class: 'muted' }, 'Exact radius'), radRange, radVal)),
+      layoutBoxes.surfaces),
+    layout: h('div', { class: 'studio-pane', hidden: true }, layoutBoxes.layout),
+    type: h('div', { class: 'studio-pane', hidden: true },
+      h('div', { class: 'two' }, h('label', {}, 'Body font', fontSel), h('label', {}, 'Headings & hero numbers', headSel)),
+      layoutBoxes.type),
+    brand: h('div', { class: 'studio-pane', hidden: true },
+      h('h3', {}, 'Workspace logo & home-screen name'), logoSection, shortNameField,
+      h('h3', {}, 'Every colour token (light & dark)'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Edit any surface, text, or chart colour directly with live WCAG contrast ratios.'),
+      ...swGroups,
+      h('h3', {}, 'Share or back up theme'),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, exportBtn, importBtn, resetDefaultsBtn),
+      jsonBox, jsonMsg),
+  };
+  const tabBtns = STUDIO_TABS.map(([id, label]) => h('button', {
+    type: 'button', class: 'st-tab', role: 'tab', 'aria-selected': String(id === activeTab), 'data-st': id,
+    onclick: () => {
+      activeTab = id;
+      for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== activeTab;
+      for (const btn of tabBtns) btn.setAttribute('aria-selected', String(btn.dataset.st === activeTab));
+    },
+  }, label));
+  const tabBar = h('div', { class: 'studio-tabs', role: 'tablist', 'aria-label': 'Appearance categories' }, ...tabBtns);
+
   paint();
-  const fontSel = h('select', { name: 'font', onchange: e => { look.font = e.target.value; refreshLook(); } },
-    b.fonts.map(f => h('option', { value: f.id, selected: f.id === look.font }, f.label)));
-  const headSel = h('select', { name: 'headFont', onchange: e => { layout.headFont = e.target.value || null; refreshLook(); } },
-    h('option', { value: '' }, 'Same as text'), b.fonts.map(f => h('option', { value: f.id, selected: f.id === layout.headFont }, f.label)));
 
-  /* --- layout: spacing, text size, sidebar, headline cards, starting mode --- */
-  const LAYOUT_LABELS = {
-    density: ['Spacing', { compact: 'Compact', regular: 'Regular', roomy: 'Roomy' }, 'Compact fits more on the screen; roomy is easier to tap.'],
-    scale: ['Text size', { 90: 'Smaller', 100: 'Regular', 110: 'Larger', 120: 'Largest' }, 'Makes everything bigger or smaller, for everyone in your business.'],
-    sidebar: ['Sidebar (computers)', { dark: 'Dark', light: 'Light', accent: 'Accent colour' }, null],
-    cards: ['Headline cards', { dark: 'Dark', accent: 'Accent colour', light: 'Light' }, 'The big figures at the top of Home, Fuel, Expenses and entry screens.'],
-    mode: ['Starts in', { auto: 'Match the device', light: 'Light', dark: 'Dark' }, 'Each person can still switch light or dark on their own device.'],
-  };
-  const layoutBox = h('div', { class: 'layout-opts' });
-  const paintLayout = () => layoutBox.replaceChildren(...Object.entries(LAYOUT_LABELS).map(([k, [label, names, hint]]) =>
-    h('div', { class: 'lo-row' }, h('span', { class: 'lo-label' }, label),
-      h('div', { class: 'seg', role: 'group', 'aria-label': label }, b.layout[k].map(v => h('button', { type: 'button', 'aria-pressed': String(String(layout[k]) === v),
-        onclick: () => { layout[k] = v; paintLayout(); refreshLook(); } }, names[v] || v))),
-      hint ? h('span', { class: 'hint', style: 'margin:0' }, hint) : null)));
-  paintLayout();
-
-  const form = h('form', {},
-    h('div', { class: 'row' },
-      field('Short name (home-screen icon)', { name: 'shortName', value: b.shortName, maxlength: 12, placeholder: b.name.slice(0, 12) })),
-    h('h3', {}, 'Look'), presetGrid,
-    h('h3', {}, 'Accent colour'), h('p', { class: 'muted', style: 'margin:0' }, 'Buttons, links and highlights. Cabover adjusts it so text stays readable in light and dark mode.'), accentRow,
-    h('div', { class: 'row' }, h('label', {}, 'Corners', cornerRow)),
-    h('div', { class: 'two' }, h('label', {}, 'Text font', fontSel), h('label', {}, 'Headings and big figures', headSel)),
-    h('h3', {}, 'Layout'), layoutBox,
+  const form = h('form', { class: 'studio-form' },
+    livePrev,
     warnings,
-    h('p', { class: 'error', role: 'alert' }),
-    h('div', { class: 'row set-foot' }, h('button', { type: 'submit' }, demo ? 'Use this look' : 'Save branding'),
-      demo ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
-        : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'), done));
-  if (demo) form.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
-  else onSubmit(form, async d => afterSave(await post('/api/branding', { shortName: d.shortName, look, layout }, 'PUT')));
+    tabBar,
+    ...Object.values(panes),
+    errEl,
+    h('div', { class: 'row set-foot' },
+      h('button', { type: 'submit' }, demo ? 'Use this look' : 'Save appearance'),
+      demo
+        ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
+        : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'),
+      done));
 
-  /* --- Advanced: every colour by hand --- */
-  const adv = h('details', { class: 'advanced' }, h('summary', {}, 'Advanced: every colour'));
-  adv.addEventListener('toggle', () => {
-    if (!adv.open || adv.querySelector('form')) return;
-    const swatches = h('div', { class: 'swatches' }, Object.entries(b.tokens).map(([k, label]) =>
-      h('div', { class: 'swatch' }, h('span', {}, label),
-        ['light', 'dark'].map((mode, i) => h('input', {
-          type: 'color', value: theme.colors[k][i], 'aria-label': `${label}, ${mode} mode`, title: `${mode} mode`,
-          oninput: e => { theme.colors[k][i] = e.target.value; preview(); },
-        })))));
-    const f2 = h('form', {}, h('p', { class: 'muted' }, 'Left box: light mode. Right box: dark mode. Starts from the look above.'), swatches,
-      h('p', { class: 'error', role: 'alert' }), h('button', { type: 'submit' }, 'Save these colours'));
-    if (demo) f2.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
-    else onSubmit(f2, async () => {
-      const { look: _drop, ...custom } = theme;
-      afterSave(await post('/api/branding', { theme: { ...custom, font: look.font }, layout }, 'PUT'));
+  if (demo) {
+    form.addEventListener('submit', e => { e.preventDefault(); keepForVisit(); });
+  } else {
+    onSubmit(form, async d => {
+      const shortName = d.shortName !== undefined ? d.shortName : b.shortName;
+      const body = customDirty
+        ? { shortName, theme: { ...theme, font: look.font, radius: look.radius }, layout }
+        : { shortName, look, layout };
+      afterSave(await post('/api/branding', body, 'PUT'));
     });
-    adv.append(f2);
-  });
+  }
 
-  return h('section', { class: 'card' }, h('h2', {}, 'Look and layout'), h('p', { class: 'muted' }, 'How Cabover looks for everyone in your business, and on your reports.'), logoSection, form, adv);
+  return h('section', { class: 'card studio-card' },
+    h('h2', {}, 'Appearance Studio'),
+    h('p', { class: 'muted' }, 'Customize every surface, colour, typeface, chart palette and layout for everyone in your business.'),
+    form);
 }
 
 function emailCard(user) {
@@ -383,7 +668,7 @@ function showCode(s, ticket) {
       start();
     } catch (x) { if (/timed out|Too many/.test(x.message)) setTimeout(() => showLogin(s), 2500); throw x; }
   });
-  show(h('section', { class: 'card narrow' }, h('h1', {}, 'One more step'), h('p', { class: 'muted' }, s.workspace.name), form,
+  show(h('section', { class: 'card narrow signin' }, h('h1', {}, 'One more step'), h('p', { class: 'muted' }, s.workspace.name), form,
     h('button', { type: 'button', class: 'link', onclick: () => showLogin(s) }, 'Back')));
 }
 

@@ -2,11 +2,25 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('node:zlib');
-const { PRESETS, buildTheme, contrastWarnings, validateTheme, themeCss } = require('../src/theme');
+const { PRESETS, CHART_PALETTES, buildTheme, contrastWarnings, validateTheme, themeCss } = require('../src/theme');
 const { start } = require('./helpers');
 
 test('every ready-made look is readable in light and dark mode', () => {
-  for (const id of Object.keys(PRESETS)) assert.deepEqual(contrastWarnings(buildTheme({ preset: id })), [], id);
+  for (const id of Object.keys(PRESETS)) {
+    const t = buildTheme({ preset: id });
+    assert.deepEqual(contrastWarnings(t), [], id);
+    assert.notEqual(t.colors.positive[0], t.colors.chart1[0], `${id} light positive vs chart1`);
+    assert.notEqual(t.colors.positive[1], t.colors.chart1[1], `${id} dark positive vs chart1`);
+  }
+});
+
+test('every graph palette stays readable across every look, and green accents do not collide', () => {
+  for (const pid of Object.keys(PRESETS)) for (const cid of Object.keys(CHART_PALETTES)) {
+    const t = buildTheme({ preset: pid, chart: cid });
+    assert.deepEqual(contrastWarnings(t), [], `${pid} + ${cid}`);
+  }
+  const greenAccent = buildTheme({ preset: 'evergreen', accent: '#2e6b45' });
+  assert.notEqual(greenAccent.colors.chart1[0], greenAccent.colors.positive[0]);
 });
 
 test('any accent colour is made readable, in every look', () => {
@@ -119,4 +133,44 @@ test('branding: a layout saves with the look, survives a name change, and previe
   assert.deepEqual((await web.get('/api/doc?p=meta/reports')).json.data, { color: 'mono', band: 'line' });
   assert.equal((await web.put('/api/doc?p=meta/breakeven', { mode: 'manual', rate: 2.1 })).status, 200);
   assert.equal((await web.get('/api/doc?p=meta/breakeven')).json.data.rate, 2.1);
+  // Preview also accepts full validated themes (for custom swatches & Theme JSON import).
+  const fullTheme = buildTheme({ preset: 'cabover', radius: 6, chart: 'cobalt' });
+  const pvTheme = await web.post('/api/branding/preview', { theme: fullTheme, layout: { shell: 'flush', stripe: 'top', navWidth: 'rail', numStyle: 'mono' } });
+  assert.equal(pvTheme.status, 200);
+  assert.equal(pvTheme.json.theme.radius, 6);
+  assert.match(pvTheme.json.css, /--radius:6px/);
+  assert.match(pvTheme.json.css, /--side-w:68px/);
+  assert.match(pvTheme.json.css, /\.app-sheet::before/);
+});
+
+test('expanded customization: all 8 chart palettes across 15 presets, fine radius, and layout allowlists', () => {
+  const { PRESETS, CHART_PALETTES, LAYOUT, contrastWarnings, buildTheme, validateTheme, validateLayout, themeCss } = require('../src/theme');
+  assert.equal(Object.keys(CHART_PALETTES).length, 8);
+  for (const preset of Object.keys(PRESETS)) {
+    for (const chart of Object.keys(CHART_PALETTES)) {
+      const warns = contrastWarnings(buildTheme({ preset, chart }));
+      assert.deepEqual(warns, [], `${preset} + ${chart} should stay WCAG AA readable`);
+    }
+  }
+  const r6 = buildTheme({ preset: 'ink', corners: 'soft', radius: 6 });
+  assert.equal(r6.radius, 6);
+  assert.equal(r6.look.radius, 6);
+  assert.equal(validateTheme(r6).look.radius, 6);
+  assert.throws(() => buildTheme({ radius: 30 }), /0 to 24/);
+  const fullLayout = validateLayout({
+    shell: 'elevated', surface: 'outlined', stripe: 'both', bgPattern: 'dots',
+    navWidth: 'compact', navPos: 'right', navStyle: 'bar', contentWidth: 'focused',
+    sidecar: 'left', ledgerSplit: 'wide', numStyle: 'mono', chartStyle: 'sharp', motion: 'reduced',
+    sidebar: 'tinted', cards: 'cab',
+  });
+  const css = themeCss({ ...r6, layout: fullLayout });
+  assert.match(css, /--side-w:208px/);
+  assert.match(css, /\.app .cockpit-side\{order:-1/);
+  assert.match(css, /box-shadow:inset 0 4px 0 0 var\(--c-accent\),inset 4px 0 0 0 var\(--c-accent\)/);
+  assert.match(css, /ui-monospace/);
+  assert.match(css, /animation-duration:\.001ms/);
+  for (const [k, bad] of [['shell', 'glass'], ['surface', '3d'], ['stripe', 'diagonal'], ['bgPattern', 'grid'], ['navWidth', 'huge'], ['navPos', 'bottom'], ['navStyle', 'tab'], ['contentWidth', 'tiny'], ['sidecar', 'bottom'], ['ledgerSplit', 'grid'], ['numStyle', 'serif'], ['chartStyle', '3d'], ['motion', 'fast'], ['sidebar', 'neon'], ['cards', 'glass']]) {
+    assert.ok(LAYOUT[k]);
+    assert.throws(() => validateLayout({ [k]: bad }), /Unknown/);
+  }
 });

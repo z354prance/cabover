@@ -7,6 +7,7 @@ import * as screens from './screens.mjs';
 import * as P from './prefs.mjs';
 import * as forms from './forms.mjs';
 import * as Fb from './feedback.mjs';
+import { serviceAlerts } from './tools.mjs';
 
 // The sidebar and phone tabs come from prefs (P.MENU): the business picks their order, what's hidden and the phone tabs.
 
@@ -28,6 +29,9 @@ export async function mount(session, cards) {
     isAdmin: ['admin', 'owner'].includes(session.user.role),
     isOwner: session.user.role === 'owner',
     go: (route, opts = {}) => { const hash = '#/' + route; if (opts.replace) history.replaceState(null, '', hash); else location.hash = hash; if (opts.replace || location.hash === hash) render(); },
+    addBtn: (route, label = 'Log entry') => (ctx.canWrite
+      ? h('button', { type: 'button', class: 'add-cta', onclick: () => (route ? (route === 'snapReceipt' ? snapReceipt() : ctx.go(route)) : openAdd()) }, icon('plus', 16), h('span', {}, label))
+      : null),
     openAdd, snapReceipt, saveReceiptFile, exitDemo,
   };
   const { REPORTS } = await import('./reports.mjs');
@@ -35,21 +39,23 @@ export async function mount(session, cards) {
   document.body.classList.add('app-on');
   const shell = h('div', { class: 'app' });
   mainEl = h('main', { class: 'app-main', id: 'view', tabindex: '-1' });
-  const body = h('div', { class: 'app-body' }, topBar(), mainEl);
+  const sheetEl = h('div', { class: 'app-sheet' }, mobBar(), mainEl);
+  const body = h('div', { class: 'app-body' }, sheetEl);
   shell.append(sideNav(), body, tabBar());
   document.getElementById('main').replaceWith(shell);
-  if (session.demo) body.prepend(h('div', { class: 'demo-bar', role: 'note' },
+  if (session.demo) sheetEl.prepend(h('div', { class: 'demo-bar', role: 'note' },
     h('span', {}, h('b', {}, 'Live demo.'), h('span', { class: 'demo-long' }, ' Three years of a made-up driver’s books. Open any form and try it;'), ' ',
-      h('a', { href: '#/settings?s=business' }, 'change the look in Settings'), h('span', { class: 'demo-long' }, '. Nothing is saved.')),
+      h('a', { href: '#/settings?s=appearance' }, 'change the look in Settings'), h('span', { class: 'demo-long' }, '. Nothing is saved.')),
     h('span', { class: 'demo-acts' },
       demoCarrier(),
       h('button', { type: 'button', class: 'quiet small-btn', onclick: exitDemo }, 'Exit demo'),
       h('a', { class: 'button small-btn', href: session.demo.signup }, 'Start your free trial'))));
   addEventListener('hashchange', () => render());
-  // "/" opens search from anywhere, unless you're typing in a field.
+  // "/" opens search and "n" opens quick add from anywhere, unless you're typing in a field.
   addEventListener('keydown', e => {
-    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
-    e.preventDefault(); ctx.go('search');
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+    if (e.key === '/') { e.preventDefault(); ctx.go('search'); }
+    else if ((e.key === 'n' || e.key === 'N') && ctx.canWrite && !document.querySelector('dialog[open]')) { e.preventDefault(); openAdd(); }
   });
   // Re-draw on changes, except over a form someone may be typing in: an entry form, or any page
   // (Settings, Load check, Maintenance) where text has been typed and not yet saved.
@@ -93,7 +99,7 @@ async function exitDemo() {
 let bar, sending = false;
 function signalBar(shell) {
   bar = h('div', { class: 'signal-bar', role: 'status', hidden: true });
-  shell.querySelector('.app-body').prepend(bar);
+  shell.querySelector('.app-sheet').prepend(bar);
   const paint = async () => {
     const n = await outbox.count(), off = navigator.onLine === false;
     bar.hidden = !off && !n;
@@ -117,30 +123,27 @@ async function sendWaiting() {
   } catch { /* try again on the next round */ } finally { sending = false; }
 }
 
-/* ---------- the bar at the top of every page: search, help, year, add ---------- */
-const ADD_HERE = { fuel: 'new/fuel', trips: 'new/trips', expenses: 'new/expenses', fixed: 'new/fixed', students: 'new/studentpay' };
-function topBar() {
-  const year = h('select', { class: 'pill tb-year', 'aria-label': 'Year', onchange: e => load(e.target.value).then(() => { typing = false; render(); }).catch(x => toast(x.message)) });
+/* ---------- shared year picker + mobile header inside Floating Workspace Sheet ---------- */
+let tbCtxEl;
+function yearSelect(cls = 'pill tb-year') {
+  const year = h('select', { class: cls, 'aria-label': 'Year', onchange: e => load(e.target.value).then(() => { typing = false; render(); }).catch(x => toast(x.message)) });
   const paintYears = () => year.replaceChildren(...store.years.map(y => h('option', { value: y, selected: y === store.year }, y)));
   onChange(paintYears);
-  const add = () => {
-    const here = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
-    if (here === 'receipts') return snapReceipt();
-    if (ADD_HERE[here]) return ctx.go(ADD_HERE[here]);
-    openAdd();
-  };
-  const bar = h('header', { class: 'topbar' },
+  paintYears();
+  return year;
+}
+function mobBar() {
+  tbCtxEl = h('span', { class: 'tb-ctx' });
+  return h('header', { class: 'mobbar' },
     h('a', { href: '#/', class: 'tb-brand', 'aria-label': `${ctx.session.workspace.name} home` }, ctx.session.logo
       ? h('img', { src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' })
       : h('img', { src: '/brand/cabover-icon.svg', alt: '' })),
+    tbCtxEl,
     h('button', { type: 'button', class: 'tb-search', onclick: () => ctx.go('search') },
-      icon('search', 18), h('span', {}, 'Search everything'), h('kbd', { 'aria-hidden': 'true' }, '/')),
+      icon('search', 17), h('span', {}, 'Search…')),
     modeBtn(),
-    h('button', { type: 'button', class: 'tb-icon', 'aria-label': 'Help: how Cabover works', title: 'Help', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 20)),
-    year,
-    ctx.canWrite ? h('button', { type: 'button', class: 'tb-add', onclick: add }, icon('plus', 18), h('span', {}, 'Add')) : null);
-  paintYears();
-  return bar;
+    h('button', { type: 'button', class: 'tb-icon', 'aria-label': 'Help: how Cabover works', title: 'Help', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 19)),
+    yearSelect('pill tb-year'));
 }
 
 /** Light, dark, or match the device. Kept on this device only. */
@@ -159,30 +162,57 @@ function modeBtn() {
   return b;
 }
 
+const NAV_GROUPS = [
+  ['Overview', ['']],
+  ['Ledger', ['trips', 'fuel', 'expenses', 'fixed', 'receipts', 'students']],
+  ['Operations', ['money', 'loadcheck', 'maintenance', 'reports']],
+];
 function sideNav() {
   const nav = h('nav', { class: 'side', 'aria-label': 'Main' });
   let had = null;
-  // Redraw when Students is turned on or the business details change (name, USDOT, MC).
+  // Redraw when Students is turned on, business details change, or receipt/maintenance alert counts change.
   const fill = () => {
     const items = P.menuItems();
     const co = store.company || {};
     const name = co.name || ctx.session.workspace.name;
     const ids = [co.usdot ? `USDOT ${co.usdot}` : '', co.mc ? `MC ${co.mc}` : ''].filter(Boolean);
-    const key = JSON.stringify([items.map(m => m.id), name, ids, ctx.session.logo]);
+    const looseCount = store.loaded ? store.data.receipts.filter(r => !r.expense).length : 0;
+    const svc = store.loaded ? serviceAlerts() : [];
+    const svcOver = svc.some(x => x.s.state === 'over');
+    const customOrder = !!(store.prefs.menu?.order?.length);
+    const key = JSON.stringify([items.map(m => m.id), name, ids, ctx.session.logo, looseCount, svc.length, svcOver, customOrder]);
     if (key === had) return; had = key;
     const plate = h('div', { class: 'biz' },
       h('b', { class: 'biz-name' }, name),
       ids.length ? h('span', { class: 'biz-ids' }, ...ids.map(t => h('span', {}, t))) : null);
+    const badgeFor = id => {
+      if (id === 'receipts' && looseCount) return h('span', { class: 'nav-badge', title: `${looseCount} waiting to sort` }, String(looseCount));
+      if (id === 'maintenance' && svc.length) return h('span', { class: 'nav-badge' + (svcOver ? ' warn' : ''), title: `${svc.length} coming due` }, String(svc.length));
+      return null;
+    };
+    const link = m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 19), h('span', {}, m.name), badgeFor(m.id));
+    const navBody = customOrder
+      ? items.map(link)
+      : NAV_GROUPS.flatMap(([label, groupIds]) => {
+          const matched = items.filter(m => groupIds.includes(m.id));
+          return matched.length ? [label === 'Overview' ? null : h('span', { class: 'sect' }, label), ...matched.map(link)] : [];
+        });
+    const sideMode = modeBtn(), sideHelp = h('button', { type: 'button', class: 'side-ic', 'aria-label': 'Help: how Cabover works', title: 'Help', onclick: () => import('./help.mjs').then(m => m.openHelp(ctx)) }, icon('help', 17));
+    sideMode.className = 'side-ic tb-mode';
     nav.replaceChildren(...[
       ctx.session.logo
         ? h('a', { href: '#/', class: 'brand has-logo', 'aria-label': `${name} home` },
           h('img', { class: 'biz-logo', src: `/brand-logo?v=${ctx.session.logo}`, alt: '', 'data-brand-logo': '' }), plate)
         : h('a', { href: '#/', class: 'brand', 'aria-label': `${name} home` },
-          h('img', { src: '/brand/cabover-logo.svg', alt: 'Cabover', width: 180, height: 60 }), plate),
-      ...items.map(m => h('a', { href: '#/' + m.id, 'data-route': m.id }, icon(m.icon, 20), m.name)),
-      h('a', { href: '#/settings', 'data-route': 'settings', class: 'grow' }, icon('gear', 20), 'Settings'),
-      // Feedback to the people who run Cabover (hosted only); lights up when there's a reply.
-      ctx.session.feedback ? h('button', { type: 'button', class: 'side-fb', onclick: () => Fb.open() }, icon('chat', 18), 'Feedback', Fb.badge()) : null].filter(Boolean));
+          h('span', { class: 'livery-v', 'aria-hidden': 'true' }), plate),
+      h('button', { type: 'button', class: 'side-search', onclick: () => ctx.go('search') },
+        icon('search', 15), h('span', {}, 'Search…'), h('kbd', { 'aria-hidden': 'true' }, '/')),
+      h('div', { class: 'side-scroll' }, ...navBody),
+      h('div', { class: 'side-foot' },
+        h('a', { href: '#/settings', 'data-route': 'settings' }, icon('gear', 18), h('span', {}, 'Settings')),
+        // Feedback to the people who run Cabover (hosted only); lights up when there's a reply.
+        ctx.session.feedback ? h('button', { type: 'button', class: 'side-fb', onclick: () => Fb.open() }, icon('chat', 17), h('span', {}, 'Feedback'), Fb.badge()) : null,
+        h('div', { class: 'side-utils' }, h('div', { class: 'side-ut-btns' }, sideMode, sideHelp), yearSelect('side-year')))].filter(Boolean));
     markNav(location.hash.replace(/^#\/?/, '').split('?')[0]);
   };
   fill(); onChange(fill);
@@ -244,6 +274,7 @@ export function render() {
   mainEl.replaceChildren(view);
   if (same) { scrollTo(0, y); holdTimer = setTimeout(() => { mainEl.style.minHeight = ''; }, 2500); }
   else { scrollTo(0, 0); mainEl.focus({ preventScroll: true }); }
+  if (tbCtxEl) tbCtxEl.textContent = titleOf(parts[0]);
   document.title = `${titleOf(parts[0])} · ${store.company?.name || ctx.session.workspace.name}`;
 }
 const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings: 'Settings', more: 'More', new: 'New', edit: 'Edit', statements: 'Statements', loads: 'Load paperwork', feedback: 'Feedback', students: 'Students', search: 'Search' })[r] || 'Cabover';
@@ -255,17 +286,45 @@ const titleOf = r => (P.MENU.find(n => n.id === (r || ''))?.name) || ({ settings
  */
 function openAdd() {
   if (!ctx.canWrite) return;
-  sheet('Add', close => {
+  sheet('Log entry', close => {
     const go = r => { close(); ctx.go(r); };
     const big = (route, ic, title) => h('button', { type: 'button', onclick: () => go(route) }, h('span', { class: 'am-ic' }, icon(ic, 26)), h('b', {}, title));
     const row = (onclick, ic, title, sub) => h('button', { type: 'button', class: 'am-row', onclick }, h('span', { class: 'am-ic' }, icon(ic, 20)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
     const small = (route, ic, title, sub) => h('button', { type: 'button', onclick: () => go(route) }, h('span', { class: 'am-ic' }, icon(ic, 18)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
     const st = P.on('students');
+
+    // Direct PDF upload inside Log entry: Settlement PDF or Load PDF, click or drop.
+    let pdfKind = 'statements';
+    const pdfIn = h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, hidden: true });
+    const sendPdfs = async list => {
+      const files = [...list].filter(f => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+      if (!files.length) return toast('Choose or drop PDF files only.');
+      const mod = await import(pdfKind === 'statements' ? './stmtview.mjs' : './loadview.mjs');
+      mod.queue(files);
+      close();
+      ctx.go(pdfKind);
+    };
+    pdfIn.addEventListener('change', () => { const f = pdfIn.files; if (f?.length) sendPdfs(f); pdfIn.value = ''; });
+    const kindSeg = h('div', { class: 'am-drop-seg', role: 'group', 'aria-label': 'PDF type' });
+    const paintKind = () => kindSeg.replaceChildren(...[['statements', 'Settlement PDF'], ['loads', 'Load PDF']].map(([k, lbl]) =>
+      h('button', { type: 'button', 'aria-pressed': String(pdfKind === k), onclick: () => { pdfKind = k; paintKind(); } }, lbl)));
+    paintKind();
+    const pdfBtn = h('button', { type: 'button', class: 'am-drop-btn', onclick: () => pdfIn.click() },
+      h('span', { class: 'am-ic' }, icon('upload', 20)),
+      h('span', {}, h('b', {}, 'Upload or drop PDF'), h('small', {}, 'Reads locally in your browser — one PDF or a whole stack')));
+    const pdfDrop = h('div', { class: 'am-drop' }, kindSeg, pdfBtn, pdfIn);
+    pdfDrop.addEventListener('dragover', e => { e.preventDefault(); pdfDrop.classList.add('over'); });
+    pdfDrop.addEventListener('dragleave', () => pdfDrop.classList.remove('over'));
+    pdfDrop.addEventListener('drop', e => { e.preventDefault(); pdfDrop.classList.remove('over'); if (e.dataTransfer?.files?.length) sendPdfs(e.dataTransfer.files); });
+
     return h('div', { class: 'addmenu' },
+      h('span', { class: 'am-head' }, 'Quick log'),
       h('div', { class: 'am-big' }, big('new/fuel', 'fuel', 'Fuel'), big('new/trips', 'truck', 'Trip'), big('new/expenses', 'receipt', 'Expense')),
+      h('span', { class: 'am-head' }, 'Paperwork & PDF upload'),
+      pdfDrop,
       h('div', { class: 'am-list' },
-        row(() => go('statements'), 'doc', P.on('prime') ? 'Read a Prime statement' : 'Read a settlement statement', st ? 'PDF · fills in the week, fuel discounts and student pay' : 'PDF · fills in the week and fuel discounts'),
-        row(() => go('loads'), 'truck', 'Read load paperwork', P.carrier() === 'landstar' ? 'PDF · rate confirmations and BCO Load Detail sheets become trips' : 'PDF · rate confirmations become trips'),
+        row(() => go('statements'), 'doc', P.on('prime') ? 'Read a Prime statement' : 'Read a settlement statement', st ? 'Open reader · fills in the week, fuel discounts and student pay' : 'Open reader · fills in the week and fuel discounts'),
+        row(() => go('loads'), 'truck', 'Read load paperwork', P.carrier() === 'landstar' ? 'Open reader · rate confirmations & BCO sheets become trips' : 'Open reader · rate confirmations or sample load'),
         row(() => { close(); snapReceipt(); }, 'camera', 'Snap a receipt', 'The photo goes to Receipts; turn it into an entry any time')),
       h('span', { class: 'am-head' }, 'Without a statement'),
       h('div', { class: 'am-two' },

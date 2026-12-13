@@ -30,7 +30,20 @@ const lastMonth = (m, year, today) => {
   let i = 11; while (i > 0 && !m[i].rev && !m[i].fuel && !m[i].exp && !m[i].fixed) i--; return i;
 };
 
-/* ---------- inside the hero: where each dollar went ---------- */
+/* ---------- inside the hero: SVG keep arc gauge & where each dollar went ---------- */
+export function keepArc(T) {
+  if (!T.rev) return null;
+  const pct = Math.max(0, Math.min(100, Math.round(Math.max(0, T.net) / T.rev * 100)));
+  const r = 42, cx = 56, cy = 52, circ = Math.PI * r, dash = circ * (pct / 100);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 112 66');
+  svg.setAttribute('class', 'keep-arc');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${pct} cents kept per dollar`);
+  svg.innerHTML = `<path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="color-mix(in srgb,currentColor 15%,transparent)" stroke-width="9" stroke-linecap="round"/><path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="var(--c-chart2)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}"/><text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="18" font-weight="800" fill="currentColor">${pct}¢</text><text x="${cx}" y="${cy + 10}" text-anchor="middle" font-size="12" fill="currentColor" opacity="0.72">per $1</text>`;
+  return svg;
+}
+
 export function dollarSplit(T) {
   const rev = T.rev || 1;
   const parts = [...SERIES.map(([k, n, c]) => [n, T[k], c]), ['You keep', Math.max(0, T.net), REV]].filter(p => p[1] > 0);
@@ -51,7 +64,7 @@ export function minis(d, T, year, today) {
   const diff = prev ? cur.net - prev.net : 0;
   return h('section', { class: 'minis' },
     h('div', { class: 'mini' }, h('h3', {}, 'Per mile', h('small', {}, `${num(mi)} mi`)),
-      bar('Earned', earned, REV), bar('Spent', spent, 'var(--c-chart1)'), bar('Kept', kept, 'var(--c-accent)')),
+      bar('Earned', earned, REV), bar('Spent', spent, 'var(--c-chart1)'), bar('Kept', kept, 'var(--c-chart4)')),
     h('div', { class: 'mini' }, h('h3', {}, `${MONTHS[cm]} so far`, h('small', {}, `${money(cur.rev)} earned`)),
       h('b', { class: 'big' + (cur.net < 0 ? ' neg' : '') }, money(cur.net)),
       prev ? h('span', { class: 'delta ' + (diff >= 0 ? 'up' : 'dn') }, `${diff >= 0 ? '▲' : '▼'} ${money(Math.abs(diff))} vs ${MONTHS[cm - 1]}`) : null,
@@ -73,15 +86,15 @@ export function inOut(d, year, today) {
     const y = v => T + (H - T - B) * (1 - v / mx);
     const step = mx > 40000 ? 20000 : mx > 20000 ? 10000 : mx > 8000 ? 5000 : 2000;
     let g = '';
-    for (let v = 0; v <= mx; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${v ? '$' + v / 1000 + 'k' : '0'}</text>`;
+    for (let v = 0; v <= mx; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)" ${v ? 'stroke-dasharray="3 4" opacity="0.75"' : ''}/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${v ? '$' + v / 1000 + 'k' : '0'}</text>`;
     ms.forEach((x, i) => {
       const cx = L + cw * i + cw / 2;
-      g += `<rect x="${cx - bw - 1}" y="${y(x.rev)}" width="${bw}" height="${Math.max(0, y(0) - y(x.rev))}" fill="${REV}" rx="2"/>`;
+      g += `<rect x="${cx - bw - 1}" y="${y(x.rev)}" width="${bw}" height="${Math.max(0, y(0) - y(x.rev))}" fill="${REV}" rx="3.5"/>`;
       let base = 0;
-      for (const [k, , color] of SERIES) { const v = Math.max(0, x[k]); if (!v) continue; g += `<rect x="${cx + 1}" y="${y(base + v)}" width="${bw}" height="${y(base) - y(base + v)}" fill="${color}"/>`; base += v; }
+      for (const [k, , color] of SERIES) { const v = Math.max(0, x[k]); if (!v) continue; g += `<rect x="${cx + 1}" y="${y(base + v)}" width="${bw}" height="${y(base) - y(base + v)}" fill="${color}" rx="1.5"/>`; base += v; }
       g += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${narrow ? MONTHS[i][0] : MONTHS[i]}</text>`;
       if (!narrow || cw > 26) g += `<text x="${cx}" y="${Math.min(y(x.rev), y(cost(x))) - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="${x.net < 0 ? 'var(--c-negative)' : 'var(--c-ink)'}">${(x.net < 0 ? '−' : '') + '$' + (Math.abs(x.net) / 1000).toFixed(1) + 'k'}</text>`;
-      g += `<rect class="hit" data-month="${i}" x="${L + cw * i}" y="0" width="${cw}" height="${H}" fill="transparent" tabindex="0" role="button" aria-label="What made up ${MONTHS[i]}: kept ${money(x.net)}"><title>${MONTHS[i]}: tap for details</title></rect>`;
+      g += `<rect class="hit" data-month="${i}" x="${L + cw * i}" y="0" width="${cw}" height="${H}" rx="6" fill="transparent" tabindex="0" role="button" aria-label="What made up ${MONTHS[i]}: kept ${money(x.net)}"><title>${MONTHS[i]}: tap for details</title></rect>`;
     });
     return g;
   };
@@ -117,11 +130,17 @@ export function dieselPrice(d) {
   if (!p.length) return null;
   const draw = (W, H) => {
     const lo = Math.floor(Math.min(...p.map(q => q.v)) * 4) / 4 - 0.1, hi = Math.ceil(Math.max(...p.map(q => q.v)) * 4) / 4 + 0.05;
-    const L = 40, B = 20, T = 16, x = i => L + (W - L - 16) * i / 11, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-    let g = '';
-    for (let v = Math.ceil(lo * 4) / 4; v <= hi; v += 0.25) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">$${v.toFixed(2)}</text>`;
-    g += `<polyline fill="none" stroke="var(--c-chart1)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="${p.map(q => x(q.i) + ',' + y(q.v)).join(' ')}"/>`;
-    g += p.map(q => `<circle cx="${x(q.i)}" cy="${y(q.v)}" r="3.5" fill="var(--c-chart1)"><title>${MONTHS[q.i]}: $${q.v.toFixed(3)} a gallon</title></circle>`).join('');
+    const L = 42, B = 20, T = 18, x = i => L + (W - L - 16) * i / 11, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const gid = 'dp-fill-' + Math.round(W);
+    let g = `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--c-chart1)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--c-chart1)" stop-opacity="0"/></linearGradient></defs>`;
+    for (let v = Math.ceil(lo * 4) / 4; v <= hi; v += 0.25) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)" stroke-dasharray="3 4" opacity="0.75"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">$${v.toFixed(2)}</text>`;
+    const pts = p.map(q => `${x(q.i)},${y(q.v)}`);
+    if (p.length > 1) {
+      const base = H - B;
+      g += `<polygon fill="url(#${gid})" points="${x(p[0].i)},${base} ${pts.join(' ')} ${x(p[p.length - 1].i)},${base}"/>`;
+    }
+    g += `<polyline fill="none" stroke="var(--c-chart1)" stroke-width="2.75" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(' ')}"/>`;
+    g += p.map(q => `<circle cx="${x(q.i)}" cy="${y(q.v)}" r="4" fill="var(--c-chart1)" stroke="var(--c-panel)" stroke-width="2"><title>${MONTHS[q.i]}: $${q.v.toFixed(3)} a gallon</title></circle>`).join('');
     [0, 3, 6, 9, 11].forEach(i => { g += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${MONTHS[i]}</text>`; });
     const lp = p[p.length - 1];
     g += `<text x="${Math.min(x(lp.i), W - 36)}" y="${y(lp.v) - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--c-ink)">$${lp.v.toFixed(2)}</text>`;
@@ -164,11 +183,11 @@ export function fixedGoal(d, year, today, usualWeek) {
     const y = v => T + (H - T - B) * (1 - Math.max(0, v) / mx);
     const step = mx > 40000 ? 20000 : mx > 20000 ? 10000 : mx > 8000 ? 5000 : 2000;
     let g = '';
-    for (let v = 0; v <= mx; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${v ? '$' + v / 1000 + 'k' : '0'}</text>`;
+    for (let v = 0; v <= mx; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)" ${v ? 'stroke-dasharray="3 4" opacity="0.75"' : ''}/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${v ? '$' + v / 1000 + 'k' : '0'}</text>`;
     for (const r of rows) {
       const cx = L + cw * r.i + cw / 2, ok = r.have >= r.goal;
-      g += `<rect x="${cx - bw / 2}" y="${y(r.have)}" width="${bw}" height="${Math.max(0, y(0) - y(r.have))}" rx="2" fill="${ok ? REV : 'var(--c-chart1)'}"><title>${MONTHS[r.i]}: ${money(r.have)} after fuel and expenses, ${money(r.goal)} fixed${r.est ? ' (from your usual week)' : ''}</title></rect>`;
-      if (r.goal) g += `<line x1="${cx - bw / 2 - 4}" x2="${cx + bw / 2 + 4}" y1="${y(r.goal)}" y2="${y(r.goal)}" stroke="var(--c-ink)" stroke-width="2.5" ${r.est ? 'stroke-dasharray="4 3"' : ''}/>`;
+      g += `<rect x="${cx - bw / 2}" y="${y(r.have)}" width="${bw}" height="${Math.max(0, y(0) - y(r.have))}" rx="3.5" fill="${ok ? REV : 'var(--c-chart1)'}"><title>${MONTHS[r.i]}: ${money(r.have)} after fuel and expenses, ${money(r.goal)} fixed${r.est ? ' (from your usual week)' : ''}</title></rect>`;
+      if (r.goal) g += `<line x1="${cx - bw / 2 - 4}" x2="${cx + bw / 2 + 4}" y1="${y(r.goal)}" y2="${y(r.goal)}" stroke="var(--c-ink)" stroke-width="2.5" stroke-linecap="round" ${r.est ? 'stroke-dasharray="4 3"' : ''}/>`;
       g += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${narrow ? MONTHS[r.i][0] : MONTHS[r.i]}</text>`;
     }
     return g;
@@ -213,11 +232,11 @@ export function fscVsFuel(d, year, today) {
     const mx = Math.max(1, ...ms.map(x => Math.max(x.fsc, x.fuel)));
     const L = 40, B = 20, T = 14, cw = (W - L - 4) / ms.length, bw = Math.min(14, cw * 0.32), narrow = W < 420;
     const y = v => T + (H - T - B) * (1 - Math.max(0, v) / mx);
-    let g = `<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--c-line)"/><text x="${L - 6}" y="${y(mx) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${moneyK(mx)}</text>`;
+    let g = `<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--c-line)"/><line x1="${L}" x2="${W}" y1="${y(mx)}" y2="${y(mx)}" stroke="var(--c-line)" stroke-dasharray="3 4" opacity="0.75"/><text x="${L - 6}" y="${y(mx) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">${moneyK(mx)}</text>`;
     ms.forEach((x, i) => {
       const cx = L + cw * i + cw / 2;
-      g += `<rect x="${cx - bw - 1}" y="${y(x.fsc)}" width="${bw}" height="${y(0) - y(x.fsc)}" rx="2" fill="var(--c-chart2)"><title>${MONTHS[i]}: fuel surcharge ${money(x.fsc)}</title></rect>`;
-      g += `<rect x="${cx + 1}" y="${y(x.fuel)}" width="${bw}" height="${y(0) - y(x.fuel)}" rx="2" fill="var(--c-chart1)"><title>${MONTHS[i]}: fuel ${money(x.fuel)}</title></rect>`;
+      g += `<rect x="${cx - bw - 1}" y="${y(x.fsc)}" width="${bw}" height="${y(0) - y(x.fsc)}" rx="3" fill="var(--c-chart2)"><title>${MONTHS[i]}: fuel surcharge ${money(x.fsc)}</title></rect>`;
+      g += `<rect x="${cx + 1}" y="${y(x.fuel)}" width="${bw}" height="${y(0) - y(x.fuel)}" rx="3" fill="var(--c-chart1)"><title>${MONTHS[i]}: fuel ${money(x.fuel)}</title></rect>`;
       g += `<text x="${cx}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${narrow ? MONTHS[i][0] : MONTHS[i]}</text>`;
     });
     return g;

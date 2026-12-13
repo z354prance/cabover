@@ -6,7 +6,8 @@ import * as P from './prefs.mjs';
 import * as S from './statements.mjs';
 
 // Kept outside the screen so a live refresh while reviewing doesn't lose the review.
-let state = { results: null, carrier: null, busy: '' };
+let state = { results: null, carrier: null, busy: '', queued: null };
+export function queue(files) { state.results = null; state.queued = [...files]; }
 const routeText = r => { const p = S.routeParts(r); const cap = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/\b([A-Z][a-z])$/, m => m.toUpperCase()); return p.delivery ? `${cap(p.pickup)} → ${cap(p.delivery)}` : cap(r); };
 const carriers = () => (store.prefs.carriers?.list || {});
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'carrier';
@@ -31,13 +32,12 @@ function choose(ctx, rerender) {
   const sel = h('select', { 'aria-label': 'Carrier', onchange: e => { pick = e.target.value; nameRow.hidden = pick !== 'new'; } }, opts.map(([v, l]) => h('option', { value: v, selected: v === pick }, l)));
   const status = h('p', { class: 'muted', 'aria-live': 'polite', style: 'margin:0' }, state.busy);
   const input = h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, hidden: true });
-  input.addEventListener('change', async () => {
-    const files = [...input.files]; input.value = '';
+  const readFiles = async files => {
     if (!files.length) return;
     let carrier = pick;
     if (pick === 'new') {
       const name = nameIn.value.trim();
-      if (!name) { status.textContent = 'Enter the company name first.'; return; }
+      if (!name) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; }
       carrier = slug(name);
       if (!carriers()[carrier]) await saveMeta('meta/carriers', { ...(store.prefs.carriers || {}), list: { ...carriers(), [carrier]: { name, rules: {}, amountCol: null } } });
     }
@@ -60,7 +60,9 @@ function choose(ctx, rerender) {
     }
     state.results = out; state.busy = '';
     rerender();
-  });
+  };
+  input.addEventListener('change', () => { const files = [...input.files]; input.value = ''; readFiles(files); });
+  if (state.queued?.length) { const q = state.queued; state.queued = null; queueMicrotask(() => readFiles(q)); }
   const pickFiles = () => { if (pick === 'new' && !nameIn.value.trim()) { status.textContent = 'Enter the company name first.'; nameIn.focus(); return; } input.click(); };
   // Drop PDFs anywhere on the box, or click it.
   const drop = h('button', { type: 'button', class: 'dropzone', onclick: pickFiles },
