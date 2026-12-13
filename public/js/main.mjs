@@ -92,6 +92,10 @@ function demoCarrier() {
 async function exitDemo() {
   try { await fetch('/api/logout', { method: 'POST' }); } catch {}
   try { sessionStorage.clear(); } catch {}
+  try { localStorage.removeItem('cabover-mode'); } catch {}
+  delete document.documentElement.dataset.mode;
+  document.documentElement.removeAttribute('style');
+  document.getElementById('theme-live')?.remove();
   location.href = new URL(ctx.session.demo.signup).origin + '/';
 }
 

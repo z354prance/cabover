@@ -621,7 +621,12 @@ async function brandingCard({ demo = false } = {}) {
     h('div', { class: 'row set-foot' },
       h('button', { type: 'submit' }, demo ? 'Use this look' : 'Save appearance'),
       demo
-        ? h('button', { type: 'button', class: 'quiet', onclick: () => { try { sessionStorage.removeItem(DEMO_LOOK); } catch {} location.reload(); } }, 'Back to the demo’s look')
+        ? h('button', { type: 'button', class: 'quiet', onclick: () => {
+            studioDraft = null;
+            try { sessionStorage.removeItem(DEMO_LOOK); } catch {}
+            try { localStorage.removeItem('cabover-mode'); } catch {}
+            location.reload();
+          } }, 'Back to the demo’s look')
         : h('button', { type: 'button', class: 'quiet', onclick: () => location.reload() }, 'Discard changes'),
       done));
 
