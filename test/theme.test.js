@@ -165,7 +165,7 @@ test('expanded customization: all 8 chart palettes across 15 presets, fine radiu
   });
   const css = themeCss({ ...r6, layout: fullLayout });
   assert.match(css, /--side-w:208px/);
-  assert.match(css, /\.app .cockpit-side\{order:-1/);
+  assert.match(css, /\.app \.cockpit:not\(\.solo\) \.cockpit-side\{grid-column:1/);
   assert.match(css, /box-shadow:inset 0 4px 0 0 var\(--c-accent\),inset 4px 0 0 0 var\(--c-accent\)/);
   assert.match(css, /ui-monospace/);
   assert.match(css, /animation-duration:\.001ms/);

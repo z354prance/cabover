@@ -271,8 +271,8 @@ const LAYOUT_CSS = {
   },
   sidecar: {
     right: '',
-    left: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:300px minmax(0,1fr)}.app .cockpit-side{order:-1;padding-left:0;border-left:0;padding-right:24px;border-right:1px solid var(--c-line)}}',
-    top: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:minmax(0,1fr)}.app .cockpit-side{order:-1;position:static;padding-left:0;border-left:0;padding-bottom:18px;border-bottom:1px solid var(--c-line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}}',
+    left: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:300px minmax(0,1fr)}.app .cockpit:not(.solo) .cockpit-hero,.app .cockpit:not(.solo) .cockpit-rest{grid-column:2}.app .cockpit:not(.solo) .cockpit-side{grid-column:1;grid-row:1 / span 2;padding-left:0;border-left:0;padding-right:24px;border-right:1px solid var(--c-line)}}',
+    top: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:minmax(0,1fr)}.app .cockpit:not(.solo) .cockpit-hero{grid-column:1;grid-row:1}.app .cockpit:not(.solo) .cockpit-side{grid-column:1;grid-row:2;position:static;padding-left:0;border-left:0;padding-bottom:18px;border-bottom:1px solid var(--c-line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.app .cockpit:not(.solo) .cockpit-rest{grid-column:1;grid-row:3}}',
   },
   ledgerSplit: {
     split: '',

@@ -217,7 +217,7 @@ export function home(ctx) {
     T.mpg ? gauge('Diesel mpg', num(T.mpg, 1)) : null,
     BE ? gauge('Break-even', `${money(BE, true)}/mi`) : null) : null;
   const arc = Dash.keepArc(T);
-  const hero = h('section', { class: 'hero' + (T.net < 0 ? ' neg' : '') },
+  const hero = h('section', { class: 'hero cockpit-hero' + (T.net < 0 ? ' neg' : '') },
     h('div', { class: 'hero-top' },
       h('div', { class: 'hero-main' },
         h('span', { class: 'k' }, 'You keep, after every cost'),
@@ -240,9 +240,19 @@ export function home(ctx) {
     !nothing && P.homeShows('needs') ? needsSidecar(lampItems) : null,
   ].filter(Boolean);
 
+  // Combine Money in & out and Diesel price into one full-width tabbed chart panel at the first chart's position.
+  const showInOut = P.homeShows('chart'), showDiesel = P.homeShows('diesel');
+  let chartPlaced = false;
   const mainBlocks = nothing ? [] : P.homeOrder()
     .filter(id => id !== 'week' && id !== 'needs' && P.homeShows(id))
     .map(id => {
+      if (id === 'chart' || id === 'diesel') {
+        if (chartPlaced) return null;
+        chartPlaced = true;
+        const el = Dash.homeCharts(d, store.year, today(), { showInOut, showDiesel });
+        if (el) el.classList.add('hg-full');
+        return el;
+      }
       const el = blocks[id]?.();
       if (!el) return null;
       el.classList.add('hg-' + P.homeSize(id));
@@ -259,8 +269,9 @@ export function home(ctx) {
       : h('section', { class: 'panel note' }, h('h2', {}, 'Welcome to Cabover'),
         h('p', { style: 'margin:0' }, ctx.canWrite ? 'Use + Log entry to add your first fuel stop, trip or expense. Have a backup? Import it in Settings.' : 'Nothing has been logged for this year yet.'))) : null,
     h('div', { class: 'cockpit' + (sideBlocks.length ? '' : ' solo') },
-      h('div', { class: 'cockpit-main' }, hero, !nothing ? h('div', { class: 'homegrid' }, mainBlocks) : null),
-      sideBlocks.length ? h('aside', { class: 'cockpit-side', 'aria-label': 'Weekly summary and alerts' }, sideBlocks) : null));
+      hero,
+      sideBlocks.length ? h('aside', { class: 'cockpit-side', 'aria-label': 'Weekly summary and alerts' }, sideBlocks) : null,
+      !nothing ? h('div', { class: 'cockpit-rest' }, h('div', { class: 'homegrid' }, mainBlocks)) : null));
 }
 /** This week so far, next to last week, in the right Cab Sidecar. */
 function weekCard(ctx, w) {

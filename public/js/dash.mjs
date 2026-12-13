@@ -123,14 +123,14 @@ function monthSheet(d, i) {
 }
 
 /* ---------- diesel price paid, by month ---------- */
-export function dieselPrice(d) {
+export function dieselPrice(d, { height = 170 } = {}) {
   const a = Array.from({ length: 12 }, () => [0, 0]);
   for (const f of d.fuel) if (f.type === 'diesel' && f.date && C.n(f.gal)) { const i = +f.date.slice(5, 7) - 1; a[i][0] += C.n(f.cost); a[i][1] += C.n(f.gal); }
   const p = a.map((x, i) => (x[1] ? { i, v: x[0] / x[1] } : null)).filter(Boolean);
   if (!p.length) return null;
   const draw = (W, H) => {
     const lo = Math.floor(Math.min(...p.map(q => q.v)) * 4) / 4 - 0.1, hi = Math.ceil(Math.max(...p.map(q => q.v)) * 4) / 4 + 0.05;
-    const L = 42, B = 20, T = 18, x = i => L + (W - L - 16) * i / 11, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const L = 44, B = 22, T = 20, x = i => L + (W - L - 18) * i / 11, y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
     const gid = 'dp-fill-' + Math.round(W);
     let g = `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--c-chart1)" stop-opacity="0.22"/><stop offset="100%" stop-color="var(--c-chart1)" stop-opacity="0"/></linearGradient></defs>`;
     for (let v = Math.ceil(lo * 4) / 4; v <= hi; v += 0.25) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--c-line)" stroke-dasharray="3 4" opacity="0.75"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--c-muted)">$${v.toFixed(2)}</text>`;
@@ -141,13 +141,47 @@ export function dieselPrice(d) {
     }
     g += `<polyline fill="none" stroke="var(--c-chart1)" stroke-width="2.75" stroke-linejoin="round" stroke-linecap="round" points="${pts.join(' ')}"/>`;
     g += p.map(q => `<circle cx="${x(q.i)}" cy="${y(q.v)}" r="4" fill="var(--c-chart1)" stroke="var(--c-panel)" stroke-width="2"><title>${MONTHS[q.i]}: $${q.v.toFixed(3)} a gallon</title></circle>`).join('');
-    [0, 3, 6, 9, 11].forEach(i => { g += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${MONTHS[i]}</text>`; });
+    const ticks = W >= 480 ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] : [0, 3, 6, 9, 11];
+    ticks.forEach(i => { g += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--c-muted)">${MONTHS[i]}</text>`; });
     const lp = p[p.length - 1];
     g += `<text x="${Math.min(x(lp.i), W - 36)}" y="${y(lp.v) - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--c-ink)">$${lp.v.toFixed(2)}</text>`;
     return g;
   };
   return h('section', { class: 'panel' }, h('h2', {}, 'Diesel price paid, by month'),
-    figure('Average price paid per gallon of diesel each month', 170, draw));
+    figure('Average price paid per gallon of diesel each month', height, draw));
+}
+
+/** Combined full-width Home chart card with a clean toggle between Money in & out and Diesel price. */
+let activeChartTab = 'inout';
+export function homeCharts(d, year, today, { showInOut = true, showDiesel = true } = {}) {
+  const io = showInOut ? inOut(d, year, today) : null;
+  const dp = showDiesel ? dieselPrice(d, { height: 230 }) : null;
+  if (!io && !dp) return null;
+  if (io && !dp) return io;
+  if (dp && !io) return dp;
+
+  const tabs = [
+    ['inout', 'Money in & out', 'Money in and out, by month', [...io.children].slice(1)],
+    ['diesel', 'Diesel price', 'Diesel price paid, by month', [...dp.children].slice(1)],
+  ];
+  if (!tabs.some(t => t[0] === activeChartTab)) activeChartTab = 'inout';
+
+  const titleEl = h('h2', {});
+  const bodyEl = h('div', { class: 'hc-body' });
+  const seg = h('div', { class: 'seg hc-seg', role: 'tablist', 'aria-label': 'Choose chart' });
+  const paint = () => {
+    const cur = tabs.find(t => t[0] === activeChartTab) || tabs[0];
+    titleEl.textContent = cur[2];
+    seg.replaceChildren(...tabs.map(([id, label]) => h('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(id === activeChartTab), 'aria-pressed': String(id === activeChartTab),
+      onclick: () => { activeChartTab = id; paint(); },
+    }, label)));
+    bodyEl.replaceChildren(...cur[3]);
+  };
+  paint();
+  return h('section', { class: 'panel home-chart-panel' },
+    h('div', { class: 'hc-head' }, titleEl, seg),
+    bodyEl);
 }
 
 /* ---------- where expenses went ---------- */
