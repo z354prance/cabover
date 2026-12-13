@@ -720,9 +720,12 @@ select.pill { padding: 0 12px; }
 
 .homegrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .homegrid > * { min-width: 0; }
-@media (min-width: 1040px) {
-  .cockpit.solo .homegrid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; }
-  .cockpit.solo .homegrid > .hg-full, .cockpit.solo .homegrid > .hg-wide { grid-column: 1 / -1; }
+@media (min-width: 1080px) {
+  .homegrid { grid-template-columns: minmax(0, 7fr) minmax(340px, 5fr); }
+  .homegrid > * { grid-column: 1 / -1; }
+  .homegrid > .home-chart-panel { grid-column: 1; }
+  .homegrid > .latest-panel { grid-column: 2; }
+  .homegrid > .home-chart-panel:only-child, .homegrid > .latest-panel:only-child { grid-column: 1 / -1; }
 }
 
 .hc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }

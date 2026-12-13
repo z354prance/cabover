@@ -103,7 +103,7 @@ export function inOut(d, year, today) {
     h('div', { class: 'legend' }, h('span', {}, h('i', { style: `background:${REV}` }), 'Revenue'),
       SERIES.filter(([k]) => k !== 'stud' || ms.some(x => x.stud)).map(([, n, c]) => h('span', {}, h('i', { style: `background:${c}` }), n)),
       h('span', { class: 'muted' }, 'Kept above each month · tap a month for details')),
-    figure('Revenue against fuel, fixed costs and expenses for each month', 230, draw, i => monthSheet(d, i)));
+    figure('Revenue against fuel, fixed costs and expenses for each month', 200, draw, i => monthSheet(d, i)));
 }
 
 /** What made up one month. */
@@ -156,10 +156,10 @@ let activeChartTab = 'chart';
 export function homeCharts(ctx, d, year, today, { usualWeek = 0, enabled = ['chart', 'diesel', 'cats', 'goal', 'fsc'] } = {}) {
   const specs = [
     ['chart', 'Money in & out', () => inOut(d, year, today)],
-    ['diesel', 'Diesel price', () => dieselPrice(d, { height: 230 })],
+    ['diesel', 'Diesel price', () => dieselPrice(d, { height: 200 })],
     ['cats', 'Expenses', () => expenseBars(ctx, d)],
-    ['goal', 'Fixed costs', () => fixedGoal(d, year, today, usualWeek, { height: 230 })],
-    ['fsc', 'Fuel surcharge', () => fscVsFuel(d, year, today, { height: 230 })],
+    ['goal', 'Fixed costs', () => fixedGoal(d, year, today, usualWeek, { height: 200 })],
+    ['fsc', 'Fuel surcharge', () => fscVsFuel(d, year, today, { height: 200 })],
   ];
   const tabs = [];
   for (const id of enabled) {
