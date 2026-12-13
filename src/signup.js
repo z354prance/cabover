@@ -10,6 +10,21 @@ const tls = require('node:tls');
 const { DEFAULT_THEME, themeCss } = require('./theme');
 const { verifyWebhook, workspaceStatusFor } = require('./stripe');
 
+/**
+ * "Windows · Chrome", "Linux · command line (wget)": the kind of computer and browser from its user-agent, for the
+ * download count. Nothing that identifies a person is kept. Search-engine crawlers and link previews come back null
+ * (not counted).
+ */
+function deviceOf(ua) {
+  ua = String(ua || '');
+  if (/bot|crawl|spider|slurp|preview|facebookexternalhit|embedly|monitor/i.test(ua)) return null;
+  const cli = ua.match(/^(curl|Wget|aria2|PowerShell|python-requests|Go-http-client|node)/i);
+  if (cli) return `Command line (${cli[1].toLowerCase()})`;
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : 'Unknown computer';
+  const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return br ? `${os} · ${br}` : os;
+}
+
 const PUBLIC = path.join(__dirname, '..', 'public');
 const PAGES = { '/': '/site/index.html', '/signup': '/site/signup.html', '/welcome': '/site/welcome.html', '/selfhost': '/site/selfhost.html', '/terms': '/site/terms.html', '/privacy': '/site/privacy.html' };
 /** Bump when the terms or privacy policy change materially; each sign-up records the version agreed to. */
@@ -224,6 +239,7 @@ function createSite({ config, control, pool, accountsFor, stripe, mailer, proxy,
       // The free single-business download: the app and instructions, no data. Built once per start.
       if (!blankPackage) { const parts = []; require('./export').selfHostPackage(null, { name: 'Cabover' }, b => parts.push(Buffer.from(b))); blankPackage = Buffer.concat(parts); }
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': blankPackage.length, 'Content-Disposition': 'attachment; filename="cabover-selfhost.zip"', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      { const dev = method === 'GET' && deviceOf(req.headers['user-agent']); if (dev) try { control.downloadAdd({ kind: 'selfhost', source: 'home', detail: dev }); } catch {} }
       res.end(method === 'HEAD' ? undefined : blankPackage);
       return true;
     }

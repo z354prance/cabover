@@ -205,7 +205,8 @@ function createAdmin({ config, control, pool, accountsFor, mailer, proxy, stripe
       } : null,
       settings: settingsView(),
     };
-    return { health, workspaces, signups, cards, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
+    const downloads = control.downloads(200);
+    return { health, workspaces, signups, cards, downloads, problems: problems({ health, workspaces, signups, errors24, now }), log: control.logs(150) };
   }
 
   function problems({ health, workspaces, signups, errors24, now }) {

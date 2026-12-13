@@ -539,6 +539,7 @@ function createApp({ config, control, pool, log = console.log, stripe, mailer, p
       fs.closeSync(fd);
       const kind = desktop ? `cabover-${system}` : selfhost ? 'cabover-selfhost' : 'cabover-backup';
       const name = `${kind}-${exporter.safeName(record.name)}-${exporter.stamp()}.zip`;
+      try { control.downloadAdd({ kind: desktop ? 'desktop' : selfhost ? 'selfhost' : 'backup', source: 'app', workspaceId: record.id, userName: user.name || user.username, detail: desktop ? system : null }); } catch {}
       control.addLog('info', `${record.slug}: ${user.username} downloaded ${desktop ? `the ${system} desktop app` : selfhost ? 'a self-host package' : 'a data backup'} (${made.files ?? made.receipts} receipt files)`);
       res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(tmpFile).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       const stream = fs.createReadStream(tmpFile);

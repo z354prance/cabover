@@ -210,7 +210,7 @@ async function dashboard() {
       h('time', { datetime: new Date(l.ts).toISOString(), title: new Date(l.ts).toLocaleString() }, shortTime(l.ts)), h('span', {}, l.msg))) : h('div', {}, h('span'), h('span'), h('span', { class: 'muted' }, 'Nothing logged yet.'))));
 
   const settings = settingsSection(H);
-  $main.replaceChildren(h('div', { class: 'col' }, attention, feedbackSection(), business, moneySection(), customers, signups, settings, restoreSection()), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
+  $main.replaceChildren(h('div', { class: 'col' }, attention, feedbackSection(), business, downloadsSection(d.downloads), moneySection(), customers, signups, settings, restoreSection()), h('aside', { class: 'col rail', 'aria-label': 'Systems and tools' }, systems, updatesSection(), freeBox, tools, events));
   timer = setTimeout(() => { if (!document.querySelector('dialog[open]') && document.visibilityState === 'visible') dashboard(); }, 60e3);
 }
 
@@ -438,11 +438,40 @@ function watchUpdate() {
 }
 
 /* ---------- restore: one company or all of them, from any backup in any place ---------- */
+/* ---- Self-host downloads: the free one from the home page (anonymous) and packages owners took from inside Cabover ---- */
+const when = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+let dlShow = 'all', dlAll = false;
+function downloadsSection(D) {
+  const sec = h('section', { class: 'sec dl' });
+  if (!D) return sec;
+  const WHAT = r => r.kind === 'desktop' ? `Desktop app${r.detail ? ` (${{ windows: 'Windows', mac: 'Mac', linux: 'Linux' }[r.detail] || r.detail})` : ''}` : r.kind === 'backup' ? 'Data backup' : r.source === 'home' ? 'Free self-host download' : 'Self-host package with their data';
+  const draw = () => {
+    const rows = D.rows.filter(r => dlShow === 'all' || r.source === dlShow), TAKE = 8;
+    sec.replaceChildren(
+      h('h2', {}, 'Self-host downloads'),
+      h('div', { class: 'box' },
+        h('div', { class: 'dl-stats' },
+          h('div', {}, h('b', {}, String(D.home.recent)), h('span', {}, 'from the home page'), h('small', {}, `last 30 days · ${D.home.all} in all`)),
+          h('div', {}, h('b', {}, String(D.app.recent)), h('span', {}, 'from inside a company'), h('small', {}, `last 30 days · ${D.app.all} in all, ${D.app.businesses} business${D.app.businesses === 1 ? '' : 'es'}`))),
+        h('div', { class: 'seg small dl-seg', role: 'group', 'aria-label': 'Show' }, [['all', 'All'], ['home', 'Home page'], ['app', 'Companies']].map(([v, l]) =>
+          h('button', { type: 'button', 'aria-pressed': String(dlShow === v), onclick: () => { dlShow = v; dlAll = false; draw(); } }, l))),
+        rows.length ? h('ul', { class: 'dl-list' }, rows.slice(0, dlAll ? 200 : TAKE).map(r => h('li', {},
+          h('span', { class: 'dl-who' }, r.workspace
+            ? [h('b', {}, r.workspace.name || r.workspace.slug), h('small', {}, `${r.user || 'someone'} · ${r.workspace.slug}`)]
+            : [h('b', {}, 'Home page visitor'), h('small', {}, r.detail || 'Unknown computer')]),
+          h('span', { class: 'dl-what' + (r.kind === 'backup' ? ' muted' : '') }, WHAT(r)),
+          h('small', { class: 'muted dl-when' }, when(r.ts))))) : h('p', { class: 'muted small', style: 'margin:0' }, dlShow === 'home' ? 'No one has downloaded it from the home page yet.' : dlShow === 'app' ? 'No company has downloaded a package yet.' : 'No downloads yet.'),
+        rows.length > TAKE && !dlAll ? h('button', { type: 'button', class: 'quietbtn', onclick: () => { dlAll = true; draw(); } }, `Show ${Math.min(rows.length, 200) - TAKE} more`) : null,
+        h('p', { class: 'muted small', style: 'margin:0' }, 'Home page downloads are anonymous: only the time and the kind of computer and browser are kept.')));
+  };
+  draw();
+  return sec;
+}
+
 /* ---- Feedback: what customers send with the Feedback button in Cabover ----
    A list (open or done) with who sent it, a snippet, the screen, a screenshot mark and the reply count; opening one
    shows everything with the conversation and a reply box. Mark done and delete both offer Undo. */
 let fbShowDone = false, fbAll = false;
-const when = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function feedbackSection() {
   const sec = h('section', { class: 'sec fb' }, h('h2', {}, 'Feedback'), h('div', { class: 'box' }, h('span', { class: 'muted small' }, 'Loading…')));
   const box = sec.querySelector('.box');

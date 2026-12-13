@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS operators(
 CREATE TABLE IF NOT EXISTS op_sessions(token_hash TEXT PRIMARY KEY, operator_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ops_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS downloads(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, workspace_id TEXT, user_name TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS downloads_ts ON downloads(ts);
 CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, page TEXT, status TEXT NOT NULL DEFAULT 'open',
   created INTEGER NOT NULL, updated INTEGER NOT NULL, unread_admin INTEGER NOT NULL DEFAULT 1, unread_user INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS feedback_msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, feedback_id TEXT NOT NULL, ts INTEGER NOT NULL, from_admin INTEGER NOT NULL, author TEXT, body TEXT NOT NULL);
@@ -113,8 +115,24 @@ CREATE TABLE IF NOT EXISTS visits(source TEXT NOT NULL, day TEXT NOT NULL, scans
   markClaimed(signupId, workspaceId, slug) { return this.q.suClaimed.run(workspaceId, slug, signupId).changes > 0; }
   deleteWorkspaceRecord(id) {
     this.db.prepare('DELETE FROM feedback_msgs WHERE feedback_id IN (SELECT id FROM feedback WHERE workspace_id=?)').run(id);
-    for (const t of ['billing', 'proxy_state', 'feedback']) this.db.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id);
+    for (const t of ['billing', 'proxy_state', 'feedback', 'downloads']) this.db.prepare(`DELETE FROM ${t} WHERE workspace_id=?`).run(id);
     this.db.prepare('DELETE FROM workspaces WHERE id=?').run(id);
+  }
+
+  /* ---- self-host downloads: the free one from the home page (anonymous: time, and computer and browser type, no
+     address) and packages owners download from inside their company (which business and person). ---- */
+  downloadAdd({ kind, source, workspaceId = null, userName = null, detail = null }) {
+    this.db.prepare('INSERT INTO downloads(ts,kind,source,workspace_id,user_name,detail) VALUES(?,?,?,?,?,?)').run(Date.now(), kind, source, workspaceId, userName, detail ? String(detail).slice(0, 120) : null);
+  }
+  downloads(limit = 200) {
+    const rows = this.db.prepare('SELECT d.*, w.slug, w.name FROM downloads d LEFT JOIN workspaces w ON w.id=d.workspace_id ORDER BY d.ts DESC LIMIT ?').all(limit);
+    const since = Date.now() - 30 * 864e5;
+    const count = (where, ...a) => this.db.prepare(`SELECT COUNT(*) n FROM downloads WHERE ${where}`).get(...a).n;
+    return {
+      rows: rows.map(r => ({ ts: r.ts, kind: r.kind, source: r.source, detail: r.detail, user: r.user_name, workspace: r.workspace_id ? { slug: r.slug || '(removed)', name: r.name || '' } : null })),
+      home: { recent: count("source='home' AND ts>=?", since), all: count("source='home'") },
+      app: { recent: count("source='app' AND ts>=?", since), all: count("source='app'"), businesses: this.db.prepare("SELECT COUNT(DISTINCT workspace_id) n FROM downloads WHERE source='app'").get().n },
+    };
   }
 
   /* ---- feedback: what customers send with the Feedback button (text, the screen they were on, their browser, one

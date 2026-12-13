@@ -89,6 +89,7 @@ something to install (adding it to the home screen is fine to mention).
 
 ## What's built (highlights, newest first)
 
+- **Self-host download tracking**: the free download from the home page is counted anonymously (time, and the kind of computer and browser; crawlers and HEAD requests aren't counted); packages owners download inside Cabover (self-host, desktop app, data backup) are recorded with business and person. Admin dashboard → Self-host downloads. `downloads` table in `control.db`, removed with the workspace; in the privacy policy.
 - **Two-step sign-in QR codes**: the admin dashboard's first-time setup and the app's Settings → Your sign-in both
   show a QR code (shared helper `qrSvg` in `ui.mjs`), with the tap link and typed key as fallbacks.
 - **Feedback** (modelled on the user's CrewDesk app): a Feedback button under Settings (More on phones) opens a
