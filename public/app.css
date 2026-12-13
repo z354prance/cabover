@@ -178,8 +178,8 @@ body.app-on .top { display: none; }
   background: var(--c-bg);
   color: var(--c-ink);
   border-radius: max(12px, var(--r-sheet));
-  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--c-ink) 8%, transparent);
-  overflow-x: clip;
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--c-ink) 10%, transparent);
+  overflow: clip;
 }
 .app-main {
   padding: 16px 16px 32px;
@@ -2007,6 +2007,7 @@ pre.codes { font-size: 16px; margin: 0; padding: 10px; background: var(--c-bg); 
   --shadow-float: 0 14px 38px -10px rgba(0, 0, 0, 0.65);
 }
 :root[data-mode=dark] :is(.sumcard) { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09); }
+:root[data-mode=dark] .app-sheet { box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.6), 0 0 0 1px color-mix(in srgb, var(--c-ink) 16%, var(--c-line)); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-mode=light]) {
     --s-border: color-mix(in srgb, var(--c-ink) 12%, var(--c-line));
@@ -2015,6 +2016,7 @@ pre.codes { font-size: 16px; margin: 0; padding: 10px; background: var(--c-bg); 
     --shadow-float: 0 14px 38px -10px rgba(0, 0, 0, 0.65);
   }
   :root:not([data-mode=light]) :is(.sumcard) { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09); }
+  :root:not([data-mode=light]) .app-sheet { box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.6), 0 0 0 1px color-mix(in srgb, var(--c-ink) 16%, var(--c-line)); }
 }
 
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
