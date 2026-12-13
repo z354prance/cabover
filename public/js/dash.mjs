@@ -151,20 +151,31 @@ export function dieselPrice(d, { height = 170 } = {}) {
     figure('Average price paid per gallon of diesel each month', height, draw));
 }
 
-/** Combined full-width Home chart card with a clean toggle between Money in & out and Diesel price. */
-let activeChartTab = 'inout';
-export function homeCharts(d, year, today, { showInOut = true, showDiesel = true } = {}) {
-  const io = showInOut ? inOut(d, year, today) : null;
-  const dp = showDiesel ? dieselPrice(d, { height: 230 }) : null;
-  if (!io && !dp) return null;
-  if (io && !dp) return io;
-  if (dp && !io) return dp;
-
-  const tabs = [
-    ['inout', 'Money in & out', 'Money in and out, by month', [...io.children].slice(1)],
-    ['diesel', 'Diesel price', 'Diesel price paid, by month', [...dp.children].slice(1)],
+/** Combined full-width Home chart card with a clean toggle across enabled charts & breakdowns. */
+let activeChartTab = 'chart';
+export function homeCharts(ctx, d, year, today, { usualWeek = 0, enabled = ['chart', 'diesel', 'cats', 'goal', 'fsc'] } = {}) {
+  const specs = [
+    ['chart', 'Money in & out', () => inOut(d, year, today)],
+    ['diesel', 'Diesel price', () => dieselPrice(d, { height: 230 })],
+    ['cats', 'Expenses', () => expenseBars(ctx, d)],
+    ['goal', 'Fixed costs', () => fixedGoal(d, year, today, usualWeek, { height: 230 })],
+    ['fsc', 'Fuel surcharge', () => fscVsFuel(d, year, today, { height: 230 })],
   ];
-  if (!tabs.some(t => t[0] === activeChartTab)) activeChartTab = 'inout';
+  const tabs = [];
+  for (const id of enabled) {
+    const sp = specs.find(s => s[0] === id);
+    if (!sp) continue;
+    const sec = sp[2]();
+    if (!sec) continue;
+    const h2 = sec.querySelector('h2');
+    tabs.push([sp[0], sp[1], h2 ? h2.textContent : sp[1], [...sec.children].filter(el => el !== h2)]);
+  }
+  if (!tabs.length) return null;
+  if (tabs.length === 1) {
+    const [, , title, nodes] = tabs[0];
+    return h('section', { class: 'panel home-chart-panel' }, h('h2', {}, title), h('div', { class: 'hc-body' }, ...nodes));
+  }
+  if (!tabs.some(t => t[0] === activeChartTab)) activeChartTab = tabs[0][0];
 
   const titleEl = h('h2', {});
   const bodyEl = h('div', { class: 'hc-body' });
@@ -202,7 +213,7 @@ export function expenseBars(ctx, d) {
  * For each month: what was left after fuel and expenses (what pays the fixed costs), against that month's
  * fixed costs (the settlements logged, or the usual week spread over the month when none are in yet).
  */
-export function fixedGoal(d, year, today, usualWeek) {
+export function fixedGoal(d, year, today, usualWeek, { height = 200 } = {}) {
   const m = C.monthly(d), last = lastMonth(m, year, today), ms = m.slice(0, last + 1);
   const days = i => new Date(year, i + 1, 0).getDate();
   const rows = ms.map((x, i) => {
@@ -232,7 +243,7 @@ export function fixedGoal(d, year, today, usualWeek) {
       h('span', {}, h('i', { style: `background:${REV}` }), 'Covered'), h('span', {}, h('i', { style: 'background:var(--c-chart1)' }), 'Short'),
       h('span', {}, h('i', { style: 'background:var(--c-ink);height:3px' }), 'Fixed costs (dashed: your usual week)'),
       h('span', { class: 'muted' }, `${met} of ${withGoal} month${withGoal === 1 ? '' : 's'} covered`)),
-    figure('What was left after fuel and expenses each month, against that month’s fixed costs', 200, draw));
+    figure('What was left after fuel and expenses each month, against that month’s fixed costs', height, draw));
 }
 
 /* ---------- line haul split: your share against the carrier's and agent's ---------- */
@@ -253,7 +264,7 @@ export function haulSplit(d) {
 }
 
 /* ---------- fuel surcharge against diesel bought ---------- */
-export function fscVsFuel(d, year, today) {
+export function fscVsFuel(d, year, today, { height = 170 } = {}) {
   const a = Array.from({ length: 12 }, () => ({ fsc: 0, fuel: 0 }));
   for (const t of d.trips) { const i = +String(t.date || '').slice(5, 7) - 1; if (i >= 0) a[i].fsc += C.n(t.fsc); }
   for (const f of d.fuel) { const i = +String(f.date || '').slice(5, 7) - 1; if (i >= 0 && f.type !== 'def') a[i].fuel += C.n(f.cost); }
@@ -279,5 +290,5 @@ export function fscVsFuel(d, year, today) {
     h('h2', {}, 'Fuel surcharge against fuel'),
     h('div', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--c-chart2)' }), 'Fuel surcharge'), h('span', {}, h('i', { style: 'background:var(--c-chart1)' }), 'Fuel, after discounts'),
       h('span', { class: 'muted' }, fuelAll ? `Surcharge covered ${Math.round(fscAll / fuelAll * 100)}% of fuel` : '')),
-    figure('Fuel surcharge paid against fuel bought, by month', 170, draw));
+    figure('Fuel surcharge paid against fuel bought, by month', height, draw));
 }

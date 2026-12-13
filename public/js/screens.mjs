@@ -236,28 +236,29 @@ export function home(ctx) {
   ].filter(Boolean);
 
   const sideBlocks = [
+    !nothing && P.homeShows('needs') && lampItems.length ? needsSidecar(lampItems) : null,
     wk ? weekCard(ctx, wk) : null,
-    !nothing && P.homeShows('needs') ? needsSidecar(lampItems) : null,
   ].filter(Boolean);
 
-  // Combine Money in & out and Diesel price into one full-width tabbed chart panel at the first chart's position.
-  const showInOut = P.homeShows('chart'), showDiesel = P.homeShows('diesel');
+  // Combine all enabled Home charts & breakdowns into one full-width tabbed chart panel.
+  const CHART_IDS = new Set(['chart', 'diesel', 'cats', 'goal', 'fsc']);
+  const order = P.homeOrder().filter(id => id !== 'week' && id !== 'needs' && P.homeShows(id));
+  const enabledCharts = order.filter(id => CHART_IDS.has(id));
+  const usualWeek = (store.template.items || []).reduce((a, i) => a + C.n(i.amt), 0);
   let chartPlaced = false;
-  const mainBlocks = nothing ? [] : P.homeOrder()
-    .filter(id => id !== 'week' && id !== 'needs' && P.homeShows(id))
-    .map(id => {
-      if (id === 'chart' || id === 'diesel') {
-        if (chartPlaced) return null;
-        chartPlaced = true;
-        const el = Dash.homeCharts(d, store.year, today(), { showInOut, showDiesel });
-        if (el) el.classList.add('hg-full');
-        return el;
-      }
-      const el = blocks[id]?.();
-      if (!el) return null;
-      el.classList.add('hg-' + P.homeSize(id));
+  const mainBlocks = nothing ? [] : order.map(id => {
+    if (CHART_IDS.has(id)) {
+      if (chartPlaced) return null;
+      chartPlaced = true;
+      const el = Dash.homeCharts(ctx, d, store.year, today(), { usualWeek, enabled: enabledCharts });
+      if (el) el.classList.add('hg-full');
       return el;
-    }).filter(Boolean);
+    }
+    const el = blocks[id]?.();
+    if (!el) return null;
+    el.classList.add('hg-' + P.homeSize(id));
+    return el;
+  }).filter(Boolean);
 
   return h('div', { style: 'display:flex;flex-direction:column;gap:16px' },
     head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, customizeLink, ctx.addBtn(null, 'Log entry')),
@@ -282,16 +283,17 @@ function weekCard(ctx, w) {
       h('span', { class: 'kicker' }, 'This week'),
       h('span', { class: 'muted', style: 'font-size:12.5px;font-weight:600' }, `${fmtDate(w.from)} – ${fmtDate(w.to)}`)),
     !a.rev && !a.costs ? h('p', { class: 'muted small', style: 'margin:0' }, `Nothing logged since Monday yet.${b.rev ? ` Last week you kept ${money(b.net)}.` : ''}`) : [
-      h('div', { class: 'wk-hero' },
-        h('b', { class: 'wk-big' + (a.net < 0 ? ' neg' : '') }, money(a.net)),
-        d != null ? h('span', { class: 'wk-delta ' + (d >= 0 ? 'up' : 'dn') }, `${d >= 0 ? '▲' : '▼'} ${money(Math.abs(d))} vs last wk (${money(b.net)})`) : null),
-      h('div', { class: 'wk-grid' },
-        h('div', {}, h('span', {}, 'Loads'), h('b', {}, String(w.loads)), a.miles ? h('small', {}, `${num(a.miles)} mi`) : null),
-        h('div', {}, h('span', {}, 'Rate/mi'), h('b', {}, a.revPerMile ? money(a.revPerMile, true) : '—'), b.revPerMile ? h('small', {}, `vs ${money(b.revPerMile, true)}`) : null),
-        h('div', {}, h('span', {}, 'Fuel'), h('b', {}, money(a.fuel)), a.mpg ? h('small', {}, `${num(a.mpg, 1)} mpg`) : null)),
-      w.best ? h('a', { href: `#/edit/trips/${w.best.t.id}`, class: 'wk-best' },
-        h('span', {}, `Best load: ${[w.best.t.pickup, w.best.t.delivery].filter(Boolean).join(' → ') || 'Trip ' + w.best.t.trip} · ${money(w.best.c.rpm, true)}/mi`),
-        h('span', { 'aria-hidden': 'true' }, '→')) : null,
+      h('div', { class: 'wk-body' },
+        h('div', { class: 'wk-hero' },
+          h('b', { class: 'wk-big' + (a.net < 0 ? ' neg' : '') }, money(a.net)),
+          d != null ? h('span', { class: 'wk-delta ' + (d >= 0 ? 'up' : 'dn') }, `${d >= 0 ? '▲' : '▼'} ${money(Math.abs(d))} vs last wk (${money(b.net)})`) : null),
+        h('div', { class: 'wk-grid' },
+          h('div', {}, h('span', {}, 'Loads'), h('b', {}, String(w.loads)), a.miles ? h('small', {}, `${num(a.miles)} mi`) : null),
+          h('div', {}, h('span', {}, 'Rate/mi'), h('b', {}, a.revPerMile ? money(a.revPerMile, true) : '—'), b.revPerMile ? h('small', {}, `vs ${money(b.revPerMile, true)}`) : null),
+          h('div', {}, h('span', {}, 'Fuel'), h('b', {}, money(a.fuel)), a.mpg ? h('small', {}, `${num(a.mpg, 1)} mpg`) : null)),
+        w.best ? h('a', { href: `#/edit/trips/${w.best.t.id}`, class: 'wk-best' },
+          h('span', {}, `Best load: ${[w.best.t.pickup, w.best.t.delivery].filter(Boolean).join(' → ') || 'Trip ' + w.best.t.trip} · ${money(w.best.c.rpm, true)}/mi`),
+          h('span', { 'aria-hidden': 'true' }, '→')) : null),
       !w.settled ? h('span', { class: 'hint', style: 'margin:0' }, 'Fixed costs show up once this week’s settlement is logged.') : null]);
 }
 const kpi = (k, v, s) => h('div', { class: 'kpi' }, h('span', {}, k), h('b', {}, v), s ? h('small', {}, s) : null);

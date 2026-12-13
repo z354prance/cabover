@@ -201,7 +201,7 @@ const DEFAULT_LAYOUT = Object.freeze({
   navPos: 'left',
   navStyle: 'pill',
   contentWidth: 'normal',
-  sidecar: 'right',
+  sidecar: 'top',
   ledgerSplit: 'split',
   numStyle: 'default',
   chartStyle: 'rounded',
@@ -270,9 +270,9 @@ const LAYOUT_CSS = {
     full: '.app .app-main{max-width:none}',
   },
   sidecar: {
-    right: '',
-    left: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:300px minmax(0,1fr)}.app .cockpit:not(.solo) .cockpit-hero,.app .cockpit:not(.solo) .cockpit-rest{grid-column:2}.app .cockpit:not(.solo) .cockpit-side{grid-column:1;grid-row:1 / span 2;padding-left:0;border-left:0;padding-right:24px;border-right:1px solid var(--c-line)}}',
-    top: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:minmax(0,1fr)}.app .cockpit:not(.solo) .cockpit-hero{grid-column:1;grid-row:1}.app .cockpit:not(.solo) .cockpit-side{grid-column:1;grid-row:2;position:static;padding-left:0;border-left:0;padding-bottom:18px;border-bottom:1px solid var(--c-line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.app .cockpit:not(.solo) .cockpit-rest{grid-column:1;grid-row:3}}',
+    top: '',
+    right: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:minmax(0,1fr) 300px;gap:18px 26px}.app .cockpit:not(.solo) .cockpit-hero{grid-column:1;grid-row:1}.app .cockpit:not(.solo) .cockpit-rest{grid-column:1;grid-row:2}.app .cockpit:not(.solo) .cockpit-side{grid-column:2;grid-row:1 / span 2;padding-left:24px;border-left:1px solid var(--c-line);position:sticky;top:18px}.app .cockpit:not(.solo) .cockpit-side .side-sec{padding:0 0 16px;border:0;border-bottom:1px solid var(--c-line);border-radius:0;background:transparent;box-shadow:none}.app .cockpit:not(.solo) .cockpit-side .side-sec:last-child{padding-bottom:0;border-bottom:0}.app .cockpit:not(.solo) .cockpit-side .side-sec.lamps{flex-direction:column;align-items:stretch}.app .cockpit:not(.solo) .cockpit-side .lamp-list{flex-direction:column}.app .cockpit:not(.solo) .cockpit-side .lamp-row{border-radius:var(--r-sm)}.app .cockpit:not(.solo) .cockpit-side .wk-body{display:flex;flex-direction:column}}',
+    left: '@media (min-width:1040px){.app .cockpit:not(.solo){grid-template-columns:300px minmax(0,1fr);gap:18px 26px}.app .cockpit:not(.solo) .cockpit-hero,.app .cockpit:not(.solo) .cockpit-rest{grid-column:2}.app .cockpit:not(.solo) .cockpit-hero{grid-row:1}.app .cockpit:not(.solo) .cockpit-rest{grid-row:2}.app .cockpit:not(.solo) .cockpit-side{grid-column:1;grid-row:1 / span 2;padding-right:24px;border-right:1px solid var(--c-line);position:sticky;top:18px}.app .cockpit:not(.solo) .cockpit-side .side-sec{padding:0 0 16px;border:0;border-bottom:1px solid var(--c-line);border-radius:0;background:transparent;box-shadow:none}.app .cockpit:not(.solo) .cockpit-side .side-sec:last-child{padding-bottom:0;border-bottom:0}.app .cockpit:not(.solo) .cockpit-side .side-sec.lamps{flex-direction:column;align-items:stretch}.app .cockpit:not(.solo) .cockpit-side .lamp-list{flex-direction:column}.app .cockpit:not(.solo) .cockpit-side .lamp-row{border-radius:var(--r-sm)}.app .cockpit:not(.solo) .cockpit-side .wk-body{display:flex;flex-direction:column}}',
   },
   ledgerSplit: {
     split: '',

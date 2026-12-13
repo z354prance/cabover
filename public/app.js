@@ -381,7 +381,7 @@ async function brandingCard({ demo = false } = {}) {
       ['navStyle', 'Active link indicator', { pill: 'Soft pill', bar: 'Accent bar', solid: 'Solid badge' }, null],
       ['density', 'Row & card spacing', { compact: 'Compact', regular: 'Regular', roomy: 'Roomy' }, 'Compact fits more ledger lines on screen; roomy makes buttons larger.'],
       ['contentWidth', 'Page content width', { focused: 'Focused', normal: 'Balanced', full: 'Full width' }, null],
-      ['sidecar', 'Home sidecar position', { right: 'Right column', left: 'Left column', top: 'Top summary row' }, 'Where "This week" and "Needs a look" sit on the Home screen.'],
+      ['sidecar', 'Home "This week" & alerts', { top: 'Full-width bar', right: 'Right sidecar', left: 'Left sidecar' }, 'Full-width bar gives charts and activity the whole page; sidecar pins them to a side column.'],
       ['ledgerSplit', 'Trips & ledger split', { split: '50 / 50 split', wide: 'Wide detail', list: 'Wide list' }, 'Split balance between the ledger list and the inspector drawer.'],
     ],
     type: [
@@ -542,7 +542,7 @@ async function brandingCard({ demo = false } = {}) {
     applyRecipe(RECIPES[0]);
     layout.mode = 'auto';
     layout.contentWidth = 'normal';
-    layout.sidecar = 'right';
+    layout.sidecar = 'top';
     layout.ledgerSplit = 'split';
     layout.motion = 'normal';
     refreshLook(false);
