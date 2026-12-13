@@ -255,7 +255,7 @@ export function haulSplit(d) {
   const cut = Math.max(0, gross - yours), all = gross + fsc + acc || 1;
   const parts = [['Your line haul', yours, REV], ['Fuel surcharge', fsc, 'var(--c-chart2)'], ['Accessorials', acc, 'var(--c-chart4)'], ['Carrier & agent', cut, 'var(--c-chart3)']].filter(p => p[1] > 0);
   const pct = gross ? yours / gross * 100 : 0;
-  return h('section', { class: 'panel' },
+  return h('section', { class: 'panel split-panel' },
     h('h2', {}, 'Who gets the load money'),
     h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13.5px' }, `${shared.length} load${shared.length === 1 ? '' : 's'} · you kept ${num(pct, 1)}% of ${money(gross)} line haul booked`),
     h('div', { class: 'split', role: 'img', 'aria-label': parts.map(p => `${p[0]} ${money(p[1])}`).join(', '), style: 'height:16px' },

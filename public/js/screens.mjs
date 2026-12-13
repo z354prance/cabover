@@ -208,8 +208,6 @@ export function home(ctx) {
     cats: () => Dash.expenseBars(ctx, d),
   };
   const splitEl = P.homeShows('dollar') ? Dash.dollarSplit(T) : null;
-  const customizeLink = (ctx.isAdmin || ctx.demo)
-    ? h('a', { href: '#/settings?s=appearance', class: 'button quiet cust-cta' }, 'Customize look') : null;
   const gauge = (k, v) => h('div', { class: 'hero-g' }, h('span', {}, k), h('b', {}, v));
   const gauges = (T.keptPerMile != null || T.miles || T.mpg || BE) ? h('div', { class: 'hero-gauges' },
     T.keptPerMile != null ? gauge('Kept / mi', money(T.keptPerMile, true)) : null,
@@ -261,7 +259,7 @@ export function home(ctx) {
   }).filter(Boolean);
 
   return h('div', { style: 'display:flex;flex-direction:column;gap:16px' },
-    head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, customizeLink, ctx.addBtn(null, 'Log entry')),
+    head(store.company.name || ctx.session.workspace.name, isThisYear ? `${store.year} so far` : `${store.year} at a glance`, ctx.addBtn(null, 'Log entry')),
     ctx.session.feedback ? Fb.homeNote() : null,
     // "Welcome" only for a brand-new business; a new year for an existing one just says it's empty.
     nothing ? (store.years.filter(y => y !== store.year).length

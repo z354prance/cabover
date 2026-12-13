@@ -452,7 +452,6 @@ body.app-on .top { display: none; }
   min-height: 38px; padding: 0 16px; border-radius: 999px;
   font-size: 13.5px; font-weight: 800;
 }
-.cust-cta { min-height: 38px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; }
 @media (max-width: 899px) { .add-cta { display: none; } }
 
 .ledg-tabs {
@@ -721,11 +720,11 @@ select.pill { padding: 0 12px; }
 .homegrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .homegrid > * { min-width: 0; }
 @media (min-width: 1080px) {
-  .homegrid { grid-template-columns: minmax(0, 7fr) minmax(340px, 5fr); }
+  .homegrid { grid-template-columns: minmax(0, 7fr) minmax(340px, 5fr); grid-auto-flow: dense; }
   .homegrid > * { grid-column: 1 / -1; }
-  .homegrid > .home-chart-panel { grid-column: 1; }
-  .homegrid > .latest-panel { grid-column: 2; }
-  .homegrid > .home-chart-panel:only-child, .homegrid > .latest-panel:only-child { grid-column: 1 / -1; }
+  .homegrid > .home-chart-panel, .homegrid > .split-panel { grid-column: 1; }
+  .homegrid > .latest-panel { grid-column: 2; grid-row: span 2; }
+  .homegrid > .home-chart-panel:only-child, .homegrid > .latest-panel:only-child, .homegrid > .split-panel:only-child { grid-column: 1 / -1; grid-row: auto; }
 }
 
 .hc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
