@@ -669,7 +669,13 @@ function updatesView(u) {
     parts.push(h('div', { class: 'row' },
       h('button', { type: 'button', class: n && !n.behind ? 'quietbtn' : '', onclick: e => {
         if (!confirm('Update Cabover now?')) return;
-        post('/api/action', { action: 'update-now' }).then(r => { toast(r.message); updating = { since: Date.now(), startedBefore: u.started }; e.currentTarget.closest('.updates').replaceWith(updatesSection()); }).catch(x => toast(x.message));
+        const btn = e.currentTarget, sec = btn.closest('.updates');
+        btn.disabled = true;
+        post('/api/action', { action: 'update-now' }).then(r => {
+          toast(r.message);
+          updating = { since: Date.now(), startedBefore: u.started };
+          sec?.replaceWith(updatesSection());
+        }).catch(x => { btn.disabled = false; toast(x.message); });
       } }, n && !n.behind ? 'Update anyway' : 'Update Cabover'),
       h('button', { type: 'button', class: 'textbtn', onclick: e => e.currentTarget.closest('.updates').replaceWith(updatesSection(true)) }, 'Check again')));
   }

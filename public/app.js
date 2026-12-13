@@ -189,6 +189,8 @@ async function logoImages(file, background) {
 
 /** In the live demo, a look tried in Settings lasts for the visit only (kept in this tab, never sent). */
 const DEMO_LOOK = 'cabover-demo-look';
+/** Unsaved Appearance Studio draft kept across in-app route switches until saved or discarded. */
+let studioDraft = null;
 /** Puts a whole theme stylesheet (from the server's preview) on top of the saved one; null takes it off. */
 function liveTheme(css) {
   let el = document.getElementById('theme-live');
@@ -203,13 +205,21 @@ function applyDemoLook() {
 
 async function brandingCard({ demo = false } = {}) {
   const b = await api('/api/branding');
-  let theme = structuredClone(b.theme);
-  const look = { preset: 'cabover', accent: null, corners: 'soft', chart: 'own', radius: b.theme.radius ?? 12, ...(b.theme.look || {}), font: b.theme.font };
-  const layout = { ...b.theme.layout };
+  let savedDemo = null;
+  if (demo) { try { savedDemo = JSON.parse(sessionStorage.getItem(DEMO_LOOK) || 'null'); } catch {} }
+  const seed = studioDraft || (savedDemo?.theme ? savedDemo : null);
+  let theme = structuredClone(seed?.theme || b.theme);
+  const look = seed?.look
+    ? structuredClone(seed.look)
+    : { preset: 'cabover', accent: null, corners: 'soft', chart: 'own', radius: theme.radius ?? 12, ...(theme.look || {}), font: theme.font };
+  const layout = { ...b.theme.layout, ...(seed?.layout || theme.layout || {}) };
   const root = document.documentElement;
   const kebab = k => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase());
   const CORNERS_PX = { square: 2, soft: 12, round: 22 };
-  let css = null, customDirty = false, syncSwatches = () => {};
+  let css = seed?.css || null, customDirty = seed ? !!seed.customDirty : !b.theme.look, syncSwatches = () => {};
+  const saveDraft = () => {
+    studioDraft = { theme: structuredClone(theme), look: structuredClone(look), layout: { ...layout }, css, customDirty };
+  };
 
   const hexLum = hex => {
     const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -236,7 +246,9 @@ async function brandingCard({ demo = false } = {}) {
         await runPreview(customDirty ? { theme: { ...theme, font: look.font }, layout } : { look, layout });
       }
       const colours = Object.entries(theme.colors).map(([k, [l, d]]) => `--c-${kebab(k)}:light-dark(${l},${d});`).join('');
-      try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ css: (css || '') + `:root{--radius:${theme.radius}px;${colours}}` })); } catch {}
+      const fullCss = (css || '') + `:root{--radius:${theme.radius}px;${colours}}`;
+      saveDraft();
+      try { sessionStorage.setItem(DEMO_LOOK, JSON.stringify({ css: fullCss, theme, look, layout, customDirty })); } catch {}
       preview(); done.textContent = 'Applied for this visit. In your own Cabover, Save keeps it for everyone in your business.';
     } catch (x) { errEl.textContent = x.message || 'Could not apply look.'; }
   };
@@ -253,6 +265,7 @@ async function brandingCard({ demo = false } = {}) {
   const done = h('p', { class: 'ok', 'aria-live': 'polite' });
   const errEl = h('p', { class: 'error', role: 'alert' });
   const afterSave = r => {
+    studioDraft = null;
     showWarnings(r.warnings); done.textContent = 'Saved.'; errEl.textContent = '';
     root.removeAttribute('style'); liveTheme(null);
     document.querySelector('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
@@ -291,12 +304,14 @@ async function brandingCard({ demo = false } = {}) {
     const r = await post('/api/branding/preview', payload);
     theme = r.theme; css = r.css;
     root.removeAttribute('style');
+    saveDraft();
     preview();
     showWarnings(r.warnings);
   };
   const refreshLook = (isCustom = false) => {
     customDirty = isCustom;
     done.textContent = ''; errEl.textContent = '';
+    saveDraft();
     clearTimeout(timer);
     timer = setTimeout(async () => {
       timer = null;
@@ -307,26 +322,26 @@ async function brandingCard({ demo = false } = {}) {
     paint();
   };
 
-  /* --- style recipes (curated 1-click combinations) --- */
+  /* --- style recipes (curated 1-click combinations; keeps navigation placement/width intact) --- */
   const RECIPES = [
     { id: 'cabover', name: 'Cabover Classic', desc: 'Floating frame, warm cream sheet & burnt-orange dials',
       look: { preset: 'cabover', accent: null, corners: 'soft', radius: 12, font: 'system', chart: 'own' },
-      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'dark', cards: 'dark', stripe: 'off', bgPattern: 'none', navWidth: 'regular', navPos: 'left', navStyle: 'pill', chartStyle: 'rounded', numStyle: 'default', headFont: null } },
+      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'dark', cards: 'dark', stripe: 'off', bgPattern: 'none', chartStyle: 'rounded', numStyle: 'default', headFont: null } },
     { id: 'swiss', name: 'Swiss Hairline', desc: 'Crisp 2px ledger lines, light rail & monospace figures',
       look: { preset: 'ink', accent: '#1f5fa8', corners: 'square', radius: 2, font: 'inter', chart: 'editorial' },
-      layout: { density: 'compact', shell: 'flush', surface: 'outlined', sidebar: 'light', cards: 'light', stripe: 'top', bgPattern: 'none', navWidth: 'compact', navPos: 'left', navStyle: 'bar', chartStyle: 'sharp', numStyle: 'mono', headFont: 'inter' } },
+      layout: { density: 'compact', shell: 'flush', surface: 'outlined', sidebar: 'light', cards: 'light', stripe: 'top', bgPattern: 'none', chartStyle: 'sharp', numStyle: 'mono', headFont: 'inter' } },
     { id: 'nightcab', name: 'Night Cab', desc: 'Midnight instrument deck, indigo-amber contrast & glow',
       look: { preset: 'nightshift', accent: '#ffb02e', corners: 'soft', radius: 14, font: 'archivo', chart: 'cobalt' },
-      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'midnight', cards: 'cab', stripe: 'side', bgPattern: 'glow', mode: 'dark', navWidth: 'regular', navPos: 'left', navStyle: 'solid', chartStyle: 'pill', numStyle: 'bold', headFont: 'archivo' } },
+      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'midnight', cards: 'cab', stripe: 'side', bgPattern: 'glow', mode: 'dark', chartStyle: 'pill', numStyle: 'bold', headFont: 'archivo' } },
     { id: 'fintech', name: 'Tonal Fintech', desc: 'Elevated paper sheet, tinted sidebar & rounded ocean bars',
       look: { preset: 'coastal', accent: '#0e6e7a', corners: 'round', radius: 20, font: 'inter', chart: 'ocean' },
-      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'tinted', cards: 'light', stripe: 'off', bgPattern: 'dots', mode: 'auto', navWidth: 'regular', navPos: 'left', navStyle: 'pill', chartStyle: 'rounded', numStyle: 'default', headFont: 'nunito' } },
+      layout: { density: 'regular', shell: 'elevated', surface: 'soft', sidebar: 'tinted', cards: 'light', stripe: 'off', bgPattern: 'dots', mode: 'auto', chartStyle: 'rounded', numStyle: 'default', headFont: 'nunito' } },
     { id: 'diesel', name: 'Diesel Shop', desc: 'Heavy shop-floor borders, high-vis yellow & corner stripe',
       look: { preset: 'diesel', accent: null, corners: 'square', radius: 4, font: 'barlow', chart: 'copper' },
-      layout: { density: 'compact', shell: 'sheet', surface: 'outlined', sidebar: 'dark', cards: 'cab', stripe: 'both', bgPattern: 'none', navWidth: 'regular', navPos: 'left', navStyle: 'bar', chartStyle: 'sharp', numStyle: 'mono', headFont: 'barlow' } },
-    { id: 'evergreen', name: 'Evergreen Dispatch', desc: 'Full-forest accent frame, wide rail & classic accounting',
+      layout: { density: 'compact', shell: 'sheet', surface: 'outlined', sidebar: 'dark', cards: 'cab', stripe: 'both', bgPattern: 'none', chartStyle: 'sharp', numStyle: 'mono', headFont: 'barlow' } },
+    { id: 'evergreen', name: 'Evergreen Dispatch', desc: 'Full-forest accent frame, classic accounting & clean cards',
       look: { preset: 'evergreen', accent: null, corners: 'soft', radius: 12, font: 'plex', chart: 'accounting' },
-      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'accent', cards: 'dark', stripe: 'off', bgPattern: 'none', navWidth: 'wide', navPos: 'left', navStyle: 'solid', chartStyle: 'rounded', numStyle: 'default', headFont: 'plex' } },
+      layout: { density: 'regular', shell: 'sheet', surface: 'crisp', sidebar: 'accent', cards: 'dark', stripe: 'off', bgPattern: 'none', chartStyle: 'rounded', numStyle: 'default', headFont: 'plex' } },
   ];
   const recipeMatches = r => Object.entries(r.look).every(([k, v]) => (look[k] ?? null) === v) && Object.entries(r.layout).every(([k, v]) => (layout[k] ?? null) === v);
   const applyRecipe = r => {
@@ -541,6 +556,9 @@ async function brandingCard({ demo = false } = {}) {
   const resetDefaultsBtn = h('button', { type: 'button', class: 'quiet', onclick: () => {
     applyRecipe(RECIPES[0]);
     layout.mode = 'auto';
+    layout.navWidth = 'regular';
+    layout.navPos = 'left';
+    layout.navStyle = 'pill';
     layout.contentWidth = 'normal';
     layout.sidecar = 'top';
     layout.ledgerSplit = 'split';
