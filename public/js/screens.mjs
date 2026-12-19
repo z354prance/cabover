@@ -8,6 +8,7 @@ import * as P from './prefs.mjs';
 
 import { serviceAlerts } from './tools.mjs';
 import * as Dash from './dash.mjs';
+import { IFTA_QUARTERS, IFTA_RATES, IFTA_STATES, calcIftaQuarter, quarterOf } from './ifta.mjs';
 export { loadcheck, maintenance } from './tools.mjs';
 
 const D = () => store.data;
@@ -723,9 +724,14 @@ export function receipts(ctx, q) {
       : empty(show === 'loose' ? 'Nothing waiting to sort.' : 'No receipts yet. Snap one, or add a photo inside any expense or fuel stop.'));
 }
 
-/* ---------------- Money & taxes ---------------- */
+/* ---------------- Money & taxes (Income & estimated taxes + IFTA fuel tax) ---------------- */
 export { moneyScreen as money };
-function moneyScreen(ctx) {
+function moneyScreen(ctx, q = {}) {
+  const tab = q.tab === 'ifta' ? 'ifta' : 'income';
+  const tabs = h('div', { class: 'seg money-tabs', role: 'tablist', 'aria-label': 'Tax sections' },
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === 'income'), 'aria-pressed': String(tab === 'income'), onclick: () => ctx.go('money', { replace: true }) }, 'Income & estimated taxes'),
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === 'ifta'), 'aria-pressed': String(tab === 'ifta'), onclick: () => ctx.go('money?tab=ifta', { replace: true }) }, 'IFTA fuel tax'));
+  if (tab === 'ifta') return iftaScreen(ctx, q, tabs);
   const d = D(), tx = C.taxes(d, store.year, P.taxSettings()), T = tx.T, s = tx.settings;
   const parts = [['Fuel', T.fuel, 'var(--c-chart1)'], ['Fixed costs', T.fixed, 'var(--c-chart3)'], ['Expenses', T.exp, 'var(--c-chart4)'], ['Students', T.stud, 'var(--c-chart2)'], ['You keep', Math.max(0, T.net), 'var(--c-positive)']].filter(p => p[1] > 0);
   const rev = Math.max(T.rev, 1);
@@ -737,7 +743,7 @@ function moneyScreen(ctx) {
   const isThisYear = store.year === today().slice(0, 4);
   const next = isThisYear ? C.nextPayment(tx, today()) : null;
   return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
-    head('Money & taxes', 'Planning numbers, not tax advice. Check them with your tax preparer.'),
+    head('Money & taxes', 'Planning numbers, not tax advice. Check them with your tax preparer.', tabs),
     listHead({ k: `Estimated profit in ${store.year}, after per diem`, big: money(tx.profit), meta: `${money(T.net)} kept before per diem · per diem takes off ${money(tx.perDiem)}`,
       split: parts.map(p => [p[0], p[1], p[2]]), total: rev,
       stats: [
@@ -763,6 +769,152 @@ function moneyScreen(ctx) {
       h('div', { class: 'scroll' }, h('table', { class: 'ledger' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Quarter'), h('th', {}, 'Months'), h('th', {}, 'Due'), h('th', {}, 'Profit after per diem'), h('th', {}, 'Set aside'))),
         h('tbody', {}, tx.quarters.map(x => h('tr', { class: next && x.q === next.q ? 'nextq' : '' }, h('td', {}, 'Q' + x.q), h('td', {}, x.period), h('td', {}, fmtLong(x.due)), h('td', {}, money(x.profit)), h('td', {}, h('b', {}, money(x.aside))))))))));
+}
+
+function iftaScreen(ctx, q = {}, tabs) {
+  const isThisYear = store.year === today().slice(0, 4);
+  let curQ = [1, 2, 3, 4].includes(+q.q) ? +q.q : (isThisYear ? quarterOf(today()) : 1);
+  const body = h('div', { style: 'display:flex;flex-direction:column;gap:14px' });
+
+  const saveQ = async mutate => {
+    if (!ctx.canWrite) return;
+    const key = `q${curQ}`;
+    const nextMeta = structuredClone(store.ifta || {});
+    nextMeta[key] = nextMeta[key] || { miles: {}, rates: {} };
+    nextMeta[key].miles = nextMeta[key].miles || {};
+    nextMeta[key].rates = nextMeta[key].rates || {};
+    mutate(nextMeta[key]);
+    try {
+      await saveMeta(`years/${store.year}/meta/ifta`, nextMeta);
+      paint();
+    } catch (e) { toast(e.message); }
+  };
+
+  function paint() {
+    const calc = calcIftaQuarter(D(), store.year, curQ, store.ifta);
+    const qBar = h('div', { class: 'ifta-qbar' },
+      h('div', { class: 'seg', role: 'tablist', 'aria-label': 'IFTA quarter' },
+        IFTA_QUARTERS.map(x => h('button', {
+          type: 'button', role: 'tab', 'aria-selected': String(x.q === curQ), 'aria-pressed': String(x.q === curQ),
+          onclick: () => { curQ = x.q; history.replaceState(null, '', `#/money?tab=ifta&q=${curQ}`); paint(); },
+        }, `${x.label} · ${x.period}`))),
+      h('div', { class: 'row', style: 'gap:8px' },
+        h('span', { class: 'muted', style: 'font-size:13px;font-weight:600' }, `Due ${fmtLong(calc.due)}`),
+        h('a', { href: `#/reports?r=ifta&p=q${curQ}`, class: 'button quiet small-btn' }, 'Print / PDF worksheet →')));
+
+    const balLabel = calc.fleetMpg > 0
+      ? (calc.netBalance >= 0 ? `Estimated IFTA tax due (${calc.label})` : `Estimated IFTA credit (${calc.label})`)
+      : `${calc.label} IFTA worksheet`;
+    const balText = calc.fleetMpg > 0
+      ? (calc.netBalance >= 0 ? `Owe ${money(calc.netBalance, true)}` : `Credit ${money(Math.abs(calc.netBalance), true)}`)
+      : 'Enter miles by state';
+    const metaLine = calc.fleetMpg > 0
+      ? `${num(calc.totalMiles)} mi ÷ ${num(calc.totalGal, 2)} diesel gal = ${num(calc.fleetMpg, 2)} fleet mpg · tax ${money(calc.totalTaxDue, true)}${calc.totalSurchargeDue ? ` + surcharge ${money(calc.totalSurchargeDue, true)}` : ''}`
+      : 'Tax-paid diesel gallons are pulled from your Fuel log. Enter miles per state below (or on individual trips) to calculate.';
+
+    const hero = listHead({
+      k: balLabel,
+      big: balText,
+      meta: metaLine,
+      stats: [
+        ['Fleet MPG', calc.fleetMpg ? `${num(calc.fleetMpg, 2)} mpg` : '—', calc.mpgOverride ? 'manual override' : 'total mi ÷ diesel gal'],
+        ['Quarter miles', num(calc.totalMiles), calc.tripTotalMiles ? `${num(calc.tripTotalMiles)} mi logged on trips` : 'from ELD or trips'],
+        ['Diesel purchased', `${num(calc.totalGal, 1)} gal`, calc.unknownFills ? `${calc.unknownFills} fill-up(s) missing state` : 'tax-paid highway diesel'],
+      ],
+    });
+
+    const addStateSel = h('select', { 'aria-label': 'Add state' },
+      h('option', { value: '' }, 'Add state…'),
+      ...IFTA_STATES.filter(s => !calc.rows.some(r => r.state === s)).map(s => h('option', { value: s }, `${s} — ${IFTA_RATES[s].name}`)));
+    const addMiIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: 'Miles', 'aria-label': 'Miles for state', style: 'width:110px' });
+    const addBtn = h('button', { type: 'button', class: 'quiet small-btn', disabled: !ctx.canWrite, onclick: () => {
+      const st = addStateSel.value;
+      if (!st) return;
+      const mi = C.n(addMiIn.value);
+      saveQ(qm => { qm.miles[st] = mi; });
+    } }, '+ Add state');
+
+    const tableRows = calc.rows.map(r => {
+      const miIn = h('input', {
+        type: 'number', inputmode: 'numeric', min: '0', step: '1', class: 'ifta-num',
+        value: r.miles ? String(r.miles) : '', placeholder: '0', disabled: !ctx.canWrite, 'aria-label': `Miles in ${r.state}`,
+        onchange: e => {
+          const raw = e.target.value.trim();
+          saveQ(qm => {
+            if (raw === '') delete qm.miles[r.state];
+            else qm.miles[r.state] = Math.max(0, +raw || 0);
+          });
+        },
+      });
+      const rateIn = h('input', {
+        type: 'number', inputmode: 'decimal', min: '0', step: '0.0001', class: 'ifta-rate',
+        value: r.rate.toFixed(4), disabled: !ctx.canWrite, 'aria-label': `Diesel tax rate for ${r.state}`,
+        onchange: e => {
+          const raw = e.target.value.trim();
+          saveQ(qm => {
+            if (raw === '') { if (qm.rates[r.state]) delete qm.rates[r.state].rate; }
+            else { qm.rates[r.state] = { ...(qm.rates[r.state] || {}), rate: Math.max(0, +raw || 0) }; }
+          });
+        },
+      });
+      const surIn = h('input', {
+        type: 'number', inputmode: 'decimal', min: '0', step: '0.0001', class: 'ifta-rate',
+        value: r.surcharge ? r.surcharge.toFixed(4) : '', placeholder: '0.00', disabled: !ctx.canWrite, 'aria-label': `Surcharge rate for ${r.state}`,
+        onchange: e => {
+          const raw = e.target.value.trim();
+          saveQ(qm => {
+            if (raw === '') { if (qm.rates[r.state]) delete qm.rates[r.state].surcharge; }
+            else { qm.rates[r.state] = { ...(qm.rates[r.state] || {}), surcharge: Math.max(0, +raw || 0) }; }
+          });
+        },
+      });
+      const srcTag = r.source === 'override'
+        ? h('small', { class: 'muted' }, r.tripMiles ? `ELD · trips ${num(r.tripMiles)}` : 'manual')
+        : r.source === 'trips' ? h('small', { class: 'muted' }, 'from trips')
+        : h('small', { class: 'muted' }, 'fuel only');
+      return h('tr', {},
+        h('td', {}, h('b', {}, r.state), ' ', h('span', { class: 'muted', style: 'font-size:12.5px' }, r.name), h('div', {}, srcTag)),
+        h('td', {}, miIn),
+        h('td', { class: 'num' }, calc.fleetMpg ? num(r.taxableGal, 2) : '—'),
+        h('td', { class: 'num' }, num(r.taxPaidGal, 2)),
+        h('td', { class: 'num' }, calc.fleetMpg ? (r.netTaxableGal > 0 ? '+' : '') + num(r.netTaxableGal, 2) : '—'),
+        h('td', {}, rateIn),
+        h('td', {}, surIn),
+        h('td', { class: 'num ' + (r.totalDue > 0 ? 'out' : r.totalDue < 0 ? 'in' : '') },
+          calc.fleetMpg ? h('b', {}, (r.totalDue > 0 ? '+' : '') + money(r.totalDue, true)) : '—'));
+    });
+
+    const tbl = h('section', { class: 'panel' },
+      h('div', { class: 'row', style: 'justify-content:space-between;align-items:baseline' },
+        h('h2', {}, `${calc.label} by state`),
+        ctx.canWrite && calc.rows.some(r => r.customRate) ? h('button', { type: 'button', class: 'linkish', style: 'font-size:13px', onclick: () => saveQ(qm => { qm.rates = {}; }) }, 'Reset rates to defaults') : null),
+      calc.unknownFills ? h('p', { class: 'warn', style: 'margin:0' },
+        `${calc.unknownFills} diesel fill-up${calc.unknownFills === 1 ? '' : 's'} (${num(calc.unknownGal, 1)} gal) in ${calc.label} didn’t end with a 2-letter state (like “Joplin, MO”), so they count toward fleet MPG but can’t be credited to a state until you add the state on the Fuel screen.`) : null,
+      h('div', { class: 'scroll' }, h('table', { class: 'ledger ifta-tbl' },
+        h('thead', {}, h('tr', {},
+          h('th', {}, 'State'), h('th', {}, 'Miles'), h('th', {}, 'Taxable gal'), h('th', {}, 'Tax-paid gal'),
+          h('th', {}, 'Net gal'), h('th', {}, 'Rate $/gal'), h('th', {}, 'Surcharge'), h('th', {}, 'Tax / credit'))),
+        h('tbody', {}, tableRows.length ? tableRows : [h('tr', {}, h('td', { colspan: 8, class: 'muted', style: 'text-align:center;padding:24px' }, `No diesel fill-ups or state miles logged in ${calc.label} yet. Add a state below to start.`))]),
+        tableRows.length ? h('tfoot', {}, h('tr', { class: 'tot' },
+          h('td', {}, 'Total'),
+          h('td', {}, h('b', {}, num(calc.totalMiles))),
+          h('td', { class: 'num' }, calc.fleetMpg ? num(calc.totalTaxableGal, 2) : '—'),
+          h('td', { class: 'num' }, num(calc.totalTaxPaidGal, 2)),
+          h('td', { class: 'num' }, calc.fleetMpg ? (calc.totalNetTaxableGal > 0 ? '+' : '') + num(calc.totalNetTaxableGal, 2) : '—'),
+          h('td', {}, ''),
+          h('td', { class: 'num' }, calc.totalSurchargeDue ? money(calc.totalSurchargeDue, true) : '—'),
+          h('td', { class: 'num ' + (calc.netBalance > 0 ? 'out' : calc.netBalance < 0 ? 'in' : '') },
+            calc.fleetMpg ? h('b', {}, (calc.netBalance > 0 ? '+' : '') + money(calc.netBalance, true)) : '—'))) : null)),
+      ctx.canWrite ? h('div', { class: 'row ifta-add', style: 'padding-top:8px;border-top:1px solid var(--s-border)' }, addStateSel, addMiIn, addBtn) : null,
+      h('p', { class: 'muted', style: 'font-size:12.5px;margin:0' },
+        'Tax-paid gallons come automatically from highway diesel fill-ups (reefer and DEF excluded). Built-in US diesel tax rates are starting estimates — verify against the official IFTA rate matrix for your quarter before filing.'));
+
+    body.replaceChildren(qBar, hero, tbl);
+  }
+  paint();
+  return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
+    head('Money & taxes', 'Quarterly IFTA fuel-tax worksheet. Planning numbers — verify rates before filing.', tabs),
+    body);
 }
 
 /* ---------------- More (phone) ---------------- */
@@ -1169,7 +1321,7 @@ export function reports(ctx, q) {
   const build = async () => {
     const [R, Pf] = await Promise.all([import('./reports.mjs'), import('./prefs.mjs')]);
     const p = R.period(store.year, kind, cust.from, cust.to);
-    const spec = R.build(id, { data: store.data, settings: Pf.taxSettings(), catLabel: Pf.catLabel, byState: Pf.on('byState'), breakEvenSet: Pf.breakEvenRate(), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
+    const spec = R.build(id, { data: store.data, settings: Pf.taxSettings(), ifta: store.ifta, catLabel: Pf.catLabel, byState: Pf.on('byState'), breakEvenSet: Pf.breakEvenRate(), company: { name: ctx.session.workspace.name, ...store.company }, period: p, generated: fmtLong(today()) });
     const base = `${(store.company.name || ctx.session.workspace.name).replace(/[^\w]+/g, '-')}-${id}-${p.key}`.replace(/-+/g, '-').toLowerCase();
     return { spec, base };
   };

@@ -1,6 +1,7 @@
 // Report builders: each turns one year's records and a date range into a report spec that pdf.mjs prints
 // Pure functions, testable in Node.
 import * as C from './calc.mjs';
+import { calcIftaQuarter, IFTA_QUARTERS } from './ifta.mjs';
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 });
 const M = v => usd.format(+v || 0).replace('-', '−');
@@ -21,6 +22,7 @@ export const REPORTS = [
   { id: 'fixed', title: 'Fixed costs', desc: 'Each settlement week and totals by group.' },
   { id: 'students', title: 'Students & training', desc: 'Student wages, payroll costs and training pay.', module: 'students' },
   { id: 'tax', title: 'Tax worksheet', desc: 'Profit after per diem, self-employment tax and the set-aside.' },
+  { id: 'ifta', title: 'IFTA fuel tax worksheet', desc: 'Quarterly miles, fleet MPG, tax-paid diesel gallons and net tax or credit by state.' },
   { id: 'taxpkg', title: 'Tax package', desc: 'Everything your tax preparer needs, with every receipt printed inside.' },
 ];
 
@@ -135,11 +137,57 @@ function fuelSections(Dp, byOwner = {}) {
   ];
 }
 
-/** Builds a report spec. `ctx` = {data (one year), settings, company, period} */
+function iftaSections(data, iftaMeta, p) {
+  const year = p.from.slice(0, 4);
+  const qMatch = /-Q([1-4])$/.exec(p.key || '');
+  const qs = qMatch ? [Number(qMatch[1])] : [1, 2, 3, 4];
+  const calcs = qs.map(q => calcIftaQuarter(data, year, q, iftaMeta));
+  const out = [];
+  if (calcs.length > 1) {
+    out.push({
+      h: `IFTA summary (${year})`,
+      cols: [{ label: 'Quarter' }, { label: 'Due' }, { label: 'Miles', ...R }, { label: 'Diesel gal', ...R }, { label: 'Fleet MPG', ...R }, { label: 'Net tax / credit', ...R }],
+      rows: calcs.map(c => [`Q${c.q} (${c.period})`, D(c.due), N(c.totalMiles), N(c.totalGal, 1), c.fleetMpg ? N(c.fleetMpg, 2) : '—', M(c.netBalance)]),
+      totals: ['Total', '', N(sum(calcs, c => c.totalMiles)), N(sum(calcs, c => c.totalGal), 1), '', M(sum(calcs, c => c.netBalance))],
+      note: 'Positive amounts are tax owed; negative amounts are a credit. Verify state tax rates against the official IFTA rate matrix before filing.',
+    });
+  }
+  for (const c of calcs) {
+    if (calcs.length > 1 && !c.rows.length) continue;
+    out.push({
+      h: `${c.label} (${c.period}) · Due ${D(c.due)}`,
+      kv: [
+        ['Total miles', N(c.totalMiles)],
+        ['Total highway diesel', `${N(c.totalGal, 2)} gal`],
+        ['Fleet average MPG', c.fleetMpg ? `${N(c.fleetMpg, 2)} mpg` : 'Enter state miles to calculate'],
+        [c.netBalance >= 0 ? 'Estimated net tax due' : 'Estimated net credit', M(c.netBalance), 'tot'],
+      ],
+      note: (c.unknownFills ? `${c.unknownFills} diesel fill-up(s) (${N(c.unknownGal, 1)} gal) had no state at the end of their location and could not be credited to a state. ` : '') +
+        'Built-in US diesel tax rates are starting estimates; confirm quarterly rates with your base jurisdiction before filing.',
+    });
+    if (c.rows.length) {
+      out.push({
+        h: `${c.label} by jurisdiction`,
+        cols: [
+          { label: 'State' }, { label: 'Miles', ...R }, { label: 'Taxable gal', ...R }, { label: 'Tax-paid gal', ...R },
+          { label: 'Net gal', ...R }, { label: 'Rate', ...R }, { label: 'Surcharge', ...R }, { label: 'Tax / credit', ...R },
+        ],
+        rows: c.rows.map(r => [
+          `${r.state} (${r.name})`, N(r.miles), N(r.taxableGal, 2), N(r.taxPaidGal, 2),
+          N(r.netTaxableGal, 2), `$${r.rate.toFixed(4)}`, r.surcharge ? `$${r.surcharge.toFixed(4)}` : '—', M(r.totalDue),
+        ]),
+        totals: ['Total', N(c.totalMiles), N(c.totalTaxableGal, 2), N(c.totalTaxPaidGal, 2), N(c.totalNetTaxableGal, 2), '', M(c.totalSurchargeDue), M(c.netBalance)],
+      });
+    }
+  }
+  return out;
+}
+
+/** Builds a report spec. `ctx` = {data (one year), settings, ifta, company, period} */
 // Set per build: how this business names its categories, and whether it tracks fuel by state.
 let LABEL = k => k || 'Other', BY_STATE = true, BE_SET = null; // BE_SET: a break-even rate the business set itself
 
-export function build(id, { data, settings = {}, company = {}, period: p, generated = '', catLabel, byState = true, breakEvenSet = null }) {
+export function build(id, { data, settings = {}, ifta = {}, company = {}, period: p, generated = '', catLabel, byState = true, breakEvenSet = null }) {
   LABEL = catLabel || (k => k || 'Other'); BY_STATE = byState; BE_SET = breakEvenSet;
   const Dp = slice(data, p);
   const business = { name: company.name || '', ids: [company.usdot ? 'USDOT ' + company.usdot : '', company.mc ? 'MC ' + company.mc : ''].filter(Boolean).join(' · '), address: [company.address, company.phone, company.email].filter(Boolean).join(' · ') };
@@ -151,6 +199,7 @@ export function build(id, { data, settings = {}, company = {}, period: p, genera
 
   if (id === 'pl') spec.sections = plSections(Dp);
   if (id === 'tax') spec.sections = taxSections(Dp, settings, p);
+  if (id === 'ifta') spec.sections = iftaSections(data, ifta, p);
   if (id === 'expenses') spec.sections = [expenseTable(Dp, byOwner)];
   if (id === 'fuel') spec.sections = fuelSections(Dp, byOwner).filter(Boolean);
   if (id === 'trips') {

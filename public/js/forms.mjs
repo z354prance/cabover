@@ -5,6 +5,7 @@ import { api } from './api.mjs';
 import * as C from './calc.mjs';
 import * as P from './prefs.mjs';
 import * as L from './loads.mjs';
+import { IFTA_STATES, IFTA_RATES } from './ifta.mjs';
 
 const TITLES = { fuel: 'fuel', expenses: 'expense', trips: 'trip', fixed: 'settlement week', receipts: 'receipt', students: 'student', studentpay: 'student pay' };
 
@@ -413,6 +414,25 @@ function tripForm(ctx, rec, q = {}) {
     ], C.tripKey(tripIn.value) ? `Fuel and expenses logged with trip ${C.tripKey(tripIn.value)} count here.` : 'Add the trip number to tie fuel and expenses to this load.');
   }
   const showLoadIds = P.carrier() !== 'prime' || r.load || r.agent;
+  // Optional per-trip state miles for IFTA (never guessed; blank until the driver adds states).
+  const smRows = Object.entries(r.stateMiles || {}).filter(([, v]) => C.n(v) > 0).map(([st, v]) => ({ st: st.toUpperCase(), mi: String(v) }));
+  const smList = h('div', { class: 'ifta-trip-rows' });
+  const smHint = h('span', { class: 'hint', style: 'margin:0' });
+  const paintSm = () => {
+    const tot = smRows.reduce((a, x) => a + (C.n(x.mi) > 0 ? C.n(x.mi) : 0), 0);
+    const drv = +actual.value || 0;
+    smHint.textContent = tot
+      ? `State miles total: ${num(tot)} mi${drv ? (tot === drv ? ' (matches Miles driven)' : ` (${tot > drv ? '+' : ''}${num(tot - drv)} vs Miles driven)`) : ''}.`
+      : 'Optional: log miles per state here, or enter quarterly totals from your ELD under Money & taxes → IFTA.';
+    smList.replaceChildren(...smRows.map((row, idx) => h('div', { class: 'ifta-trip-row' },
+      h('select', { 'aria-label': 'State', onchange: e => { row.st = e.target.value; } },
+        h('option', { value: '' }, 'State…'),
+        ...IFTA_STATES.map(s => h('option', { value: s, selected: s === row.st }, `${s} — ${IFTA_RATES[s].name}`))),
+      h('input', { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: 'Miles', value: row.mi, 'aria-label': 'Miles in state', oninput: e => { row.mi = e.target.value; paintSm(); } }),
+      h('button', { type: 'button', class: 'quiet small-btn', 'aria-label': 'Remove state', onclick: () => { smRows.splice(idx, 1); paintSm(); } }, '×'))));
+  };
+  paintSm();
+  actual.addEventListener('input', paintSm);
   const view = frame(ctx, 'trips', rec, [
     q.warn?.length ? h('div', { class: 'note-box' }, h('b', {}, 'Check these: '), q.warn.join(' ')) : null,
     q.from ? h('p', { class: 'muted small', style: 'margin:0' }, `Read from ${q.from}. Check it, then save.`) : null,
@@ -423,7 +443,12 @@ function tripForm(ctx, rec, q = {}) {
     group('Route',
       h('div', { class: 'two route' }, field('Pickup', inp('pickup', r.pickup, { placeholder: 'Springdale, AR' })), field('Delivery', inp('delivery', r.delivery, { placeholder: 'Dallas, TX' }))),
       h('div', { class: 'three' }, field('Miles driven', actual), field('Dispatched', disp), field('Deadhead', dead)),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'mty', checked: !!r.mty }), 'Empty move (no load on)')),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'mty', checked: !!r.mty }), 'Empty move (no load on)'),
+      P.on('byState') ? h('details', { class: 'more', open: smRows.length > 0 }, h('summary', {}, 'Miles by state (IFTA)'),
+        smList,
+        h('div', { class: 'row', style: 'margin-top:6px' },
+          h('button', { type: 'button', class: 'quiet small-btn', onclick: () => { smRows.push({ st: '', mi: '' }); paintSm(); } }, '+ Add state'),
+          smHint)) : null),
     group('Pay',
       share ? h('div', { class: 'three' }, field('Load line haul', gross, 'As booked, before anyone’s cut'), field('Your %', pctIn, 'Of this load’s line haul'), field('Your line haul', lh)) : null,
       share ? h('div', { class: 'two' }, field('Fuel surcharge', fsc, 'Paid to you at 100%'), field('Accessorials & other pay', oth)) : h('div', { class: 'three' }, field('Line haul', lh), field('Fuel surcharge', fsc), field('Other pay', oth)),
@@ -434,7 +459,12 @@ function tripForm(ctx, rec, q = {}) {
     need(d.date, 'Pick a date.');
     const parts = (+d.lineHaul || 0) + (+d.fsc || 0) + (+d.other || 0);
     const nz = k => (d[k] === '' || d[k] == null ? null : +d[k]);
-    const extra = { ...(share ? { gross: nz('gross'), pct: nz('pct') } : {}), ...(showLoadIds ? { load: (d.load || '').trim(), agent: (d.agent || '').trim() } : {}), mty: !!d.mty };
+    const stateMiles = {};
+    for (const row of smRows) {
+      const st = String(row.st || '').trim().toUpperCase(), mi = C.n(row.mi);
+      if (/^[A-Z]{2}$/.test(st) && mi > 0) stateMiles[st] = (stateMiles[st] || 0) + mi;
+    }
+    const extra = { ...(share ? { gross: nz('gross'), pct: nz('pct') } : {}), ...(showLoadIds ? { load: (d.load || '').trim(), agent: (d.agent || '').trim() } : {}), mty: !!d.mty, stateMiles: Object.keys(stateMiles).length ? stateMiles : null };
     if (q.fill?.accLines?.length) extra.accLines = q.fill.accLines;
     return save('trips', { ...(rec || {}), trip: d.trip.trim(), date: d.date, pickup: d.pickup.trim(), delivery: d.delivery.trim(), customer: d.customer.trim(), trailer: d.trailer.trim(),
       lineHaul: nz('lineHaul'), fsc: nz('fsc'), other: nz('other'), revenue: d.revenue !== '' ? +d.revenue : parts, ...extra,

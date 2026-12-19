@@ -9,12 +9,14 @@ const listeners = new Set();
 export const store = {
   year: String(new Date().getFullYear()),
   data: Object.fromEntries(KINDS.map(k => [k, []])),
-  settings: {}, template: { items: [] }, company: {}, years: [], prefs: {},
+  settings: {}, ifta: {}, template: { items: [] }, company: {}, years: [], prefs: {},
   loaded: false,
   demo: false, // the live demo: setup changes (features, categories, Home cards) stay in this tab only
 };
 const DEMO_PREFS = 'cabover-demo-prefs';
+const DEMO_IFTA = 'cabover-demo-ifta';
 const demoPrefs = () => { try { return JSON.parse(sessionStorage.getItem(DEMO_PREFS) || '{}'); } catch { return {}; } };
+const demoIfta = () => { try { return JSON.parse(sessionStorage.getItem(DEMO_IFTA) || '{}'); } catch { return {}; } };
 
 export const onChange = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 const notify = () => { for (const fn of listeners) fn(); };
@@ -23,9 +25,9 @@ const coll = (y, k) => api(`/api/collection?p=${encodeURIComponent(`years/${y}/$
 const doc = p => api(`/api/doc?p=${encodeURIComponent(p)}`).then(r => (r.exists ? r.data : null));
 
 export async function load(year = store.year) {
-  const [lists, settings, template, company, years, features, categories, home, carriers, primeCodes, maintenance, menu, reports, breakeven] = await Promise.all([
+  const [lists, settings, ifta, template, company, years, features, categories, home, carriers, primeCodes, maintenance, menu, reports, breakeven] = await Promise.all([
     Promise.all(KINDS.map(k => coll(year, k))),
-    doc(`years/${year}/meta/settings`), doc('meta/fixedTemplate'), doc('meta/company'), doc('meta/years'),
+    doc(`years/${year}/meta/settings`), doc(`years/${year}/meta/ifta`), doc('meta/fixedTemplate'), doc('meta/company'), doc('meta/years'),
     doc('meta/features'), doc('meta/categories'), doc('meta/home'), doc('meta/carriers'), doc('meta/primeCodes'), doc('meta/maintenance'),
     doc('meta/menu'), doc('meta/reports'), doc('meta/breakeven'),
   ]);
@@ -34,6 +36,7 @@ export async function load(year = store.year) {
   store.year = String(year);
   KINDS.forEach((k, i) => { store.data[k] = lists[i].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); });
   store.settings = settings || {};
+  store.ifta = store.demo ? (demoIfta()[String(year)] || ifta || {}) : (ifta || {});
   store.template = template || { items: [] };
   store.company = company || {};
   const now = String(new Date().getFullYear());
@@ -86,6 +89,13 @@ export async function remove(kind, rec) {
 
 export async function saveMeta(path, data) {
   if (store.demo) {
+    if (/^years\/\d{4}\/meta\/ifta$/.test(path)) {
+      const y = path.slice(6, 10);
+      store.ifta = data;
+      try { sessionStorage.setItem(DEMO_IFTA, JSON.stringify({ ...demoIfta(), [y]: data })); } catch {}
+      notify();
+      return;
+    }
     const k = path.slice(5);
     if (!/^meta\/(features|categories|home|menu|reports|breakeven)$/.test(path)) throw new Error('This is the live demo, so changes are switched off. Start a free trial to keep your own books.');
     store.prefs[k] = data;
@@ -98,6 +108,7 @@ export async function saveMeta(path, data) {
   if (path === 'meta/fixedTemplate') store.template = data;
   else if (path === 'meta/company') store.company = data;
   else if (path.endsWith('/meta/settings')) store.settings = data;
+  else if (path.endsWith('/meta/ifta')) store.ifta = data;
   else if (/^meta\/(features|categories|home|menu|reports|breakeven|carriers|primeCodes|maintenance)$/.test(path)) store.prefs[path.slice(5)] = data;
   notify();
 }
